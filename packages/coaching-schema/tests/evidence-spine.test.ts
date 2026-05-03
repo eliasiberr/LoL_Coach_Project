@@ -11,6 +11,7 @@ import {
   evidenceScopeHasPlayerPov,
   supportLabels,
   validateEvidenceSpineFinding,
+  validateFirstCoachCardQualityGate,
   validateReportEnvelope
 } from "../src";
 
@@ -528,6 +529,84 @@ describe("T-L0-CT-024 report envelope and quality-check invariant", () => {
     expect(digestMismatch.errors[0]?.error_code).toBe("report_input_digest_mismatch");
     expect(qualityScopeMismatch.ok).toBe(false);
     expect(qualityScopeMismatch.errors[0]?.error_code).toBe("quality_check_scope_mismatch");
+  });
+});
+
+describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
+  it("accepts one verdict, one evidenced primary finding, one positive behavior, and one habit", () => {
+    const result = validateFirstCoachCardQualityGate(report());
+
+    expect(result.ok).toBe(true);
+    expect(result.errors).toEqual([]);
+  });
+
+  it("blocks Coach Cards without a verdict or habit claim", () => {
+    const missingVerdict = validateFirstCoachCardQualityGate(
+      report({
+        reviewed_moment: {
+          ...report().reviewed_moment,
+          coach_verdict: ""
+        }
+      })
+    );
+    const missingHabitClaim = validateFirstCoachCardQualityGate(
+      report({
+        primary_next_game_habit: {
+          ...report().primary_next_game_habit,
+          claim_id: null
+        }
+      })
+    );
+
+    expect(missingVerdict.ok).toBe(false);
+    expect(missingVerdict.errors[0]?.error_code).toBe("coach_card_missing_verdict");
+    expect(missingHabitClaim.ok).toBe(false);
+    expect(missingHabitClaim.errors[0]?.error_code).toBe("primary_habit_without_claim");
+  });
+
+  it("blocks limited-data critical primary findings and mismatched support evidence", () => {
+    const limitedCritical = validateFirstCoachCardQualityGate(
+      report({
+        findings: [
+          finding({
+            severity: "high",
+            overall_support_label: "limited_data"
+          })
+        ]
+      })
+    );
+    const scopeMismatch = validateFirstCoachCardQualityGate(
+      report({
+        findings: [
+          finding({
+            claims: [
+              claim({
+                support_label: "vod_confirmed",
+                evidence_refs: [
+                  {
+                    ...primaryTimelineRef,
+                    support_label: "vod_confirmed",
+                    evidence_scope: "timeline",
+                    compatibility: {
+                      ...primaryTimelineRef.compatibility,
+                      support_label: "vod_confirmed",
+                      evidence_scope: "timeline"
+                    }
+                  }
+                ]
+              })
+            ],
+            overall_support_label: "vod_confirmed",
+            primary_claim_id: "claim-1"
+          })
+        ]
+      })
+    );
+
+    expect(limitedCritical.ok).toBe(false);
+    expect(limitedCritical.errors[0]?.error_code).toBe("critical_finding_limited_data");
+    expect(scopeMismatch.ok).toBe(false);
+    expect(scopeMismatch.errors[0]?.error_code).toBe("primary_support_label_scope_mismatch");
   });
 });
 

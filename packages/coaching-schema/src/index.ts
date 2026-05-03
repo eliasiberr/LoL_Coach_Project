@@ -21,6 +21,53 @@ export const evidenceScopes = [
 
 export type EvidenceScope = (typeof evidenceScopes)[number];
 
+export interface SupportLabelPolicy {
+  description: string;
+  primary_evidence_scopes: readonly EvidenceScope[];
+  requires_missing_evidence_note: boolean;
+  critical_finding_allowed: boolean;
+}
+
+export const supportLabelPolicies: Record<SupportLabel, SupportLabelPolicy> = {
+  vod_confirmed: {
+    description:
+      "Visually observed in reviewed footage; player-POV-only states require uploaded player POV.",
+    primary_evidence_scopes: ["replay_world_vod", "replay_player_fog_vod", "uploaded_player_pov_vod"],
+    requires_missing_evidence_note: false,
+    critical_finding_allowed: true
+  },
+  timeline_supported: {
+    description: "Strongly supported by Riot match or timeline data.",
+    primary_evidence_scopes: ["timeline", "derived_metric"],
+    requires_missing_evidence_note: false,
+    critical_finding_allowed: true
+  },
+  local_log_supported: {
+    description: "Strengthened by finalized post-game local log data.",
+    primary_evidence_scopes: ["local_log"],
+    requires_missing_evidence_note: false,
+    critical_finding_allowed: true
+  },
+  stat_inferred: {
+    description: "Plausible from stats but not fully confirmed without missing evidence.",
+    primary_evidence_scopes: ["timeline", "derived_metric"],
+    requires_missing_evidence_note: true,
+    critical_finding_allowed: true
+  },
+  knowledge_based: {
+    description: "Based on champion, matchup, or composition knowledge, not player intent.",
+    primary_evidence_scopes: ["knowledge"],
+    requires_missing_evidence_note: false,
+    critical_finding_allowed: false
+  },
+  limited_data: {
+    description: "Useful but incomplete evidence state or explicit limitation claim.",
+    primary_evidence_scopes: ["timeline", "derived_metric", "knowledge"],
+    requires_missing_evidence_note: true,
+    critical_finding_allowed: false
+  }
+};
+
 export const legacySupportLabels = [
   "confirmed_from_vod",
   "supported_by_timeline",
@@ -737,6 +784,91 @@ export function validateCoachingClaim(finding: CoachingFinding, claim: CoachingC
 
 export function evidenceScopeHasPlayerPov(evidenceScope: EvidenceScope): boolean {
   return evidenceScope === "uploaded_player_pov_vod";
+}
+
+export function evidenceScopeSupportsLabel(
+  supportLabel: SupportLabel,
+  evidenceScope: EvidenceScope
+): boolean {
+  return supportLabelPolicies[supportLabel].primary_evidence_scopes.includes(evidenceScope);
+}
+
+export function validateFirstCoachCardQualityGate(
+  report: ReportEnvelope
+): EvidenceSpineValidationResult {
+  const errors = [...validateReportEnvelope(report).errors];
+  const primaryFinding = report.findings.find((finding) => finding.id === report.primary_finding_id);
+
+  if (report.reviewed_moment.coach_verdict.trim() === "") {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-UT-151",
+        error_code: "coach_card_missing_verdict",
+        reason: "The first Coach Card quality gate requires one coach verdict.",
+        blocked_resource: "reviewed_moments"
+      })
+    );
+  }
+
+  if (primaryFinding?.severity === "high" && primaryFinding.overall_support_label === "limited_data") {
+    errors.push(
+      createReportQualityCheck(report, {
+        finding_id: primaryFinding.id,
+        check_id: "T-L0-UT-151",
+        error_code: "critical_finding_limited_data",
+        reason: "Limited data cannot be used as the support label for a critical primary finding.",
+        blocked_resource: "coaching_findings"
+      })
+    );
+  }
+
+  if (report.primary_next_game_habit.claim_id === null) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-UT-151",
+        error_code: "primary_habit_without_claim",
+        reason: "The first Coach Card quality gate requires the habit to cite one primary claim.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  } else if (
+    primaryFinding !== undefined &&
+    !primaryFinding.claims.some((claim) => claim.id === report.primary_next_game_habit.claim_id)
+  ) {
+    errors.push(
+      createReportQualityCheck(report, {
+        finding_id: primaryFinding.id,
+        check_id: "T-L0-UT-151",
+        error_code: "primary_habit_claim_not_found",
+        reason: "The primary habit claim must belong to the primary finding.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  const primaryFindingEvidenceRefs =
+    primaryFinding?.claims.flatMap((claim) =>
+      claim.evidence_refs.filter((evidenceRef) => evidenceRef.ref_role === "primary")
+    ) ?? [];
+
+  if (
+    primaryFindingEvidenceRefs.some(
+      (evidenceRef) =>
+        !evidenceScopeSupportsLabel(evidenceRef.support_label, evidenceRef.evidence_scope)
+    )
+  ) {
+    errors.push(
+      createReportQualityCheck(report, {
+        finding_id: primaryFinding?.id ?? report.primary_finding_id,
+        check_id: "T-L0-UT-151",
+        error_code: "primary_support_label_scope_mismatch",
+        reason: "Primary Coach Card evidence must match the canonical support-label policy.",
+        blocked_resource: "evidence_items"
+      })
+    );
+  }
+
+  return { ok: errors.length === 0, errors };
 }
 
 export function validateClaimEvidenceRef(

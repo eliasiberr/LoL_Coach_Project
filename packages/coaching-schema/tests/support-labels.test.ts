@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   assertSupportLabel,
   canonicalizeDraftSupportLabel,
+  evidenceScopeSupportsLabel,
   legacySupportLabelMap,
   legacySupportLabels,
+  supportLabelPolicies,
   supportLabelJsonSchema,
   supportLabels
 } from "../src";
@@ -34,5 +36,13 @@ describe("T-L0-CT-902 support label scaffold", () => {
     expect(supportLabelJsonSchema.enum).not.toContain("confirmed_from_vod");
     expect(supportLabelJsonSchema.enum).not.toContain("supported_by_timeline");
     expect(supportLabelJsonSchema.enum).not.toContain("inferred_from_stats");
+  });
+
+  it("documents canonical support-label evidence policy", () => {
+    expect(Object.keys(supportLabelPolicies)).toEqual([...supportLabels]);
+    expect(evidenceScopeSupportsLabel("vod_confirmed", "replay_world_vod")).toBe(true);
+    expect(evidenceScopeSupportsLabel("vod_confirmed", "timeline")).toBe(false);
+    expect(supportLabelPolicies.limited_data.critical_finding_allowed).toBe(false);
+    expect(supportLabelPolicies.stat_inferred.requires_missing_evidence_note).toBe(true);
   });
 });
