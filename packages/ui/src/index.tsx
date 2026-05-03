@@ -1,5 +1,105 @@
 import type { ReactNode } from "react";
 
-export function SectionLabel({ children }: { children: ReactNode }) {
-  return <span data-ui="section-label">{children}</span>;
+export const layerZeroUiPrimitiveNames = [
+  "auth_placeholder",
+  "review_action",
+  "coach_card",
+  "current_habit",
+  "evidence_drawer",
+  "settings_privacy"
+] as const;
+
+export type LayerZeroUiPrimitiveName = (typeof layerZeroUiPrimitiveNames)[number];
+
+export type AuthPlaceholderStatus = "signed_out" | "checking";
+
+export function SectionLabel({
+  children,
+  className
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span className={className} data-ui="section-label">
+      {children}
+    </span>
+  );
+}
+
+export function AuthPlaceholder({
+  status = "signed_out",
+  className
+}: {
+  status?: AuthPlaceholderStatus;
+  className?: string;
+}) {
+  return (
+    <div
+      aria-label="Authentication status"
+      className={className}
+      data-auth-placeholder
+      data-status={status}
+      data-ui="auth-placeholder"
+    >
+      <span>Private beta account</span>
+      <strong>{status === "checking" ? "Checking access" : "Signed out"}</strong>
+    </div>
+  );
+}
+
+export function ReviewAction({
+  children,
+  className
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={className} data-ui="review-action">
+      {children}
+    </div>
+  );
+}
+
+export function LayerZeroPanel({
+  primitive,
+  title,
+  children,
+  className
+}: {
+  primitive: LayerZeroUiPrimitiveName;
+  title: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section aria-label={title} className={className} data-ui={primitive}>
+      {children}
+    </section>
+  );
+}
+
+export type EvidenceListItem = {
+  label: string;
+  description: ReactNode;
+};
+
+export function EvidenceList({
+  items,
+  className
+}: {
+  items: EvidenceListItem[];
+  className?: string;
+}) {
+  return (
+    <ul className={className} data-ui="evidence-drawer">
+      {items.map((item) => (
+        <li key={item.label}>
+          <span className="label">{item.label}</span>
+          <span>{item.description}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }

@@ -70,6 +70,7 @@ select {
 .brand span,
 .nav-note,
 .eyebrow,
+.auth-pill span,
 .meta,
 .citation {
   color: var(--muted);
@@ -78,6 +79,21 @@ select {
 .nav-note {
   text-align: right;
   font-size: 0.9rem;
+}
+
+.auth-pill {
+  display: grid;
+  gap: 2px;
+  min-width: 150px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 0.82rem;
+}
+
+.auth-pill strong {
+  color: var(--accent-strong);
 }
 
 .main {
@@ -198,7 +214,6 @@ select {
 }
 
 .coach-grid p,
-.habit-panel p,
 .evidence-panel p {
   margin: 0;
   line-height: 1.55;
@@ -216,6 +231,7 @@ select {
   color: var(--accent-strong);
   font-size: 1.15rem;
   font-weight: 700;
+  line-height: 1.55;
 }
 
 .evidence-list {

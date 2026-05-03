@@ -1,4 +1,5 @@
 import { LayerZeroScope } from "@lol-coach/shared";
+import { AuthPlaceholder, EvidenceList, ReviewAction, SectionLabel } from "@lol-coach/ui";
 
 const flow = [
   {
@@ -20,6 +21,17 @@ const flow = [
 ];
 
 export default function Home() {
+  const evidenceItems = [
+    {
+      label: "timeline_supported",
+      description: "Recall, death, objective, and lane event timing."
+    },
+    {
+      label: "limited_data",
+      description: "Wave state and spacing wait for replay or uploaded VOD."
+    }
+  ];
+
   return (
     <div className="shell">
       <header className="topbar">
@@ -30,12 +42,13 @@ export default function Home() {
         <div className="nav-note">
           {LayerZeroScope.PostGameOnly} · evidence-backed · ADC first
         </div>
+        <AuthPlaceholder className="auth-pill" />
       </header>
 
       <main className="main">
         <section className="hero" aria-labelledby="page-title">
           <div className="intro">
-            <span className="eyebrow">Layer 0 scaffold</span>
+            <SectionLabel className="eyebrow">Layer 0 scaffold</SectionLabel>
             <h1 id="page-title">One painful match. One Coach Card. One habit.</h1>
             <p>
               The first product surface stays focused on post-game review: import
@@ -58,7 +71,7 @@ export default function Home() {
             <article className="coach-card">
               <div className="moment">
                 <div>
-                  <span className="eyebrow">Reviewed moment</span>
+                  <SectionLabel className="eyebrow">Reviewed moment</SectionLabel>
                   <h2>Bot lane tempo break</h2>
                 </div>
                 <span className="timestamp">18:42</span>
@@ -89,9 +102,9 @@ export default function Home() {
 
             <section className="habit-panel" aria-labelledby="habit-title">
               <h2 id="habit-title">Current Habit</h2>
-              <p className="habit-text">
+              <ReviewAction className="habit-text">
                 Before contesting dragon, ask: did support reset with me?
-              </p>
+              </ReviewAction>
             </section>
 
             <section className="evidence-panel" aria-labelledby="evidence-title">
@@ -99,16 +112,7 @@ export default function Home() {
               <p className="citation">
                 Claims remain qualified until source-backed evidence is attached.
               </p>
-              <ul className="evidence-list">
-                <li>
-                  <span className="label">timeline_supported</span>
-                  <span>Recall, death, objective, and lane event timing.</span>
-                </li>
-                <li>
-                  <span className="label">limited_data</span>
-                  <span>Wave state and spacing wait for replay or uploaded VOD.</span>
-                </li>
-              </ul>
+              <EvidenceList className="evidence-list" items={evidenceItems} />
             </section>
           </div>
         </section>
