@@ -37,6 +37,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
 markers = [
+  "cc: cross-cutting compliance and coverage gates",
   "layer_isolation: migration boundary tests for layer-owned schema surfaces",
   "migration_boundary: tests that block future-layer production surface leakage"
 ]
