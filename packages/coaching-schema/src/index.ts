@@ -130,6 +130,19 @@ export const evidenceRefRoles = ["primary", "supporting", "limitation", "contrad
 
 export type EvidenceRefRole = (typeof evidenceRefRoles)[number];
 
+export const sourceObjectLifecycleStatuses = [
+  "active",
+  "quarantined",
+  "processing",
+  "published",
+  "deletion_pending",
+  "retrieval_disabled",
+  "deleted",
+  "deidentified"
+] as const;
+
+export type SourceObjectLifecycleStatus = (typeof sourceObjectLifecycleStatuses)[number];
+
 export const qualityStatuses = ["pass", "limited_data", "fail", "retracted"] as const;
 
 export type QualityStatus = (typeof qualityStatuses)[number];
@@ -190,6 +203,8 @@ export interface EvidenceItem {
   citation_label: string;
   summary: string;
   source_uri: string | null;
+  source_hash: string | null;
+  source_lifecycle_status: SourceObjectLifecycleStatus;
   player_visibility: PlayerVisibilityScope;
   camera_perspective: CameraPerspective;
   game_time_start_ms: number | null;
@@ -206,17 +221,28 @@ export interface EvidenceCompatibilityResult {
   compatible: boolean;
   support_label: SupportLabel;
   evidence_scope: EvidenceScope;
+  player_pov_required: boolean;
+  player_pov_available: boolean;
   reason: string;
   limitations: string[];
 }
 
 export interface ClaimEvidenceRef {
+  id: string;
   claim_id: string;
+  finding_id: string;
+  tenant_id: string;
+  user_id: string;
+  source_session_id: string;
   evidence_item_id: string;
+  evidence_item_source_object_id: string;
   ref_role: EvidenceRefRole;
   evidence_scope: EvidenceScope;
   support_label: SupportLabel;
   compatibility: EvidenceCompatibilityResult;
+  retrieval_allowed: boolean;
+  model_context_allowed: boolean;
+  source_deleted_at: string | null;
 }
 
 export interface ClaimLimits {
@@ -396,9 +422,97 @@ export function validateEvidenceSpineFinding(finding: CoachingFinding): Evidence
         })
       );
     }
+
+    for (const evidenceRef of claim.evidence_refs) {
+      const evidenceRefErrors = validateClaimEvidenceRef(finding, claim, evidenceRef);
+      errors.push(...evidenceRefErrors);
+    }
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+export function evidenceScopeHasPlayerPov(evidenceScope: EvidenceScope): boolean {
+  return evidenceScope === "uploaded_player_pov_vod";
+}
+
+export function validateClaimEvidenceRef(
+  finding: CoachingFinding,
+  claim: CoachingClaim,
+  evidenceRef: ClaimEvidenceRef
+): QualityCheck[] {
+  const errors: QualityCheck[] = [];
+
+  if (
+    evidenceRef.tenant_id !== claim.tenant_id ||
+    evidenceRef.user_id !== claim.user_id ||
+    evidenceRef.finding_id !== claim.finding_id ||
+    evidenceRef.claim_id !== claim.id
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidenceRef.evidence_item_id,
+        check_id: "T-L0-CT-025",
+        error_code: "claim_evidence_ref_scope_mismatch",
+        reason: "Claim evidence refs must stay in the same tenant, user, finding, and claim scope.",
+        blocked_resource: "claim_evidence_refs"
+      })
+    );
+  }
+
+  if (
+    evidenceRef.source_deleted_at !== null ||
+    !evidenceRef.retrieval_allowed ||
+    !evidenceRef.model_context_allowed
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidenceRef.evidence_item_id,
+        check_id: "T-L0-CT-025",
+        error_code: "claim_evidence_ref_source_disabled",
+        reason: "Deleted or retrieval-disabled evidence cannot support a published claim.",
+        blocked_resource: "claim_evidence_refs"
+      })
+    );
+  }
+
+  if (
+    evidenceRef.support_label !== claim.support_label ||
+    evidenceRef.support_label !== evidenceRef.compatibility.support_label ||
+    evidenceRef.evidence_scope !== evidenceRef.compatibility.evidence_scope
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidenceRef.evidence_item_id,
+        check_id: "T-L0-CT-025",
+        error_code: "claim_evidence_ref_compatibility_mismatch",
+        reason:
+          "Claim evidence refs must keep support labels and evidence scopes aligned with compatibility results.",
+        blocked_resource: "claim_evidence_refs"
+      })
+    );
+  }
+
+  if (
+    evidenceRef.compatibility.player_pov_required &&
+    !evidenceScopeHasPlayerPov(evidenceRef.evidence_scope)
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidenceRef.evidence_item_id,
+        check_id: "T-L0-CT-025",
+        error_code: "player_pov_required_but_unavailable",
+        reason: "Replay-world VOD cannot satisfy player-POV evidence requirements.",
+        blocked_resource: "claim_evidence_refs"
+      })
+    );
+  }
+
+  return errors;
 }
 
 export function claimHasPrimaryEvidenceOrLimitedDataException(claim: CoachingClaim): boolean {
@@ -456,11 +570,19 @@ export const evidenceItemJsonSchema = {
     "source_type",
     "citation_label",
     "summary",
+    "source_uri",
+    "source_hash",
+    "source_lifecycle_status",
     "player_visibility",
     "camera_perspective",
+    "game_time_start_ms",
+    "game_time_end_ms",
+    "video_time_start_ms",
+    "video_time_end_ms",
     "retrieval_allowed",
     "model_context_allowed",
-    "source_deleted_at"
+    "source_deleted_at",
+    "metadata"
   ],
   properties: {
     id: stringSchema,
@@ -473,6 +595,8 @@ export const evidenceItemJsonSchema = {
     citation_label: stringSchema,
     summary: stringSchema,
     source_uri: nullableStringSchema,
+    source_hash: nullableStringSchema,
+    source_lifecycle_status: { type: "string", enum: sourceObjectLifecycleStatuses },
     player_visibility: { type: "string", enum: playerVisibilityScopes },
     camera_perspective: { type: "string", enum: cameraPerspectives },
     game_time_start_ms: { type: ["number", "null"] },
@@ -492,20 +616,38 @@ export const claimEvidenceRefJsonSchema = {
   type: "object",
   additionalProperties: false,
   required: [
+    "id",
     "claim_id",
+    "finding_id",
+    "tenant_id",
+    "user_id",
+    "source_session_id",
     "evidence_item_id",
+    "evidence_item_source_object_id",
     "ref_role",
     "evidence_scope",
     "support_label",
-    "compatibility"
+    "compatibility",
+    "retrieval_allowed",
+    "model_context_allowed",
+    "source_deleted_at"
   ],
   properties: {
+    id: stringSchema,
     claim_id: stringSchema,
+    finding_id: stringSchema,
+    tenant_id: stringSchema,
+    user_id: stringSchema,
+    source_session_id: stringSchema,
     evidence_item_id: stringSchema,
+    evidence_item_source_object_id: stringSchema,
     ref_role: { type: "string", enum: evidenceRefRoles },
     evidence_scope: { type: "string", enum: evidenceScopes },
     support_label: { type: "string", enum: supportLabels },
-    compatibility: { type: "object" }
+    compatibility: { type: "object" },
+    retrieval_allowed: booleanSchema,
+    model_context_allowed: booleanSchema,
+    source_deleted_at: nullableStringSchema
   }
 } as const;
 

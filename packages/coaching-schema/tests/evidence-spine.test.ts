@@ -6,13 +6,20 @@ import {
   type EvidenceItem,
   type RawSourceSnapshot,
   coachingSchemaJsonSchemas,
+  evidenceScopeHasPlayerPov,
   supportLabels,
   validateEvidenceSpineFinding
 } from "../src";
 
 const primaryTimelineRef: ClaimEvidenceRef = {
+  id: "claim-evidence-ref-1",
   claim_id: "claim-1",
+  finding_id: "finding-1",
+  tenant_id: "tenant-1",
+  user_id: "user-1",
+  source_session_id: "source-session-1",
   evidence_item_id: "evidence-1",
+  evidence_item_source_object_id: "source-object-1",
   ref_role: "primary",
   evidence_scope: "timeline",
   support_label: "timeline_supported",
@@ -20,9 +27,14 @@ const primaryTimelineRef: ClaimEvidenceRef = {
     compatible: true,
     support_label: "timeline_supported",
     evidence_scope: "timeline",
+    player_pov_required: false,
+    player_pov_available: false,
     reason: "Riot timeline confirms death timing before objective spawn.",
     limitations: ["No VOD is available to confirm spacing or wave state."]
-  }
+  },
+  retrieval_allowed: true,
+  model_context_allowed: true,
+  source_deleted_at: null
 };
 
 function claim(overrides: Partial<CoachingClaim> = {}): CoachingClaim {
@@ -101,13 +113,17 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
           evidence_refs: [
             {
               ...primaryTimelineRef,
+              id: "claim-evidence-ref-vod",
               claim_id: "claim-vod",
+              evidence_item_id: "evidence-vod",
               evidence_scope: "replay_world_vod",
               support_label: "vod_confirmed",
               compatibility: {
                 compatible: true,
                 support_label: "vod_confirmed",
                 evidence_scope: "replay_world_vod",
+                player_pov_required: false,
+                player_pov_available: false,
                 reason: "Replay-rendered VOD confirms visible positioning.",
                 limitations: ["Does not confirm original player camera attention."]
               }
@@ -136,6 +152,8 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
       citation_label: "Dragon setup clip",
       summary: "Replay-rendered world VOD shows visible champion positions.",
       source_uri: "s3://private/rendered-assets/clip.webm",
+      source_hash: "sha256:clip",
+      source_lifecycle_status: "published",
       player_visibility: "world_visible",
       camera_perspective: "replay_world_vod",
       game_time_start_ms: 920000,
@@ -151,6 +169,32 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
     expect(evidence.evidence_scope).toBe("replay_world_vod");
     expect(evidence.camera_perspective).not.toBe("uploaded_player_pov_vod");
     expect(evidence.player_visibility).toBe("world_visible");
+  });
+
+  it("requires claim evidence refs to carry durable scope and deletion gates", () => {
+    expect(coachingSchemaJsonSchemas.claimEvidenceRef.required).toEqual([
+      "id",
+      "claim_id",
+      "finding_id",
+      "tenant_id",
+      "user_id",
+      "source_session_id",
+      "evidence_item_id",
+      "evidence_item_source_object_id",
+      "ref_role",
+      "evidence_scope",
+      "support_label",
+      "compatibility",
+      "retrieval_allowed",
+      "model_context_allowed",
+      "source_deleted_at"
+    ]);
+  });
+
+  it("keeps replay-world VOD distinct from player-POV evidence", () => {
+    expect(evidenceScopeHasPlayerPov("replay_world_vod")).toBe(false);
+    expect(evidenceScopeHasPlayerPov("replay_player_fog_vod")).toBe(false);
+    expect(evidenceScopeHasPlayerPov("uploaded_player_pov_vod")).toBe(true);
   });
 
   it("retains raw source snapshots only while retention is allowed", () => {
@@ -213,6 +257,59 @@ describe("T-CC-IT-012 evidence spine invariant", () => {
     );
 
     expect(result.ok).toBe(true);
+  });
+
+  it("rejects deleted or retrieval-disabled primary evidence", () => {
+    const result = validateEvidenceSpineFinding(
+      finding({
+        claims: [
+          claim({
+            evidence_refs: [
+              {
+                ...primaryTimelineRef,
+                retrieval_allowed: false,
+                source_deleted_at: "2026-05-03T20:18:00Z"
+              }
+            ]
+          })
+        ]
+      })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errors[0]?.error_code).toBe("claim_evidence_ref_source_disabled");
+  });
+
+  it("rejects replay-world VOD when a claim requires player POV evidence", () => {
+    const result = validateEvidenceSpineFinding(
+      finding({
+        claims: [
+          claim({
+            support_label: "vod_confirmed",
+            claim_text: "The player failed to move camera before the fight.",
+            evidence_refs: [
+              {
+                ...primaryTimelineRef,
+                support_label: "vod_confirmed",
+                evidence_scope: "replay_world_vod",
+                compatibility: {
+                  compatible: false,
+                  support_label: "vod_confirmed",
+                  evidence_scope: "replay_world_vod",
+                  player_pov_required: true,
+                  player_pov_available: false,
+                  reason: "Camera-awareness claims require uploaded player POV.",
+                  limitations: ["Replay-world VOD does not show original camera attention."]
+                }
+              }
+            ]
+          })
+        ]
+      })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errors[0]?.error_code).toBe("player_pov_required_but_unavailable");
   });
 
   it("keeps legacy support labels out of persisted schema enums", () => {
