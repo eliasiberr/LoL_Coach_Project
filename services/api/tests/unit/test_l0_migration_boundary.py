@@ -76,6 +76,40 @@ class TestL0MigrationBoundary(unittest.TestCase):
                 set(tuple_constant(migration, "L0_SHARED_SCHEMA_STUBS")).isdisjoint(tables)
             )
 
+    def test_source_session_table_carries_post_game_lifecycle_gate(self) -> None:
+        migration = load_l0_migration()
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            run_upgrade(migration, Operations(context))
+
+            columns = {
+                column["name"] for column in inspect(connection).get_columns("source_sessions")
+            }
+            check_constraints = {
+                constraint["name"]
+                for constraint in inspect(connection).get_check_constraints("source_sessions")
+            }
+
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "source_type",
+                    "state",
+                    "active_match_detected",
+                    "retrieval_allowed",
+                    "consent_valid",
+                    "analysis_allowed_at",
+                    "finalized_at",
+                    "source_deleted_at",
+                }.issubset(columns)
+            )
+            self.assertIn("ck_source_sessions_state", check_constraints)
+            self.assertIn("post_game_eligible", tuple_constant(migration, "SOURCE_SESSION_STATES"))
+            self.assertIn("quarantined", tuple_constant(migration, "SOURCE_SESSION_STATES"))
+
 
 if __name__ == "__main__":
     unittest.main()

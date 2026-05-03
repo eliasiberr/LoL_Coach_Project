@@ -31,6 +31,17 @@ LEGACY_SUPPORT_LABELS: Final[tuple[str, ...]] = (
     "inferred_from_stats",
 )
 
+SOURCE_SESSION_STATES: Final[tuple[str, ...]] = (
+    "created",
+    "ingesting",
+    "unfinalized",
+    "post_game_eligible",
+    "processing",
+    "published",
+    "quarantined",
+    "deleted",
+)
+
 L0_PRODUCTION_TABLES: Final[tuple[str, ...]] = (
     "tenants",
     "users",
@@ -156,10 +167,17 @@ def upgrade() -> None:
         sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("source_type", sa.String(length=80), nullable=False),
         sa.Column("state", sa.String(length=48), nullable=False),
+        sa.Column("active_match_detected", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("retrieval_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("consent_valid", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("analysis_allowed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("finalized_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("source_deleted_at", sa.DateTime(timezone=True), nullable=True),
         *_timestamps(),
+        sa.CheckConstraint(
+            "state in (" + ", ".join(f"'{state}'" for state in SOURCE_SESSION_STATES) + ")",
+            name="ck_source_sessions_state",
+        ),
     )
     op.create_table(
         "storage_objects",
