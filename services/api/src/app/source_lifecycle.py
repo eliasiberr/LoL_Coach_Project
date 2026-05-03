@@ -1,0 +1,264 @@
+from collections import deque
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+
+from app.tenant import TenantScope, assert_tenant_match
+
+
+class SourceLifecycleStatus(StrEnum):
+    ACTIVE = "active"
+    QUARANTINED = "quarantined"
+    PROCESSING = "processing"
+    PUBLISHED = "published"
+    DELETION_PENDING = "deletion_pending"
+    RETRIEVAL_DISABLED = "retrieval_disabled"
+    DELETED = "deleted"
+    DEIDENTIFIED = "deidentified"
+
+
+class SourceObjectKind(StrEnum):
+    SOURCE_SESSION = "source_session"
+    RAW_SNAPSHOT = "raw_snapshot"
+    DERIVED_METRIC = "derived_metric"
+    EVIDENCE_ITEM = "evidence_item"
+    COACHING_CLAIM = "coaching_claim"
+    COACHING_FINDING = "coaching_finding"
+    PLAYER_MATCH_REPORT = "player_match_report"
+    CHAT_CHUNK = "chat_chunk"
+    MEMORY_OCCURRENCE = "memory_occurrence"
+    STORAGE_OBJECT = "storage_object"
+    SHARE_LINK = "share_link"
+    MODEL_ATTEMPT_ARTIFACT = "model_attempt_artifact"
+
+
+BLOCKED_LIFECYCLE_STATUSES = (
+    SourceLifecycleStatus.QUARANTINED,
+    SourceLifecycleStatus.DELETION_PENDING,
+    SourceLifecycleStatus.RETRIEVAL_DISABLED,
+    SourceLifecycleStatus.DELETED,
+    SourceLifecycleStatus.DEIDENTIFIED,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceLifecycleViolation:
+    error_code: str
+    reason: str
+    blocked_resource: str
+    source_object_id: str | None = None
+    tenant_id: str | None = None
+    user_id: str | None = None
+
+    def as_error_detail(self) -> dict[str, str | None]:
+        return {
+            "error_code": self.error_code,
+            "reason": self.reason,
+            "blocked_resource": self.blocked_resource,
+            "source_object_id": self.source_object_id,
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+        }
+
+    def as_quality_check_row(self, check_id: str = "T-L0-CC-033") -> dict[str, str | None]:
+        return {
+            "check_id": check_id,
+            "status": "blocked",
+            "error_code": self.error_code,
+            "reason": self.reason,
+            "blocked_resource": self.blocked_resource,
+            "source_object_id": self.source_object_id,
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+        }
+
+
+class SourceLifecycleError(ValueError):
+    def __init__(self, violation: SourceLifecycleViolation) -> None:
+        super().__init__(violation.reason)
+        self.violation = violation
+
+
+@dataclass(frozen=True, slots=True)
+class SourceObjectRecord:
+    source_object_id: str
+    object_kind: SourceObjectKind
+    tenant_id: str
+    user_id: str
+    lifecycle_status: SourceLifecycleStatus = SourceLifecycleStatus.PUBLISHED
+    retrieval_allowed: bool = True
+    signed_url_allowed: bool = True
+    share_link_allowed: bool = True
+    model_context_allowed: bool = True
+    memory_allowed: bool = True
+    retrieval_disabled_at: datetime | None = None
+    deletion_request_id: str | None = None
+
+    def is_retrieval_eligible(self) -> bool:
+        return (
+            self.retrieval_allowed
+            and self.model_context_allowed
+            and self.lifecycle_status not in BLOCKED_LIFECYCLE_STATUSES
+        )
+
+    def disable_for_source_deletion(
+        self,
+        *,
+        deletion_request_id: str,
+        disabled_at: datetime,
+    ) -> "SourceObjectRecord":
+        return replace(
+            self,
+            lifecycle_status=SourceLifecycleStatus.RETRIEVAL_DISABLED,
+            retrieval_allowed=False,
+            signed_url_allowed=False,
+            share_link_allowed=False,
+            model_context_allowed=False,
+            memory_allowed=False,
+            retrieval_disabled_at=disabled_at,
+            deletion_request_id=deletion_request_id,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SourceLineageEdge:
+    parent_source_object_id: str
+    child_source_object_id: str
+
+
+class SourceLifecycleRegistry:
+    def __init__(self) -> None:
+        self._objects: dict[str, SourceObjectRecord] = {}
+        self._children_by_parent: dict[str, set[str]] = {}
+
+    def add_object(self, record: SourceObjectRecord) -> None:
+        if record.source_object_id in self._objects:
+            raise SourceLifecycleError(
+                SourceLifecycleViolation(
+                    error_code="duplicate_source_object",
+                    reason="source object is already registered",
+                    blocked_resource=record.object_kind.value,
+                    source_object_id=record.source_object_id,
+                    tenant_id=record.tenant_id,
+                    user_id=record.user_id,
+                )
+            )
+        self._objects[record.source_object_id] = record
+
+    def add_edge(self, edge: SourceLineageEdge) -> None:
+        self._require_object(edge.parent_source_object_id, blocked_resource="source_lineage_edge")
+        self._require_object(edge.child_source_object_id, blocked_resource="source_lineage_edge")
+        self._children_by_parent.setdefault(edge.parent_source_object_id, set()).add(
+            edge.child_source_object_id
+        )
+
+    def get_object(self, source_object_id: str) -> SourceObjectRecord:
+        return self._require_object(source_object_id, blocked_resource="source_object")
+
+    def descendants_of(self, source_object_id: str) -> list[SourceObjectRecord]:
+        self._require_object(source_object_id, blocked_resource="source_lineage")
+        visited: set[str] = set()
+        ordered: list[SourceObjectRecord] = []
+        queue: deque[str] = deque(self._children_by_parent.get(source_object_id, set()))
+
+        while queue:
+            child_id = queue.popleft()
+            if child_id in visited:
+                continue
+            visited.add(child_id)
+            ordered.append(self._require_object(child_id, blocked_resource="source_lineage"))
+            queue.extend(self._children_by_parent.get(child_id, set()))
+
+        return ordered
+
+    def disable_source_for_deletion(
+        self,
+        source_object_id: str,
+        *,
+        deletion_request_id: str,
+        disabled_at: datetime | None = None,
+    ) -> list[SourceObjectRecord]:
+        timestamp = disabled_at if disabled_at is not None else datetime.now(UTC)
+        affected_ids = [
+            source_object_id,
+            *(record.source_object_id for record in self.descendants_of(source_object_id)),
+        ]
+        disabled_records: list[SourceObjectRecord] = []
+
+        for affected_id in affected_ids:
+            record = self._require_object(affected_id, blocked_resource="source_deletion")
+            disabled_record = record.disable_for_source_deletion(
+                deletion_request_id=deletion_request_id,
+                disabled_at=timestamp,
+            )
+            self._objects[affected_id] = disabled_record
+            disabled_records.append(disabled_record)
+
+        return disabled_records
+
+    def assert_objects_renderable(
+        self,
+        scope: TenantScope,
+        source_object_ids: Iterable[str],
+        *,
+        blocked_resource: str = "report_render",
+    ) -> None:
+        for source_object_id in source_object_ids:
+            record = self._require_object(source_object_id, blocked_resource=blocked_resource)
+            assert_tenant_match(
+                scope,
+                resource_tenant_id=record.tenant_id,
+                resource_user_id=record.user_id,
+                resource_name=blocked_resource,
+            )
+            if not record.is_retrieval_eligible():
+                raise SourceLifecycleError(
+                    SourceLifecycleViolation(
+                        error_code="source_retrieval_disabled",
+                        reason="deleted or disabled source evidence cannot be rendered or cited",
+                        blocked_resource=blocked_resource,
+                        source_object_id=record.source_object_id,
+                        tenant_id=scope.tenant_id,
+                        user_id=scope.user_id,
+                    )
+                )
+
+    def _require_object(
+        self,
+        source_object_id: str,
+        *,
+        blocked_resource: str,
+    ) -> SourceObjectRecord:
+        record = self._objects.get(source_object_id)
+        if record is None:
+            raise SourceLifecycleError(
+                SourceLifecycleViolation(
+                    error_code="source_object_missing",
+                    reason="source object must be registered before lineage or retrieval checks",
+                    blocked_resource=blocked_resource,
+                    source_object_id=source_object_id,
+                )
+            )
+        return record
+
+
+def build_source_retrieval_filters(
+    scope: TenantScope,
+    *,
+    source_object_ids: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    filters: dict[str, Any] = {
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "retrieval_allowed": True,
+        "signed_url_allowed": True,
+        "share_link_allowed": True,
+        "model_context_allowed": True,
+        "source_deleted_at": None,
+        "blocked_lifecycle_statuses": tuple(status.value for status in BLOCKED_LIFECYCLE_STATUSES),
+    }
+    if source_object_ids is not None:
+        filters["source_object_ids"] = tuple(source_object_ids)
+    return filters
