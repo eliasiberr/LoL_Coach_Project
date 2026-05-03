@@ -1,0 +1,238 @@
+# Pipemaxxer Manifest — AI League of Legends Coach Product
+# Generated: 2026-05-03
+# Source: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md
+# Source type: master plan / multi-layer spec doc
+# Entry point: Batch 1* (Validate Spec — PLAN.md already exists as the spec)
+# Pattern: B (Layer/Plan Implementation, whole-plan scope)
+# Scope: All 11 build layers (Layer 0 through Layer 11+)
+
+feature: lol-coach-product
+display_name: AI League of Legends Coach
+created: "2026-05-03"
+source_doc: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md
+source_type: master_plan
+source_size_lines: 6210
+source_size_bytes: 326700
+entry_point: batch-1-validate-spec
+pipemaxxer_version: 1.0
+pipeline_pattern: B-whole-plan
+
+scope_warning: |
+  This pipeline covers the ENTIRE PLAN.md (all 11 build layers). The user
+  explicitly chose whole-plan scope despite the recommendation to start with
+  Layer 0. The resulting spec/TDD/strategy will be very large. Strongly
+  consider running /layermaxxer first if the spec/TDD become unmaintainable.
+
+paths:
+  # Pipeline artifacts (this directory)
+  pipeline_dir: /Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline
+  manifest: /Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/manifest.yaml
+  execution_guide: /Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/EXECUTION-GUIDE.md
+
+  # Spec/TDD/Strategy outputs (created during pipeline execution)
+  source_plan: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md  # Treated as spec-in-place
+  spec: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md  # PLAN.md is the spec, validated in-place
+  architecture: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-architecture.md
+  tdd: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-tdd.md
+  bootstrap: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-bootstrap.md
+  strategy: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-strategy.md
+
+  # Execution artifacts
+  kickoff: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-kickoff.md
+  push: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-push.md
+  status: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/status/lol-coach-product.yaml
+
+  # Existing reference docs
+  agents_md: /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md
+  planmaxer_reviews: /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/
+  planmaxer_handoffs: /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/handoffs/
+  planmaxer_holistic: /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/holistic-pass.md
+
+bead_prefix: lolc
+bead_cli: br  # Preferred per AGENTS.md; bd acceptable as fallback
+
+tech_stack:
+  monorepo: true
+  package_manager_ts: pnpm
+  package_manager_py: uv
+  web:
+    framework: Next.js App Router
+    language: TypeScript
+    styling: Tailwind CSS
+    location: apps/web
+  api:
+    framework: FastAPI
+    language: Python
+    orm: SQLAlchemy 2.x
+    migrations: Alembic
+    validation: Pydantic
+    location: services/api
+  workers:
+    language: Python
+    queue: Redis
+    framework: Celery|Dramatiq|RQ  # decide during scaffold
+    durable_state: Postgres
+    location: services/workers
+  replay_renderer:
+    language: Python  # orchestration; render env may be Windows/macOS host
+    location: services/replay-renderer
+    deferred_to: Layer 3B
+  shared_packages:
+    location: packages/
+    items:
+      - shared       # shared TypeScript types
+      - ui           # shared UI components
+      - coaching-schema  # report/finding/evidence/citation/quality schemas
+  database: Supabase Postgres
+  vector: pgvector  # added when Layer 6/10 chat begins
+  cache_queue: Redis (Railway or equivalent)
+  object_storage: Cloudflare R2 or Supabase Storage
+  ai_provider: OpenAI Responses API (direct, not Agents SDK)
+  deployment: Railway (with replay renderer portable to specialized hosts)
+  auth: Supabase Auth or Clerk (decide during scaffold)
+  billing: Stripe (Layer 5+)
+
+build_commands:
+  install_ts: pnpm install
+  install_py: uv sync
+  lint_ts: pnpm lint
+  lint_py: ruff check .
+  format_check_py: ruff format --check .
+  typecheck_ts: pnpm typecheck
+  typecheck_py: pyright  # or mypy if repo configures
+  test_ts: pnpm test
+  test_py: pytest
+  build_ts: pnpm build
+  ubs_changed_files: ubs <changed-files>  # bug scanner before commit
+
+coordination:
+  agentmail: true  # MCP Agent Mail referenced in AGENTS.md
+  beads: true      # br/bd referenced in AGENTS.md
+  bv: true         # graph-aware triage
+
+# Critical project conventions captured from AGENTS.md
+conventions:
+  branch: main  # ONLY main; never legacy default branch names
+  no_file_deletion_without_permission: true
+  no_destructive_git_commands: true
+  no_script_based_changes: true  # always edit manually or via parallel subagents
+  no_file_proliferation: true    # no V2/_improved/_enhanced variants
+  no_backwards_compatibility_shims: true  # greenfield, no users
+  test_after_changes: true       # ubs/ruff/pyright/pnpm checks mandatory
+
+# PLAN.md key structural elements (for downstream tooling)
+plan_structure:
+  total_sections: 22
+  major_sections:
+    - { id: 1, name: "Product North Star", lines: "10-231" }
+    - { id: 2, name: "Core Product Sections", lines: "233-447" }
+    - { id: 3, name: "Riot Compliance Guardrails", lines: "449-572" }
+    - { id: 4, name: "Data Sources", lines: "573-765" }
+    - { id: 5, name: "Subscription Tiers and Credit Packaging", lines: "767-1135" }
+    - { id: 6, name: "Recommended Technical Architecture", lines: "1136-1233" }
+    - { id: 7, name: "System Architecture", lines: "1235-1335" }
+    - { id: 8, name: "Data Model Draft", lines: "1337-2272" }
+    - { id: 9, name: "Coaching Engine Design", lines: "2916-3427" }
+    - { id: 10, name: "VOD Review Pipeline", lines: "3429-3818" }
+    - { id: 11, name: "Match Analysis Pipeline", lines: "3820-3934" }
+    - { id: 12, name: "Web App UX Plan", lines: "3936-4250" }
+    - { id: 13, name: "Web Replay Rendering UX Plan", lines: "4252-4401" }
+    - { id: 14, name: "Backend Services", lines: "4403-4872" }
+    - { id: 15, name: "Technical Decisions / ADRs", lines: "4874-5158" }
+    - { id: 16, name: "MVP Build Layers", lines: "5162-5700" }
+  adrs:
+    count: 13  # ADR-001 through ADR-013
+    range: "5162-5158"
+  build_layers:
+    count: 12  # Layer 0, 1, 2, 2.5, 3A, 3B, 3.5, 4, 5, 6, 7, 8, 9, 10, 11
+    layers:
+      - { id: 0, name: "Foundation and Evidence Schema", line: 5243 }
+      - { id: 1, name: "Focused Riot Match Import MVP", line: 5271 }
+      - { id: 2, name: "Timeline Coach Card", line: 5295 }
+      - { id: "2.5", name: "Internal Entitlements, Free Coach Memo, and Habit Shell", line: 5335 }
+      - { id: "3A", name: "Selected-Window VOD Contract and Pipeline", line: 5377 }
+      - { id: "3B", name: "Replay Render Canary", line: 5418 }
+      - { id: "3.5", name: "Evidence-Gap Upgrade Copy and Visible Packaging Prep", line: 5472 }
+      - { id: 4, name: "Mistake Memory and Habit Attempts", line: 5505 }
+      - { id: 5, name: "Subscription Packaging and Credits", line: 5533 }
+      - { id: 6, name: "Controlled Reviewed-Moment Follow-Up", line: 5555 }
+      - { id: 7, name: "Role Expansion", line: 5579 }
+      - { id: 8, name: "Optional Native Capture and Local Logs", line: 5593 }
+      - { id: 9, name: "Full VOD Upload Review", line: 5629 }
+      - { id: 10, name: "Full Ask-the-Coach Chat", line: 5654 }
+      - { id: 11, name: "Auto-Capture and Full Replay Automation", line: 5682 }
+
+# Key types/entities the spec defines (for handoff context)
+key_types:
+  evidence_spine:
+    - { name: "source_sessions", purpose: "Lifecycle gate: post-game eligibility, deletion state" }
+    - { name: "source_objects", purpose: "Universal source registry across all derived artifacts" }
+    - { name: "source_lineage_edges", purpose: "Graph for deletion/retrieval cascades" }
+    - { name: "evidence_items", purpose: "User-facing citation targets with scope/perspective metadata" }
+    - { name: "coaching_claims", purpose: "Smallest publishable unit of truth; carries support_label" }
+    - { name: "coaching_findings", purpose: "Durable user-facing coaching unit" }
+    - { name: "claim_evidence_refs", purpose: "Claim-to-evidence many-to-many with role" }
+    - { name: "report_quality_checks", purpose: "Deterministic + LLM gates blocking publication" }
+  user_match:
+    - { name: "users / tenants", purpose: "Tenant isolation primitives" }
+    - { name: "riot_account_profiles", purpose: "PUUID-keyed Riot identity" }
+    - { name: "user_riot_account_links", purpose: "RSO vs manual_preview verification levels" }
+    - { name: "matches / riot_raw_snapshots / match_participants", purpose: "Riot data normalization" }
+    - { name: "user_match_subjects", purpose: "Per-user match scoping with memory/chat/share flags" }
+    - { name: "review_windows / reviewed_moments", purpose: "Coaching unit scoping" }
+    - { name: "player_match_reports", purpose: "Publication envelope with revision links" }
+  vod_replay:
+    - { name: "replay_assets / replay_render_jobs", purpose: ".rofl rendering state machine (Layer 3)" }
+    - { name: "vod_assets / vod_analysis_jobs / vod_segments", purpose: "VOD analysis state machine" }
+  habit_memory:
+    - { name: "practice_habits / habit_attempts", purpose: "Layer 4: persistent habit loop" }
+    - { name: "mistake_patterns / mistake_pattern_occurrences", purpose: "Layer 4: cross-game memory" }
+    - { name: "user_feedback_on_findings", purpose: "Layer 4: feedback that recalculates patterns" }
+  subscription:
+    - { name: "subscription_entitlements / usage_events", purpose: "Layer 2.5a internal" }
+    - { name: "review_credits / vod_credit_ledger", purpose: "Layer 5 paid" }
+  chat:
+    - { name: "coach_chat_threads / coach_chat_messages", purpose: "Layer 6 (controlled), expanded Layer 10" }
+    - { name: "coach_knowledge_chunks", purpose: "Layer 10 retrieval index" }
+
+key_enums:
+  support_label:
+    canonical_values:
+      - vod_confirmed
+      - timeline_supported
+      - local_log_supported
+      - stat_inferred
+      - knowledge_based
+      - limited_data
+    legacy_forbidden:
+      - confirmed_from_vod
+      - supported_by_timeline
+      - inferred_from_stats
+  evidence_scope:
+    - timeline
+    - derived_metric
+    - replay_world_vod
+    - replay_player_fog_vod
+    - uploaded_player_pov_vod
+    - local_log
+    - knowledge
+
+quality_bar:
+  description: "PLAN.md itself is the quality bar — exhaustive, structured, self-consistent"
+  reference_planmaxer_reviews:
+    - /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/product-wedge-and-roadmap-report.md
+    - /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/evidence_spine_compliance_review_report.md
+    - /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/coaching_engine_quality_review_report.md
+    - /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/replay_rendering_ops_review_report.md
+
+handoff_dir: /Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline
+
+# Compliance/safety constraints from PLAN.md and AGENTS.md
+hard_constraints:
+  riot_post_game_only: true            # No live coaching, ever
+  no_riot_keys_client_side: true
+  rso_required_for_durable_features: true
+  manual_preview_no_durable_writes: true
+  evidence_spine_required: true        # All major claims cite finding+claim+evidence
+  source_deletion_synchronous_disable: true
+  active_match_lockout_at_service_layer: true
