@@ -1,0 +1,459 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Mapping, Sequence
+from hashlib import sha256
+from hmac import compare_digest
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+RESPONSES_API_CONTRACT_VERSION = "responses-api-text-format-v1"
+CASSETTE_SCHEMA_VERSION = "openai-cassette-v1"
+
+OpenAIPurpose = Literal["observation", "synthesis", "evaluator", "chat_answer"]
+CassetteMode = Literal["replay", "record"]
+
+_FORBIDDEN_KEY_NAMES = {
+    "api_key",
+    "authorization",
+    "bearer",
+    "chat_secret",
+    "private_url",
+    "access_token",
+    "refresh_token",
+    "riot_api_key",
+    "secret",
+    "signed_url",
+    "supabase_service_role_key",
+}
+
+_FORBIDDEN_VALUE_PATTERNS = (
+    re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE),
+    re.compile(r"\bRGAPI-[A-Za-z0-9-]+", re.IGNORECASE),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"https?://[^\s\"']*(?:X-Amz-Signature|X-Amz-Credential|Signature=)[^\s\"']*"),
+)
+
+
+class OpenAIContractError(ValueError):
+    def __init__(self, error_code: str, reason: str) -> None:
+        super().__init__(reason)
+        self.error_code = error_code
+        self.reason = reason
+
+
+def _canonical_json(payload: Mapping[str, Any] | Sequence[Any]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def compute_input_digest(
+    *,
+    input_schema_version: str,
+    responses_input: Sequence[Mapping[str, Any]],
+) -> str:
+    return sha256(
+        _canonical_json(
+            {
+                "input_schema_version": input_schema_version,
+                "responses_input": list(responses_input),
+            }
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _assert_non_empty_version(value: str, field_name: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise ValueError(f"{field_name} must be a non-empty version string")
+    return normalized
+
+
+def _walk_payload(payload: object, path: str = "$") -> list[tuple[str, object]]:
+    nodes: list[tuple[str, object]] = [(path, payload)]
+    if isinstance(payload, Mapping):
+        mapping_payload = cast(Mapping[object, object], payload)
+        for key, value in mapping_payload.items():
+            nodes.extend(_walk_payload(value, f"{path}.{key}"))
+        return nodes
+    if isinstance(payload, list | tuple):
+        sequence_payload = cast(Sequence[object], payload)
+        for index, value in enumerate(sequence_payload):
+            nodes.extend(_walk_payload(value, f"{path}[{index}]"))
+        return nodes
+    return nodes
+
+
+def assert_openai_payload_redacted(payload: Mapping[str, Any]) -> None:
+    for path, value in _walk_payload(payload):
+        key_name = path.rsplit(".", maxsplit=1)[-1].lower()
+        if key_name in _FORBIDDEN_KEY_NAMES and value not in (None, "", [], {}):
+            raise OpenAIContractError(
+                "openai_cassette_redaction_failed",
+                f"{path} contains a forbidden secret-bearing key",
+            )
+
+        if isinstance(value, str):
+            for pattern in _FORBIDDEN_VALUE_PATTERNS:
+                if pattern.search(value):
+                    raise OpenAIContractError(
+                        "openai_cassette_redaction_failed",
+                        f"{path} contains an unredacted secret or signed URL",
+                    )
+
+
+class StructuredOutputSchema(BaseModel):
+    model_config = ConfigDict(frozen=True, populate_by_name=True)
+
+    name: str
+    schema_version: str
+    json_schema: dict[str, Any] = Field(alias="schema")
+    strict: bool = True
+
+    @field_validator("name", "schema_version")
+    @classmethod
+    def _require_version_text(cls, value: str, info: Any) -> str:
+        return _assert_non_empty_version(value, info.field_name)
+
+    @field_validator("json_schema")
+    @classmethod
+    def _require_object_schema(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if value.get("type") != "object":
+            raise ValueError("structured outputs require a root object JSON Schema")
+        if "properties" not in value or "required" not in value:
+            raise ValueError("structured output schema must declare properties and required")
+        return value
+
+    def as_responses_text_format(self) -> dict[str, Any]:
+        return {
+            "type": "json_schema",
+            "name": self.name,
+            "schema": self.json_schema,
+            "strict": self.strict,
+        }
+
+
+class OpenAICostMetadata(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    total_tokens: int = Field(ge=0)
+    estimated_cost_usd: str
+
+    @field_validator("estimated_cost_usd")
+    @classmethod
+    def _require_cost_text(cls, value: str) -> str:
+        return _assert_non_empty_version(value, "estimated_cost_usd")
+
+
+class ModelAttemptArtifactEnvelope(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    provider: Literal["openai"] = "openai"
+    purpose: OpenAIPurpose
+    model_version: str
+    prompt_version: str
+    generator_version: str
+    responses_api_contract_version: str
+    cassette_schema_version: str
+    input_schema_version: str
+    input_digest: str
+    output_schema_version: str
+    output_digest: str
+    raw_attempt_artifact_ref: str
+    cost_metadata: OpenAICostMetadata
+    quality_gate_result_ids: tuple[str, ...]
+    redaction_status: Literal["redacted", "non_content_operational"] = "redacted"
+    contains_user_content: bool = False
+    contains_vod_frames: bool = False
+    contains_chat: bool = False
+
+    @field_validator(
+        "model_version",
+        "prompt_version",
+        "generator_version",
+        "responses_api_contract_version",
+        "cassette_schema_version",
+        "input_schema_version",
+        "input_digest",
+        "output_schema_version",
+        "output_digest",
+        "raw_attempt_artifact_ref",
+    )
+    @classmethod
+    def _require_text(cls, value: str, info: Any) -> str:
+        return _assert_non_empty_version(value, info.field_name)
+
+    def as_db_payload(self, *, tenant_id: str, user_id: str, job_id: str) -> dict[str, Any]:
+        return {
+            "tenant_id": tenant_id,
+            "user_id": user_id,
+            "job_id": job_id,
+            "purpose": self.purpose,
+            "provider": self.provider,
+            "model": self.model_version,
+            "prompt_version": self.prompt_version,
+            "input_digest": self.input_digest,
+            "output_schema_version": self.output_schema_version,
+            "output_digest": self.output_digest,
+            "cost_json": self.cost_metadata.model_dump(),
+            "raw_output_storage_object_id": self.raw_attempt_artifact_ref,
+            "redacted_output_json": {
+                "responses_api_contract_version": self.responses_api_contract_version,
+                "cassette_schema_version": self.cassette_schema_version,
+                "generator_version": self.generator_version,
+                "quality_gate_result_ids": list(self.quality_gate_result_ids),
+                "redaction_status": self.redaction_status,
+            },
+            "contains_user_content": self.contains_user_content,
+            "contains_vod_frames": self.contains_vod_frames,
+            "contains_chat": self.contains_chat,
+        }
+
+
+class OpenAIResponsesEnvelope(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    provider: Literal["openai"] = "openai"
+    purpose: OpenAIPurpose
+    model_version: str
+    prompt_version: str
+    generator_version: str
+    input_schema_version: str
+    responses_input: tuple[dict[str, Any], ...]
+    structured_output_schema: StructuredOutputSchema
+    quality_gate_result_ids: tuple[str, ...]
+    responses_api_contract_version: str = RESPONSES_API_CONTRACT_VERSION
+    cassette_schema_version: str = CASSETTE_SCHEMA_VERSION
+    input_digest: str | None = None
+
+    @field_validator(
+        "model_version",
+        "prompt_version",
+        "generator_version",
+        "input_schema_version",
+        "responses_api_contract_version",
+        "cassette_schema_version",
+    )
+    @classmethod
+    def _require_text(cls, value: str, info: Any) -> str:
+        return _assert_non_empty_version(value, info.field_name)
+
+    @field_validator("responses_input")
+    @classmethod
+    def _require_responses_input(
+        cls, value: tuple[dict[str, Any], ...]
+    ) -> tuple[dict[str, Any], ...]:
+        if not value:
+            raise ValueError("responses_input must include at least one Responses API message")
+        assert_openai_payload_redacted({"responses_input": list(value)})
+        return value
+
+    def model_post_init(self, __context: Any) -> None:
+        expected_digest = compute_input_digest(
+            input_schema_version=self.input_schema_version,
+            responses_input=self.responses_input,
+        )
+        if self.input_digest is None:
+            object.__setattr__(self, "input_digest", expected_digest)
+            return
+        if not compare_digest(self.input_digest, expected_digest):
+            raise OpenAIContractError(
+                "openai_input_digest_mismatch",
+                "input_digest must match the canonical Responses API input payload",
+            )
+
+    def as_responses_api_request(self) -> dict[str, Any]:
+        return {
+            "model": self.model_version,
+            "input": list(self.responses_input),
+            "text": {
+                "format": self.structured_output_schema.as_responses_text_format(),
+            },
+            "metadata": {
+                "provider": self.provider,
+                "purpose": self.purpose,
+                "prompt_version": self.prompt_version,
+                "generator_version": self.generator_version,
+                "input_schema_version": self.input_schema_version,
+                "input_digest": self.input_digest,
+                "responses_api_contract_version": self.responses_api_contract_version,
+                "cassette_schema_version": self.cassette_schema_version,
+                "quality_gate_result_ids": list(self.quality_gate_result_ids),
+            },
+        }
+
+    def build_attempt_artifact(
+        self,
+        *,
+        structured_output: Mapping[str, Any],
+        cost_metadata: OpenAICostMetadata,
+        raw_attempt_artifact_ref: str,
+    ) -> ModelAttemptArtifactEnvelope:
+        output_digest = sha256(_canonical_json(dict(structured_output)).encode("utf-8")).hexdigest()
+        return ModelAttemptArtifactEnvelope(
+            purpose=self.purpose,
+            model_version=self.model_version,
+            prompt_version=self.prompt_version,
+            generator_version=self.generator_version,
+            responses_api_contract_version=self.responses_api_contract_version,
+            cassette_schema_version=self.cassette_schema_version,
+            input_schema_version=self.input_schema_version,
+            input_digest=self.input_digest or "",
+            output_schema_version=self.structured_output_schema.schema_version,
+            output_digest=output_digest,
+            raw_attempt_artifact_ref=raw_attempt_artifact_ref,
+            cost_metadata=cost_metadata,
+            quality_gate_result_ids=self.quality_gate_result_ids,
+        )
+
+
+class OpenAICassette(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    cassette_schema_version: str
+    responses_api_contract_version: str
+    prompt_version: str
+    model_version: str
+    generator_version: str
+    input_schema_version: str
+    input_digest: str
+    output_schema_version: str
+    request: dict[str, Any]
+    structured_output: dict[str, Any]
+    cost_metadata: OpenAICostMetadata
+    raw_attempt_artifact_ref: str
+    quality_gate_result_ids: tuple[str, ...]
+    latency_ms: int = Field(ge=0)
+
+    @field_validator(
+        "cassette_schema_version",
+        "responses_api_contract_version",
+        "prompt_version",
+        "model_version",
+        "generator_version",
+        "input_schema_version",
+        "input_digest",
+        "output_schema_version",
+        "raw_attempt_artifact_ref",
+    )
+    @classmethod
+    def _require_text(cls, value: str, info: Any) -> str:
+        return _assert_non_empty_version(value, info.field_name)
+
+    @classmethod
+    def from_file(cls, cassette_path: Path) -> OpenAICassette:
+        try:
+            raw_payload = json.loads(cassette_path.read_text(encoding="utf-8"))
+            assert_openai_payload_redacted(raw_payload)
+            return cls.model_validate(raw_payload)
+        except (OSError, json.JSONDecodeError, ValidationError) as exc:
+            raise OpenAIContractError(
+                "openai_cassette_invalid",
+                f"{cassette_path} is not a valid redacted OpenAI cassette",
+            ) from exc
+
+    def assert_matches(self, envelope: OpenAIResponsesEnvelope) -> None:
+        expected = {
+            "cassette_schema_version": envelope.cassette_schema_version,
+            "responses_api_contract_version": envelope.responses_api_contract_version,
+            "prompt_version": envelope.prompt_version,
+            "model_version": envelope.model_version,
+            "generator_version": envelope.generator_version,
+            "input_schema_version": envelope.input_schema_version,
+            "input_digest": envelope.input_digest,
+            "output_schema_version": envelope.structured_output_schema.schema_version,
+            "quality_gate_result_ids": envelope.quality_gate_result_ids,
+        }
+        actual = {
+            "cassette_schema_version": self.cassette_schema_version,
+            "responses_api_contract_version": self.responses_api_contract_version,
+            "prompt_version": self.prompt_version,
+            "model_version": self.model_version,
+            "generator_version": self.generator_version,
+            "input_schema_version": self.input_schema_version,
+            "input_digest": self.input_digest,
+            "output_schema_version": self.output_schema_version,
+            "quality_gate_result_ids": self.quality_gate_result_ids,
+        }
+        if actual != expected:
+            raise OpenAIContractError(
+                "openai_cassette_stale_version",
+                "cassette metadata does not match the requested prompt/model/generator contract",
+            )
+        if self.request != envelope.as_responses_api_request():
+            raise OpenAIContractError(
+                "openai_cassette_request_mismatch",
+                "cassette request payload does not match the deterministic Responses envelope",
+            )
+
+    def build_attempt_artifact(
+        self, envelope: OpenAIResponsesEnvelope
+    ) -> ModelAttemptArtifactEnvelope:
+        self.assert_matches(envelope)
+        return envelope.build_attempt_artifact(
+            structured_output=self.structured_output,
+            cost_metadata=self.cost_metadata,
+            raw_attempt_artifact_ref=self.raw_attempt_artifact_ref,
+        )
+
+
+def _safe_key_part(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", value)
+
+
+def cassette_path_for_envelope(cassette_dir: Path, envelope: OpenAIResponsesEnvelope) -> Path:
+    filename = "__".join(
+        (
+            _safe_key_part(envelope.prompt_version),
+            _safe_key_part(envelope.model_version),
+            _safe_key_part(envelope.generator_version),
+            _safe_key_part(envelope.input_schema_version),
+            envelope.input_digest or "",
+        )
+    )
+    return cassette_dir / f"{filename}.json"
+
+
+def resolve_cassette_mode(*, rewrite_cassettes: bool = False) -> CassetteMode:
+    raw_mode = os.environ.get("AI_CASSETTE_MODE", "replay").strip().lower()
+    if raw_mode not in {"replay", "record"}:
+        raise OpenAIContractError(
+            "openai_cassette_mode_invalid",
+            "AI_CASSETTE_MODE must be either replay or record",
+        )
+    if raw_mode == "record" and not rewrite_cassettes:
+        raise OpenAIContractError(
+            "openai_cassette_record_requires_rewrite_flag",
+            "record mode is an explicit maintainer action and requires --rewrite-cassettes",
+        )
+    return raw_mode  # type: ignore[return-value]
+
+
+def replay_openai_cassette(
+    cassette_dir: Path,
+    envelope: OpenAIResponsesEnvelope,
+    *,
+    rewrite_cassettes: bool = False,
+) -> OpenAICassette:
+    mode = resolve_cassette_mode(rewrite_cassettes=rewrite_cassettes)
+    if mode != "replay":
+        raise OpenAIContractError(
+            "openai_cassette_record_not_implemented",
+            "record mode is intentionally outside the deterministic replay test harness",
+        )
+
+    cassette_path = cassette_path_for_envelope(cassette_dir, envelope)
+    if not cassette_path.exists():
+        raise OpenAIContractError(
+            "openai_cassette_missing",
+            "cassette replay is fail-closed when a versioned OpenAI cassette is missing",
+        )
+
+    cassette = OpenAICassette.from_file(cassette_path)
+    cassette.assert_matches(envelope)
+    return cassette

@@ -31,3 +31,14 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+markers = [
+  "cassette: deterministic AI cassette replay contract tests",
+  "model_attempt: model attempt artifact envelope tests",
+  "openai_contract: OpenAI Responses API contract tests"
+]
+
+[tool.pyright]
+extraPaths = ["src"]

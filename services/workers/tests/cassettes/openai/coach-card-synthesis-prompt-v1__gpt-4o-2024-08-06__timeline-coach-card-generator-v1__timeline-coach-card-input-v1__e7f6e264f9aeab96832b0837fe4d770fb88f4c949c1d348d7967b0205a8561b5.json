@@ -1,0 +1,101 @@
+{
+  "cassette_schema_version": "openai-cassette-v1",
+  "cost_metadata": {
+    "estimated_cost_usd": "0.0064",
+    "input_tokens": 840,
+    "output_tokens": 220,
+    "total_tokens": 1060
+  },
+  "generator_version": "timeline-coach-card-generator-v1",
+  "input_digest": "e7f6e264f9aeab96832b0837fe4d770fb88f4c949c1d348d7967b0205a8561b5",
+  "input_schema_version": "timeline-coach-card-input-v1",
+  "latency_ms": 840,
+  "model_version": "gpt-4o-2024-08-06",
+  "output_schema_version": "coach-card-synthesis-v1",
+  "prompt_version": "coach-card-synthesis-prompt-v1",
+  "quality_gate_result_ids": [
+    "T-L3A-CT-900",
+    "T-L2-PERF-900"
+  ],
+  "raw_attempt_artifact_ref": "storage://model-attempts/redacted/timeline-coach-card.json",
+  "request": {
+    "input": [
+      {
+        "content": "Synthesize one post-game Coach Card from reviewed evidence only.",
+        "role": "system"
+      },
+      {
+        "content": "{\"candidate_claims\": [{\"claim_id\": \"claim_timeline_001\", \"evidence_refs\": [\"evidence_timeline_001\"], \"known\": \"ADC died 18 seconds before dragon spawn.\", \"support_label\": \"timeline_supported\", \"unknown\": \"No VOD is available for spacing or target selection.\"}], \"match_id\": \"NA1_424242\", \"review_window\": \"13:40-14:05\", \"tenant_id\": \"tenant_test\", \"user_id\": \"user_test\"}",
+        "role": "user"
+      }
+    ],
+    "metadata": {
+      "cassette_schema_version": "openai-cassette-v1",
+      "generator_version": "timeline-coach-card-generator-v1",
+      "input_digest": "e7f6e264f9aeab96832b0837fe4d770fb88f4c949c1d348d7967b0205a8561b5",
+      "input_schema_version": "timeline-coach-card-input-v1",
+      "prompt_version": "coach-card-synthesis-prompt-v1",
+      "provider": "openai",
+      "purpose": "synthesis",
+      "quality_gate_result_ids": [
+        "T-L3A-CT-900",
+        "T-L2-PERF-900"
+      ],
+      "responses_api_contract_version": "responses-api-text-format-v1"
+    },
+    "model": "gpt-4o-2024-08-06",
+    "text": {
+      "format": {
+        "name": "coach_card_synthesis",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "coach_verdict": {
+              "type": "string"
+            },
+            "evidence_refs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "next_game_habit": {
+              "type": "string"
+            },
+            "positive_behavior": {
+              "type": "string"
+            },
+            "primary_improvement": {
+              "type": "string"
+            },
+            "reviewed_moment": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reviewed_moment",
+            "coach_verdict",
+            "primary_improvement",
+            "positive_behavior",
+            "next_game_habit",
+            "evidence_refs"
+          ],
+          "type": "object"
+        },
+        "strict": true,
+        "type": "json_schema"
+      }
+    }
+  },
+  "responses_api_contract_version": "responses-api-text-format-v1",
+  "structured_output": {
+    "coach_verdict": "The death before dragon gave away tempo.",
+    "evidence_refs": [
+      "evidence_timeline_001"
+    ],
+    "next_game_habit": "Recall or ping out by 45 seconds before dragon.",
+    "positive_behavior": "You grouped quickly after respawn.",
+    "primary_improvement": "Reset before the objective setup instead of staying.",
+    "reviewed_moment": "13:40 dragon setup"
+  }
+}
