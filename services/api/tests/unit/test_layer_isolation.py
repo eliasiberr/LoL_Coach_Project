@@ -1,0 +1,93 @@
+import unittest
+
+import pytest
+
+from app.migrations import (
+    FUTURE_LAYER_SCHEMA_OBJECTS,
+    LayerIsolationError,
+    assert_layer_isolation,
+    expected_schema_objects_through,
+    forbidden_schema_objects_for_layer,
+    layers_through,
+    verify_layer_isolation,
+)
+
+
+@pytest.mark.layer_isolation
+@pytest.mark.migration_boundary
+class TestLayerIsolation(unittest.TestCase):
+    def test_layers_through_rejects_unknown_layer(self) -> None:
+        with self.assertRaises(ValueError):
+            layers_through("L6")
+
+    def test_l0_boundary_excludes_riot_reports_vod_memory_chat_and_billing(self) -> None:
+        expected = expected_schema_objects_through("L0")
+        forbidden = forbidden_schema_objects_for_layer("L0")
+
+        self.assertIn("source_sessions", expected)
+        self.assertIn("support_labels", expected)
+        self.assertIn("riot_raw_snapshots", forbidden)
+        self.assertIn("coaching_findings", forbidden)
+        self.assertIn("vod_assets", forbidden)
+        self.assertIn("practice_habits", forbidden)
+        self.assertIn("stripe_subscriptions", forbidden)
+        self.assertIn("full_history_chat_threads", forbidden)
+
+    def test_l2_boundary_includes_evidence_spine_and_excludes_vod_memory_chat(self) -> None:
+        expected = expected_schema_objects_through("L2")
+        forbidden = forbidden_schema_objects_for_layer("L2")
+
+        self.assertIn("evidence_items", expected)
+        self.assertIn("coaching_findings", expected)
+        self.assertIn("coaching_claims", expected)
+        self.assertIn("claim_evidence_refs", expected)
+        self.assertIn("report_quality_checks", expected)
+        self.assertIn("vod_assets", forbidden)
+        self.assertIn("replay_render_jobs", forbidden)
+        self.assertIn("practice_habits", forbidden)
+        self.assertIn("full_history_chat_messages", forbidden)
+
+    def test_l5_boundary_allows_billing_but_never_future_live_or_native_surfaces(self) -> None:
+        expected = expected_schema_objects_through("L5")
+        forbidden = forbidden_schema_objects_for_layer("L5")
+
+        self.assertIn("stripe_subscriptions", expected)
+        self.assertIn("vod_credit_ledger", expected)
+        self.assertLessEqual(FUTURE_LAYER_SCHEMA_OBJECTS, forbidden)
+        self.assertIn("live_advice_events", forbidden)
+        self.assertIn("native_capture_sessions", forbidden)
+        self.assertIn("full_game_vod_reviews", forbidden)
+
+    def test_assert_layer_isolation_blocks_future_layer_leak(self) -> None:
+        observed = expected_schema_objects_through("L1") | {"practice_habits"}
+
+        with self.assertRaises(LayerIsolationError) as raised:
+            assert_layer_isolation(observed, "L1")
+
+        result = raised.exception.result
+        self.assertEqual(result.target_layer, "L1")
+        self.assertEqual(result.forbidden_schema_objects, ("practice_habits",))
+
+    def test_assert_layer_isolation_blocks_unowned_schema_object(self) -> None:
+        observed = expected_schema_objects_through("L2") | {"experimental_live_overlay"}
+
+        with self.assertRaises(LayerIsolationError) as raised:
+            assert_layer_isolation(observed, "L2")
+
+        self.assertEqual(
+            raised.exception.result.unexpected_schema_objects, ("experimental_live_overlay",)
+        )
+
+    def test_assert_layer_isolation_blocks_missing_owned_schema_object(self) -> None:
+        observed = expected_schema_objects_through("L0") - {"source_sessions"}
+
+        with self.assertRaises(LayerIsolationError) as raised:
+            assert_layer_isolation(observed, "L0")
+
+        self.assertEqual(raised.exception.result.missing_schema_objects, ("source_sessions",))
+
+    def test_verify_layer_isolation_simulates_each_boundary_until_l5(self) -> None:
+        results = verify_layer_isolation(through="L5")
+
+        self.assertEqual([result.target_layer for result in results], list(layers_through("L5")))
+        self.assertTrue(all(result.ok for result in results))
