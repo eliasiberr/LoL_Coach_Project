@@ -422,6 +422,33 @@ export const futureLayerSchemaStubs: readonly FutureLayerSchemaStub[] = [
   }
 ];
 
+export const coachCardQualityGateTestIdRegistry = [
+  {
+    test_id: "T-L0-UT-151",
+    title: "First Coach Card quality gate skeleton",
+    status: "active",
+    replacement_id: null
+  },
+  {
+    test_id: "T-L2-UT-274",
+    title: "Has at least one evidence-backed major finding",
+    status: "active",
+    replacement_id: null
+  },
+  {
+    test_id: "T-CC-IT-012",
+    title: "Evidence spine property invariant",
+    status: "active",
+    replacement_id: null
+  },
+  {
+    test_id: "T-CC-CT-900",
+    title: "Test ID append-only audit",
+    status: "active",
+    replacement_id: null
+  }
+] as const;
+
 export interface RawSourceSnapshot {
   id: string;
   tenant_id: string;
@@ -986,6 +1013,51 @@ export function evidenceScopeSupportsLabel(
   return supportLabelPolicies[supportLabel].primary_evidence_scopes.includes(evidenceScope);
 }
 
+export function isEvidenceBackedMajorFinding(finding: CoachingFinding): boolean {
+  if (
+    finding.publication_status !== "published" ||
+    finding.quality_status !== "pass" ||
+    finding.overall_support_label === "limited_data"
+  ) {
+    return false;
+  }
+
+  if (finding.severity !== "medium" && finding.severity !== "high") {
+    return false;
+  }
+
+  if (
+    finding.what_happened.trim() === "" ||
+    finding.why_it_matters.trim() === "" ||
+    finding.repeatable_cue === null ||
+    finding.repeatable_cue.trim() === "" ||
+    finding.data_limitations.length === 0
+  ) {
+    return false;
+  }
+
+  return finding.claims.some((claim) => {
+    if (
+      claim.claim_role === "limitation" ||
+      claim.support_label === "limited_data" ||
+      claim.publication_status !== "published" ||
+      claim.quality_status !== "pass"
+    ) {
+      return false;
+    }
+
+    return claim.evidence_refs.some(
+      (evidenceRef) =>
+        evidenceRef.ref_role === "primary" &&
+        evidenceRef.retrieval_allowed &&
+        evidenceRef.model_context_allowed &&
+        evidenceRef.source_deleted_at === null &&
+        evidenceRef.support_label === claim.support_label &&
+        evidenceScopeSupportsLabel(evidenceRef.support_label, evidenceRef.evidence_scope)
+    );
+  });
+}
+
 export function validateFirstCoachCardQualityGate(
   report: ReportEnvelope
 ): EvidenceSpineValidationResult {
@@ -1010,6 +1082,29 @@ export function validateFirstCoachCardQualityGate(
         check_id: "T-L0-UT-151",
         error_code: "critical_finding_limited_data",
         reason: "Limited data cannot be used as the support label for a critical primary finding.",
+        blocked_resource: "coaching_findings"
+      })
+    );
+  }
+
+  if (!report.findings.some(isEvidenceBackedMajorFinding)) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L2-UT-274",
+        error_code: "report_without_evidence_backed_major_finding",
+        reason: "A publishable Coach Card needs at least one evidence-backed major finding.",
+        blocked_resource: "coaching_findings"
+      })
+    );
+  }
+
+  if (primaryFinding !== undefined && !isEvidenceBackedMajorFinding(primaryFinding)) {
+    errors.push(
+      createReportQualityCheck(report, {
+        finding_id: primaryFinding.id,
+        check_id: "T-L2-UT-274",
+        error_code: "primary_finding_not_evidence_backed",
+        reason: "The primary Coach Card finding must be a published evidence-backed major finding.",
         blocked_resource: "coaching_findings"
       })
     );

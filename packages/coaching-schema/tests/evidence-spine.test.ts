@@ -7,11 +7,13 @@ import {
   type QualityCheck,
   type RawSourceSnapshot,
   type ReportEnvelope,
+  coachCardQualityGateTestIdRegistry,
   coachingSchemaJsonSchemas,
   citationShapeContracts,
   evidenceScopeHasPlayerPov,
   futureLayerSchemaStubs,
   futureLayerSchemaStubKinds,
+  isEvidenceBackedMajorFinding,
   l0ForbiddenFutureProductionTables,
   supportLabels,
   validateEvidenceSpineFinding,
@@ -540,6 +542,7 @@ describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
   it("accepts one verdict, one evidenced primary finding, one positive behavior, and one habit", () => {
     const result = validateFirstCoachCardQualityGate(report());
 
+    expect(isEvidenceBackedMajorFinding(finding())).toBe(true);
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
   });
@@ -610,7 +613,56 @@ describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
     expect(limitedCritical.ok).toBe(false);
     expect(limitedCritical.errors[0]?.error_code).toBe("critical_finding_limited_data");
     expect(scopeMismatch.ok).toBe(false);
-    expect(scopeMismatch.errors[0]?.error_code).toBe("primary_support_label_scope_mismatch");
+    expect(scopeMismatch.errors.map((error) => error.error_code)).toContain(
+      "primary_support_label_scope_mismatch"
+    );
+  });
+
+  it("blocks reports without one evidence-backed major finding", () => {
+    const noPrimaryEvidence = validateFirstCoachCardQualityGate(
+      report({
+        findings: [
+          finding({
+            claims: [
+              claim({
+                evidence_refs: []
+              })
+            ]
+          })
+        ]
+      })
+    );
+    const lowSeverityOnly = validateFirstCoachCardQualityGate(
+      report({
+        findings: [
+          finding({
+            severity: "low"
+          })
+        ]
+      })
+    );
+
+    expect(noPrimaryEvidence.ok).toBe(false);
+    expect(noPrimaryEvidence.errors.map((error) => error.error_code)).toContain(
+      "report_without_evidence_backed_major_finding"
+    );
+    expect(lowSeverityOnly.ok).toBe(false);
+    expect(lowSeverityOnly.errors.map((error) => error.error_code)).toContain(
+      "primary_finding_not_evidence_backed"
+    );
+  });
+
+  it("keeps quality-gate test IDs append-only for the skeleton contract", () => {
+    const testIds = coachCardQualityGateTestIdRegistry.map((entry) => entry.test_id);
+
+    expect(testIds).toEqual(["T-L0-UT-151", "T-L2-UT-274", "T-CC-IT-012", "T-CC-CT-900"]);
+    expect(new Set(testIds).size).toBe(testIds.length);
+    expect(coachCardQualityGateTestIdRegistry.every((entry) => entry.status === "active")).toBe(
+      true
+    );
+    expect(
+      coachCardQualityGateTestIdRegistry.every((entry) => entry.replacement_id === null)
+    ).toBe(true);
   });
 });
 
