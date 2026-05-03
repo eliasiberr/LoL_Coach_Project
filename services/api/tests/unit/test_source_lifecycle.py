@@ -2,6 +2,7 @@ import unittest
 from datetime import UTC, datetime
 
 from app.source_lifecycle import (
+    DELETION_PROPAGATION_OBJECT_KINDS,
     SourceLifecycleError,
     SourceLifecycleRegistry,
     SourceLifecycleStatus,
@@ -9,6 +10,7 @@ from app.source_lifecycle import (
     SourceObjectKind,
     SourceObjectRecord,
     build_source_retrieval_filters,
+    deletion_propagation_object_kind_values,
 )
 from app.tenant import require_tenant_scope
 
@@ -85,6 +87,26 @@ class TestSourceLifecycleRegistry(unittest.TestCase):
             self.assertEqual(record.source_deleted_at, disabled_at)
             self.assertEqual(record.retrieval_disabled_at, disabled_at)
             self.assertEqual(record.deletion_request_id, "delete-1")
+
+    def test_deletion_propagation_kinds_cover_private_future_surfaces_without_tables(self) -> None:
+        self.assertEqual(
+            deletion_propagation_object_kind_values(),
+            tuple(kind.value for kind in DELETION_PROPAGATION_OBJECT_KINDS),
+        )
+        self.assertGreaterEqual(
+            set(deletion_propagation_object_kind_values()),
+            {
+                "player_match_report",
+                "vod_asset",
+                "clip_asset",
+                "local_log",
+                "chat_chunk",
+                "knowledge_chunk",
+                "embedding",
+                "share_link",
+                "memory_occurrence",
+            },
+        )
 
     def test_report_render_blocks_deleted_or_disabled_evidence_before_payload(self) -> None:
         registry = SourceLifecycleRegistry()

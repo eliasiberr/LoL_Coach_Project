@@ -27,7 +27,12 @@ class SourceObjectKind(StrEnum):
     COACHING_CLAIM = "coaching_claim"
     COACHING_FINDING = "coaching_finding"
     PLAYER_MATCH_REPORT = "player_match_report"
+    VOD_ASSET = "vod_asset"
+    CLIP_ASSET = "clip_asset"
+    LOCAL_LOG = "local_log"
     CHAT_CHUNK = "chat_chunk"
+    KNOWLEDGE_CHUNK = "knowledge_chunk"
+    EMBEDDING = "embedding"
     MEMORY_OCCURRENCE = "memory_occurrence"
     STORAGE_OBJECT = "storage_object"
     SHARE_LINK = "share_link"
@@ -40,6 +45,20 @@ BLOCKED_LIFECYCLE_STATUSES = (
     SourceLifecycleStatus.RETRIEVAL_DISABLED,
     SourceLifecycleStatus.DELETED,
     SourceLifecycleStatus.DEIDENTIFIED,
+)
+
+DELETION_PROPAGATION_OBJECT_KINDS = (
+    SourceObjectKind.PLAYER_MATCH_REPORT,
+    SourceObjectKind.VOD_ASSET,
+    SourceObjectKind.CLIP_ASSET,
+    SourceObjectKind.LOCAL_LOG,
+    SourceObjectKind.CHAT_CHUNK,
+    SourceObjectKind.KNOWLEDGE_CHUNK,
+    SourceObjectKind.EMBEDDING,
+    SourceObjectKind.SHARE_LINK,
+    SourceObjectKind.MEMORY_OCCURRENCE,
+    SourceObjectKind.STORAGE_OBJECT,
+    SourceObjectKind.MODEL_ATTEMPT_ARTIFACT,
 )
 
 
@@ -264,3 +283,7 @@ def build_source_retrieval_filters(
     if source_object_ids is not None:
         filters["source_object_ids"] = tuple(source_object_ids)
     return filters
+
+
+def deletion_propagation_object_kind_values() -> tuple[str, ...]:
+    return tuple(kind.value for kind in DELETION_PROPAGATION_OBJECT_KINDS)

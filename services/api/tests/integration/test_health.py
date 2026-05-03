@@ -44,3 +44,60 @@ def test_privacy_surfaces_return_l0_shells_and_disclaimer__T_L0_SEC_048_T_L0_CC_
         raise AssertionError("privacy payload leaked Riot secret key name")
     if "SUPABASE_SERVICE_ROLE_KEY" in response.text:
         raise AssertionError("privacy payload leaked Supabase service key name")
+
+
+def test_source_deletion_shell_disables_retrieval_synchronously__T_CC_SEC_034() -> None:
+    response = TestClient(app).post(
+        "/privacy/source-deletions",
+        headers={"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"},
+        json={
+            "source_object_id": "source-session-1",
+            "deletion_request_id": "delete-1",
+            "descendants": [
+                {"source_object_id": "report-1", "object_kind": "player_match_report"},
+                {"source_object_id": "vod-1", "object_kind": "vod_asset"},
+                {"source_object_id": "clip-1", "object_kind": "clip_asset"},
+                {"source_object_id": "chat-1", "object_kind": "chat_chunk"},
+                {"source_object_id": "memory-1", "object_kind": "memory_occurrence"},
+                {"source_object_id": "share-1", "object_kind": "share_link"},
+            ],
+        },
+    )
+
+    assert response.status_code == 202  # nosec B101
+    payload = response.json()
+    assert payload["status"] == "accepted"  # nosec B101
+    assert payload["retrieval_disablement"] == "synchronous"  # nosec B101
+    assert payload["disabled_count"] == 7  # nosec B101
+    assert payload["forbidden_surfaces_enabled"] == []  # nosec B101
+    assert {"vod_asset", "clip_asset", "chat_chunk", "memory_occurrence", "share_link"}.issubset(
+        set(payload["propagation_object_kinds"])
+    )  # nosec B101
+    for affected_object in payload["affected_objects"]:
+        if affected_object["retrieval_allowed"] is not False:
+            raise AssertionError("deleted source descendants must immediately block retrieval")
+        if affected_object["signed_url_allowed"] is not False:
+            raise AssertionError("deleted source descendants must immediately block signed URLs")
+        if affected_object["share_link_allowed"] is not False:
+            raise AssertionError("deleted source descendants must immediately block share links")
+        if affected_object["model_context_allowed"] is not False:
+            raise AssertionError("deleted source descendants must immediately block model context")
+        if affected_object["memory_allowed"] is not False:
+            raise AssertionError("deleted source descendants must immediately block memory")
+        assert affected_object["lifecycle_status"] == "retrieval_disabled"  # nosec B101
+
+
+def test_source_deletion_shell_requires_tenant_scope__T_CC_SEC_005() -> None:
+    response = TestClient(app).post(
+        "/privacy/source-deletions",
+        json={
+            "source_object_id": "source-session-1",
+            "deletion_request_id": "delete-1",
+            "descendants": [],
+        },
+    )
+
+    if response.status_code != 403:
+        raise AssertionError("source deletion shell must reject missing tenant scope")
+    if response.json()["detail"]["error_code"] != "tenant_scope_required":
+        raise AssertionError("source deletion shell must fail closed without tenant scope")

@@ -1,6 +1,30 @@
-from fastapi import FastAPI
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, status
+from pydantic import BaseModel, Field
 
 from app.settings import ApiSettings
+from app.source_lifecycle import (
+    SourceLifecycleError,
+    SourceLifecycleRegistry,
+    SourceLineageEdge,
+    SourceObjectKind,
+    SourceObjectRecord,
+    deletion_propagation_object_kind_values,
+)
+from app.tenant import TenantScope, tenant_scope_from_headers
+
+
+class SourceDeletionObjectInput(BaseModel):
+    source_object_id: str = Field(min_length=1)
+    object_kind: SourceObjectKind
+
+
+class SourceDeletionRequest(BaseModel):
+    source_object_id: str = Field(min_length=1)
+    deletion_request_id: str = Field(min_length=1)
+    descendants: list[SourceDeletionObjectInput] = Field(default_factory=lambda: [])
+
 
 app = FastAPI(
     title="AI LoL Coach API",
@@ -59,4 +83,82 @@ def privacy_surfaces() -> dict[str, object]:
         ),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
+    }
+
+
+@app.post("/privacy/source-deletions", status_code=status.HTTP_202_ACCEPTED, tags=["privacy"])
+def request_source_deletion(
+    request: SourceDeletionRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    registry = SourceLifecycleRegistry()
+    registry.add_object(
+        SourceObjectRecord(
+            source_object_id=request.source_object_id,
+            object_kind=SourceObjectKind.SOURCE_SESSION,
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+        )
+    )
+
+    parent_id = request.source_object_id
+    for descendant in request.descendants:
+        registry.add_object(
+            SourceObjectRecord(
+                source_object_id=descendant.source_object_id,
+                object_kind=descendant.object_kind,
+                tenant_id=scope.tenant_id,
+                user_id=scope.user_id,
+            )
+        )
+        registry.add_edge(
+            SourceLineageEdge(
+                parent_source_object_id=parent_id,
+                child_source_object_id=descendant.source_object_id,
+            )
+        )
+        parent_id = descendant.source_object_id
+
+    try:
+        disabled_records = registry.disable_source_for_deletion(
+            request.source_object_id,
+            deletion_request_id=request.deletion_request_id,
+        )
+    except SourceLifecycleError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.violation.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "accepted",
+        "layer": "L0",
+        "post_game_only": True,
+        "deletion_request_id": request.deletion_request_id,
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "retrieval_disablement": "synchronous",
+        "async_cleanup_pending": True,
+        "hard_delete_completed": False,
+        "forbidden_surfaces_enabled": [],
+        "propagation_object_kinds": deletion_propagation_object_kind_values(),
+        "disabled_count": len(disabled_records),
+        "affected_objects": [
+            {
+                "source_object_id": record.source_object_id,
+                "object_kind": record.object_kind.value,
+                "retrieval_allowed": record.retrieval_allowed,
+                "signed_url_allowed": record.signed_url_allowed,
+                "share_link_allowed": record.share_link_allowed,
+                "model_context_allowed": record.model_context_allowed,
+                "memory_allowed": record.memory_allowed,
+                "lifecycle_status": record.lifecycle_status.value,
+                "source_deleted_at": (
+                    record.source_deleted_at.isoformat()
+                    if record.source_deleted_at is not None
+                    else None
+                ),
+            }
+            for record in disabled_records
+        ],
     }
