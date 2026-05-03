@@ -198,6 +198,96 @@ class TestL0MigrationBoundary(unittest.TestCase):
             self.assertIn("ck_source_lineage_edges_derivation_type", lineage_checks)
             self.assertIn("ck_source_lineage_edges_no_self_edge", lineage_checks)
 
+    def test_analysis_jobs_and_model_attempt_artifacts_carry_redaction_gates(self) -> None:
+        migration = load_l0_migration()
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            run_upgrade(migration, Operations(context))
+
+            inspector = inspect(connection)
+            analysis_job_columns = {
+                column["name"] for column in inspector.get_columns("analysis_jobs")
+            }
+            model_artifact_columns = {
+                column["name"] for column in inspector.get_columns("model_attempt_artifacts")
+            }
+            analysis_job_checks = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints("analysis_jobs")
+            }
+            model_artifact_checks = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints("model_attempt_artifacts")
+            }
+            analysis_job_uniques = {
+                constraint["name"]
+                for constraint in inspector.get_unique_constraints("analysis_jobs")
+            }
+
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "source_session_id",
+                    "source_object_id",
+                    "job_type",
+                    "status",
+                    "idempotency_key",
+                    "queue_name",
+                    "attempt_count",
+                    "max_attempts",
+                    "not_before_at",
+                    "started_at",
+                    "completed_at",
+                    "source_deleted_at",
+                    "last_error_code",
+                }.issubset(analysis_job_columns)
+            )
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "source_session_id",
+                    "source_object_id",
+                    "analysis_job_id",
+                    "storage_object_id",
+                    "artifact_kind",
+                    "attempt_type",
+                    "provider",
+                    "model",
+                    "prompt_version",
+                    "model_version",
+                    "generator_version",
+                    "input_digest",
+                    "output_digest",
+                    "status",
+                    "contains_source_content",
+                    "content_redaction_status",
+                    "payload",
+                    "redacted_payload_summary",
+                    "redacted_at",
+                    "source_deleted_at",
+                    "deletion_request_id",
+                    "retention_expires_at",
+                }.issubset(model_artifact_columns)
+            )
+            self.assertIn("ck_analysis_jobs_job_type", analysis_job_checks)
+            self.assertIn("ck_analysis_jobs_status", analysis_job_checks)
+            self.assertIn("ck_analysis_jobs_attempt_count", analysis_job_checks)
+            self.assertIn("ck_analysis_jobs_max_attempts", analysis_job_checks)
+            self.assertIn("uq_analysis_jobs_tenant_idempotency", analysis_job_uniques)
+            self.assertIn("ck_model_attempt_artifacts_kind", model_artifact_checks)
+            self.assertIn("ck_model_attempt_artifacts_status", model_artifact_checks)
+            self.assertIn("ck_model_attempt_artifacts_redaction_status", model_artifact_checks)
+            self.assertIn("ck_model_attempt_artifacts_non_content_redaction", model_artifact_checks)
+            self.assertIn("source_deletion", tuple_constant(migration, "ANALYSIS_JOB_TYPES"))
+            self.assertIn("redacted", tuple_constant(migration, "MODEL_ATTEMPT_STATUSES"))
+            self.assertIn(
+                "not_required", tuple_constant(migration, "MODEL_ATTEMPT_REDACTION_STATUSES")
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

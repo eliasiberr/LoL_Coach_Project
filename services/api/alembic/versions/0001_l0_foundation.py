@@ -107,6 +107,51 @@ STORAGE_DELETE_STATUSES: Final[tuple[str, ...]] = (
     "delete_failed",
 )
 
+ANALYSIS_JOB_TYPES: Final[tuple[str, ...]] = (
+    "riot_import",
+    "deterministic_metrics",
+    "candidate_review_windows",
+    "timeline_candidate_claims",
+    "coach_card_generation",
+    "quality_gate",
+    "source_deletion",
+)
+
+ANALYSIS_JOB_STATUSES: Final[tuple[str, ...]] = (
+    "queued",
+    "running",
+    "succeeded",
+    "failed_retryable",
+    "failed_final",
+    "cancelled",
+    "source_deleted",
+)
+
+MODEL_ATTEMPT_ARTIFACT_KINDS: Final[tuple[str, ...]] = (
+    "request",
+    "response",
+    "tool_trace",
+    "quality_evaluation",
+    "redacted_operational_audit",
+)
+
+MODEL_ATTEMPT_STATUSES: Final[tuple[str, ...]] = (
+    "created",
+    "succeeded",
+    "failed_retryable",
+    "failed_final",
+    "redacted",
+    "deleted",
+)
+
+MODEL_ATTEMPT_REDACTION_STATUSES: Final[tuple[str, ...]] = (
+    "not_required",
+    "pending",
+    "redacted",
+    "deleted",
+    "failed",
+)
+
 L0_PRODUCTION_TABLES: Final[tuple[str, ...]] = (
     "tenants",
     "users",
@@ -411,25 +456,66 @@ def upgrade() -> None:
         "analysis_jobs",
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
         sa.Column(
             "source_session_id",
             sa.String(length=64),
             sa.ForeignKey("source_sessions.id"),
             nullable=True,
         ),
+        sa.Column(
+            "source_object_id",
+            sa.String(length=64),
+            sa.ForeignKey("source_objects.id"),
+            nullable=True,
+        ),
         sa.Column("job_type", sa.String(length=80), nullable=False),
         sa.Column("status", sa.String(length=32), nullable=False),
-        sa.Column("idempotency_key", sa.String(length=160), nullable=True, unique=True),
+        sa.Column("idempotency_key", sa.String(length=160), nullable=False),
+        sa.Column("queue_name", sa.String(length=80), nullable=False),
+        sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("max_attempts", sa.Integer(), nullable=False, server_default="3"),
+        sa.Column("not_before_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("source_deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("last_error_code", sa.String(length=120), nullable=True),
         *_timestamps(),
+        sa.CheckConstraint(
+            "job_type in (" + ", ".join(f"'{job_type}'" for job_type in ANALYSIS_JOB_TYPES) + ")",
+            name="ck_analysis_jobs_job_type",
+        ),
+        sa.CheckConstraint(
+            "status in (" + ", ".join(f"'{status}'" for status in ANALYSIS_JOB_STATUSES) + ")",
+            name="ck_analysis_jobs_status",
+        ),
+        sa.CheckConstraint("attempt_count >= 0", name="ck_analysis_jobs_attempt_count"),
+        sa.CheckConstraint("max_attempts > 0", name="ck_analysis_jobs_max_attempts"),
+        sa.UniqueConstraint(
+            "tenant_id", "idempotency_key", name="uq_analysis_jobs_tenant_idempotency"
+        ),
     )
     op.create_table(
         "model_attempt_artifacts",
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
         sa.Column(
             "source_session_id",
             sa.String(length=64),
             sa.ForeignKey("source_sessions.id"),
+            nullable=True,
+        ),
+        sa.Column(
+            "source_object_id",
+            sa.String(length=64),
+            sa.ForeignKey("source_objects.id"),
+            nullable=True,
+        ),
+        sa.Column(
+            "analysis_job_id",
+            sa.String(length=64),
+            sa.ForeignKey("analysis_jobs.id"),
             nullable=True,
         ),
         sa.Column(
@@ -438,12 +524,50 @@ def upgrade() -> None:
             sa.ForeignKey("storage_objects.id"),
             nullable=True,
         ),
+        sa.Column("artifact_kind", sa.String(length=80), nullable=False),
         sa.Column("attempt_type", sa.String(length=80), nullable=False),
         sa.Column("provider", sa.String(length=80), nullable=False),
         sa.Column("model", sa.String(length=120), nullable=False),
+        sa.Column("prompt_version", sa.String(length=80), nullable=False),
+        sa.Column("model_version", sa.String(length=80), nullable=False),
+        sa.Column("generator_version", sa.String(length=80), nullable=False),
+        sa.Column("input_digest", sa.String(length=128), nullable=False),
+        sa.Column("output_digest", sa.String(length=128), nullable=True),
         sa.Column("status", sa.String(length=32), nullable=False),
-        sa.Column("payload", sa.JSON(), nullable=False),
+        sa.Column("contains_source_content", sa.Boolean(), nullable=False),
+        sa.Column("content_redaction_status", sa.String(length=48), nullable=False),
+        sa.Column("payload", sa.JSON(), nullable=True),
+        sa.Column("redacted_payload_summary", sa.JSON(), nullable=True),
+        sa.Column("redacted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("source_deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "deletion_request_id",
+            sa.String(length=64),
+            sa.ForeignKey("deletion_requests.id"),
+            nullable=True,
+        ),
+        sa.Column("retention_expires_at", sa.DateTime(timezone=True), nullable=True),
         *_timestamps(),
+        sa.CheckConstraint(
+            "artifact_kind in ("
+            + ", ".join(f"'{kind}'" for kind in MODEL_ATTEMPT_ARTIFACT_KINDS)
+            + ")",
+            name="ck_model_attempt_artifacts_kind",
+        ),
+        sa.CheckConstraint(
+            "status in (" + ", ".join(f"'{status}'" for status in MODEL_ATTEMPT_STATUSES) + ")",
+            name="ck_model_attempt_artifacts_status",
+        ),
+        sa.CheckConstraint(
+            "content_redaction_status in ("
+            + ", ".join(f"'{status}'" for status in MODEL_ATTEMPT_REDACTION_STATUSES)
+            + ")",
+            name="ck_model_attempt_artifacts_redaction_status",
+        ),
+        sa.CheckConstraint(
+            "contains_source_content = true or content_redaction_status = 'not_required'",
+            name="ck_model_attempt_artifacts_non_content_redaction",
+        ),
     )
 
 
