@@ -29,8 +29,30 @@ export const legacySupportLabels = [
 
 export type LegacySupportLabel = (typeof legacySupportLabels)[number];
 
+export const legacySupportLabelMap = {
+  confirmed_from_vod: "vod_confirmed",
+  supported_by_timeline: "timeline_supported",
+  inferred_from_stats: "stat_inferred"
+} as const satisfies Record<LegacySupportLabel, SupportLabel>;
+
 export function isSupportLabel(value: string): value is SupportLabel {
   return supportLabels.includes(value as SupportLabel);
+}
+
+export function isLegacySupportLabel(value: string): value is LegacySupportLabel {
+  return legacySupportLabels.includes(value as LegacySupportLabel);
+}
+
+export function canonicalizeDraftSupportLabel(value: string): SupportLabel {
+  if (isSupportLabel(value)) {
+    return value;
+  }
+
+  if (isLegacySupportLabel(value)) {
+    return legacySupportLabelMap[value];
+  }
+
+  throw new Error(`Invalid support label: ${value}`);
 }
 
 export function assertSupportLabel(value: string): SupportLabel {

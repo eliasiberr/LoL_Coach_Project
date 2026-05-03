@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   assertSupportLabel,
+  canonicalizeDraftSupportLabel,
+  legacySupportLabelMap,
   legacySupportLabels,
   supportLabelJsonSchema,
   supportLabels
@@ -19,7 +21,18 @@ describe("T-L0-CT-902 support label scaffold", () => {
     }
   });
 
+  it("canonicalizes legacy draft labels before persistence", () => {
+    expect(canonicalizeDraftSupportLabel("confirmed_from_vod")).toBe("vod_confirmed");
+    expect(canonicalizeDraftSupportLabel("supported_by_timeline")).toBe("timeline_supported");
+    expect(canonicalizeDraftSupportLabel("inferred_from_stats")).toBe("stat_inferred");
+    expect(canonicalizeDraftSupportLabel("limited_data")).toBe("limited_data");
+    expect(Object.keys(legacySupportLabelMap)).toEqual([...legacySupportLabels]);
+  });
+
   it("exports a JSON Schema enum for downstream validators", () => {
     expect(supportLabelJsonSchema.enum).toEqual(supportLabels);
+    expect(supportLabelJsonSchema.enum).not.toContain("confirmed_from_vod");
+    expect(supportLabelJsonSchema.enum).not.toContain("supported_by_timeline");
+    expect(supportLabelJsonSchema.enum).not.toContain("inferred_from_stats");
   });
 });
