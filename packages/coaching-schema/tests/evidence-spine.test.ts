@@ -98,7 +98,10 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
     expect(coachingSchemaJsonSchemas.evidenceItem.required).toContain("source_session_id");
     expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("support_label");
     expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("evidence_refs");
+    expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("claim_order");
+    expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("source_deleted_at");
     expect(coachingSchemaJsonSchemas.coachingFinding.required).toContain("claims");
+    expect(coachingSchemaJsonSchemas.coachingFinding.required).toContain("primary_claim_id");
     expect(coachingSchemaJsonSchemas.reportEnvelope.required).toContain("data_receipt");
     expect(coachingSchemaJsonSchemas.qualityCheck.required).toContain("check_id");
   });
@@ -191,6 +194,56 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
     ]);
   });
 
+  it("requires coaching claims to carry source-scope, limits, and publication gates", () => {
+    expect(coachingSchemaJsonSchemas.coachingClaim.required).toEqual([
+      "id",
+      "finding_id",
+      "tenant_id",
+      "user_id",
+      "match_id",
+      "claim_order",
+      "claim_role",
+      "claim_type",
+      "claim_text",
+      "support_label",
+      "confidence",
+      "confidence_reason",
+      "limits",
+      "evidence_refs",
+      "requires_vod",
+      "requires_local_log",
+      "hidden_information_risk",
+      "source_deleted_at",
+      "quality_status",
+      "publication_status"
+    ]);
+  });
+
+  it("requires coaching findings to carry reviewed-moment scope and primary claim ids", () => {
+    expect(coachingSchemaJsonSchemas.coachingFinding.required).toEqual([
+      "id",
+      "tenant_id",
+      "user_id",
+      "match_id",
+      "reviewed_moment_id",
+      "category",
+      "severity",
+      "title",
+      "what_happened",
+      "why_it_matters",
+      "better_play",
+      "positive_feedback",
+      "repeatable_cue",
+      "data_limitations",
+      "claims",
+      "primary_claim_id",
+      "overall_support_label",
+      "confidence",
+      "quality_status",
+      "publication_status"
+    ]);
+  });
+
   it("keeps replay-world VOD distinct from player-POV evidence", () => {
     expect(evidenceScopeHasPlayerPov("replay_world_vod")).toBe(false);
     expect(evidenceScopeHasPlayerPov("replay_player_fog_vod")).toBe(false);
@@ -223,6 +276,34 @@ describe("T-CC-IT-012 evidence spine invariant", () => {
 
     expect(result.ok).toBe(false);
     expect(result.errors[0]?.error_code).toBe("published_finding_without_claims");
+  });
+
+  it("rejects a published finding without a matching primary claim", () => {
+    const missingPrimary = validateEvidenceSpineFinding(finding({ primary_claim_id: null }));
+    const stalePrimary = validateEvidenceSpineFinding(finding({ primary_claim_id: "claim-missing" }));
+
+    expect(missingPrimary.ok).toBe(false);
+    expect(missingPrimary.errors[0]?.error_code).toBe("published_finding_without_primary_claim");
+    expect(stalePrimary.ok).toBe(false);
+    expect(stalePrimary.errors[0]?.error_code).toBe("primary_claim_not_found");
+  });
+
+  it("rejects claims outside the finding scope", () => {
+    const result = validateEvidenceSpineFinding(
+      finding({
+        claims: [
+          claim({
+            tenant_id: "other-tenant",
+            user_id: "other-user",
+            match_id: "other-match",
+            finding_id: "other-finding"
+          })
+        ]
+      })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errors[0]?.error_code).toBe("coaching_claim_scope_mismatch");
   });
 
   it("rejects a non-limitation claim without primary evidence", () => {
@@ -278,6 +359,46 @@ describe("T-CC-IT-012 evidence spine invariant", () => {
 
     expect(result.ok).toBe(false);
     expect(result.errors[0]?.error_code).toBe("claim_evidence_ref_source_disabled");
+  });
+
+  it("rejects deleted or hidden-information-risk claims", () => {
+    const deletedClaim = validateEvidenceSpineFinding(
+      finding({
+        claims: [claim({ source_deleted_at: "2026-05-03T20:30:00Z" })]
+      })
+    );
+    const hiddenInformationClaim = validateEvidenceSpineFinding(
+      finding({
+        claims: [claim({ hidden_information_risk: true })]
+      })
+    );
+
+    expect(deletedClaim.ok).toBe(false);
+    expect(deletedClaim.errors[0]?.error_code).toBe("coaching_claim_source_deleted");
+    expect(hiddenInformationClaim.ok).toBe(false);
+    expect(hiddenInformationClaim.errors[0]?.error_code).toBe("hidden_information_risk_claim");
+  });
+
+  it("rejects invalid claim confidence and missing known/inferred/unknown limits", () => {
+    const invalidConfidence = validateEvidenceSpineFinding(finding({ claims: [claim({ confidence: 1.2 })] }));
+    const missingLimits = validateEvidenceSpineFinding(
+      finding({
+        claims: [
+          claim({
+            limits: {
+              known: [],
+              inferred: [],
+              unknown: []
+            }
+          })
+        ]
+      })
+    );
+
+    expect(invalidConfidence.ok).toBe(false);
+    expect(invalidConfidence.errors[0]?.error_code).toBe("claim_confidence_out_of_range");
+    expect(missingLimits.ok).toBe(false);
+    expect(missingLimits.errors[0]?.error_code).toBe("claim_limits_missing");
   });
 
   it("rejects replay-world VOD when a claim requires player POV evidence", () => {

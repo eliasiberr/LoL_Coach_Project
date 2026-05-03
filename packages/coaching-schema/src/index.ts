@@ -374,6 +374,17 @@ export interface EvidenceSpineValidationResult {
 export function validateEvidenceSpineFinding(finding: CoachingFinding): EvidenceSpineValidationResult {
   const errors: QualityCheck[] = [];
 
+  if (!isSupportLabel(finding.overall_support_label)) {
+    errors.push(
+      createQualityCheck(finding, {
+        check_id: "T-L0-CT-902",
+        error_code: "invalid_finding_support_label",
+        reason: "Coaching findings must use canonical overall support labels.",
+        blocked_resource: "coaching_findings"
+      })
+    );
+  }
+
   if (finding.publication_status === "published" && finding.claims.length === 0) {
     errors.push(
       createQualityCheck(finding, {
@@ -385,7 +396,33 @@ export function validateEvidenceSpineFinding(finding: CoachingFinding): Evidence
     );
   }
 
+  if (finding.publication_status === "published") {
+    if (finding.primary_claim_id === null) {
+      errors.push(
+        createQualityCheck(finding, {
+          check_id: "T-CC-IT-012",
+          error_code: "published_finding_without_primary_claim",
+          reason: "Published findings must identify one primary coaching claim.",
+          blocked_resource: "coaching_findings"
+        })
+      );
+    } else if (!finding.claims.some((claim) => claim.id === finding.primary_claim_id)) {
+      errors.push(
+        createQualityCheck(finding, {
+          claim_id: finding.primary_claim_id,
+          check_id: "T-CC-IT-012",
+          error_code: "primary_claim_not_found",
+          reason: "The primary claim id must reference a claim on the same finding.",
+          blocked_resource: "coaching_findings"
+        })
+      );
+    }
+  }
+
   for (const claim of finding.claims) {
+    const claimErrors = validateCoachingClaim(finding, claim);
+    errors.push(...claimErrors);
+
     if (!isSupportLabel(claim.support_label)) {
       errors.push(
         createQualityCheck(finding, {
@@ -430,6 +467,81 @@ export function validateEvidenceSpineFinding(finding: CoachingFinding): Evidence
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+export function validateCoachingClaim(finding: CoachingFinding, claim: CoachingClaim): QualityCheck[] {
+  const errors: QualityCheck[] = [];
+
+  if (
+    claim.tenant_id !== finding.tenant_id ||
+    claim.user_id !== finding.user_id ||
+    claim.finding_id !== finding.id ||
+    (claim.match_id !== null && claim.match_id !== finding.match_id)
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L0-CT-025",
+        error_code: "coaching_claim_scope_mismatch",
+        reason: "Coaching claims must stay in the same tenant, user, finding, and match scope.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  if (claim.source_deleted_at !== null) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L0-CT-025",
+        error_code: "coaching_claim_source_deleted",
+        reason: "Claims derived from deleted sources cannot remain publishable.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  if (claim.hidden_information_risk) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-CC-IT-012",
+        error_code: "hidden_information_risk_claim",
+        reason: "Evidence-backed findings must not publish hidden-information-risk claims.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  if (claim.confidence < 0 || claim.confidence > 1) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L0-CT-025",
+        error_code: "claim_confidence_out_of_range",
+        reason: "Claim confidence must be a normalized value from 0 to 1.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  if (
+    claim.limits.known.length === 0 &&
+    claim.limits.inferred.length === 0 &&
+    claim.limits.unknown.length === 0
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L0-CT-025",
+        error_code: "claim_limits_missing",
+        reason: "Claims must describe known, inferred, or unknown limits for evidence review.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  return errors;
 }
 
 export function evidenceScopeHasPlayerPov(evidenceScope: EvidenceScope): boolean {
@@ -661,13 +773,20 @@ export const coachingClaimJsonSchema = {
     "finding_id",
     "tenant_id",
     "user_id",
+    "match_id",
+    "claim_order",
     "claim_role",
     "claim_type",
     "claim_text",
     "support_label",
     "confidence",
+    "confidence_reason",
     "limits",
     "evidence_refs",
+    "requires_vod",
+    "requires_local_log",
+    "hidden_information_risk",
+    "source_deleted_at",
     "quality_status",
     "publication_status"
   ],
@@ -705,10 +824,18 @@ export const coachingFindingJsonSchema = {
     "tenant_id",
     "user_id",
     "match_id",
+    "reviewed_moment_id",
+    "category",
+    "severity",
     "title",
     "what_happened",
     "why_it_matters",
+    "better_play",
+    "positive_feedback",
+    "repeatable_cue",
+    "data_limitations",
     "claims",
+    "primary_claim_id",
     "overall_support_label",
     "confidence",
     "quality_status",
