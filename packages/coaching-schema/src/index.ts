@@ -147,6 +147,10 @@ export const qualityStatuses = ["pass", "limited_data", "fail", "retracted"] as 
 
 export type QualityStatus = (typeof qualityStatuses)[number];
 
+export const qualityCheckStatuses = ["pass", "blocked", "warning"] as const;
+
+export type QualityCheckStatus = (typeof qualityCheckStatuses)[number];
+
 export const publicationStatuses = ["draft", "published", "retracted", "source_limited"] as const;
 
 export type PublicationStatus = (typeof publicationStatuses)[number];
@@ -332,16 +336,29 @@ export interface ReportEnvelope {
   tenant_id: string;
   user_id: string;
   match_id: string;
+  source_session_id: string;
   report_schema_version: string;
+  finding_schema_version: string;
+  evidence_schema_version: string;
+  quality_check_schema_version: string;
+  generator_version: string;
+  input_digest: string;
+  supersedes_report_id: string | null;
   analysis_level: AnalysisLevel;
   reviewed_moment: ReviewedMoment;
   findings: CoachingFinding[];
+  primary_finding_id: string;
   data_receipt: {
     evidence_used: EvidenceItem[];
     evidence_missing: string[];
     limitations: string[];
+    source_session_ids: string[];
+    source_object_ids: string[];
+    input_digest: string;
   };
   primary_next_game_habit: {
+    finding_id: string;
+    claim_id: string | null;
     cue: string;
     action: string;
     duration: string;
@@ -350,6 +367,9 @@ export interface ReportEnvelope {
   };
   positive_behavior_status: PositiveBehaviorStatus;
   quality_status: QualityStatus;
+  publication_status: PublicationStatus;
+  quality_checks: QualityCheck[];
+  source_deleted_at: string | null;
 }
 
 export interface QualityCheck {
@@ -357,13 +377,18 @@ export interface QualityCheck {
   tenant_id: string;
   user_id: string;
   check_id: string;
-  status: "pass" | "blocked" | "warning";
+  quality_check_schema_version: string;
+  generator_version: string;
+  status: QualityCheckStatus;
   error_code: string | null;
   reason: string;
+  blocking: boolean;
   blocked_resource: string | null;
+  report_id: string | null;
   finding_id: string | null;
   claim_id: string | null;
   evidence_item_id: string | null;
+  source_deleted_at: string | null;
 }
 
 export interface EvidenceSpineValidationResult {
@@ -463,6 +488,172 @@ export function validateEvidenceSpineFinding(finding: CoachingFinding): Evidence
     for (const evidenceRef of claim.evidence_refs) {
       const evidenceRefErrors = validateClaimEvidenceRef(finding, claim, evidenceRef);
       errors.push(...evidenceRefErrors);
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+export function validateReportEnvelope(report: ReportEnvelope): EvidenceSpineValidationResult {
+  const errors: QualityCheck[] = [];
+
+  if (report.source_deleted_at !== null) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-CT-024",
+        error_code: "report_source_deleted",
+        reason: "Reports derived from deleted sources cannot remain publishable.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  if (report.data_receipt.input_digest !== report.input_digest) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-CT-024",
+        error_code: "report_input_digest_mismatch",
+        reason: "Report envelopes must keep the rendered data receipt tied to the exact input digest.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  if (
+    report.reviewed_moment.tenant_id !== report.tenant_id ||
+    report.reviewed_moment.user_id !== report.user_id ||
+    report.reviewed_moment.match_id !== report.match_id
+  ) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-CT-024",
+        error_code: "reviewed_moment_scope_mismatch",
+        reason: "The reviewed moment must stay inside the report tenant, user, and match scope.",
+        blocked_resource: "reviewed_moments"
+      })
+    );
+  }
+
+  const primaryFinding = report.findings.find((finding) => finding.id === report.primary_finding_id);
+  if (primaryFinding === undefined) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-CT-024",
+        error_code: "report_without_primary_finding",
+        reason: "Report envelopes must identify exactly one primary coaching finding.",
+        blocked_resource: "coaching_findings"
+      })
+    );
+  }
+
+  if (report.primary_next_game_habit.finding_id !== report.primary_finding_id) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-CT-024",
+        error_code: "primary_habit_finding_mismatch",
+        reason: "The primary next-game habit must be tied to the report primary finding.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  if (
+    report.primary_next_game_habit.cue.trim() === "" ||
+    report.primary_next_game_habit.action.trim() === "" ||
+    report.primary_next_game_habit.duration.trim() === "" ||
+    report.primary_next_game_habit.success_metric.trim() === "" ||
+    report.primary_next_game_habit.future_evidence_requirement.trim() === ""
+  ) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-CT-024",
+        error_code: "primary_habit_incomplete",
+        reason: "The primary next-game habit must include cue, action, duration, success metric, and future evidence requirement.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  if (report.positive_behavior_status === "missing" && report.quality_status === "pass") {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-CT-024",
+        error_code: "positive_behavior_missing_for_pass_report",
+        reason: "A passing Coach Card needs evidenced or conservative positive behavior.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  for (const finding of report.findings) {
+    if (
+      finding.tenant_id !== report.tenant_id ||
+      finding.user_id !== report.user_id ||
+      finding.match_id !== report.match_id ||
+      (finding.reviewed_moment_id !== null && finding.reviewed_moment_id !== report.reviewed_moment.id)
+    ) {
+      errors.push(
+        createReportQualityCheck(report, {
+          finding_id: finding.id,
+          check_id: "T-L0-CT-024",
+          error_code: "report_finding_scope_mismatch",
+          reason: "Report findings must stay in the report tenant, user, match, and reviewed-moment scope.",
+          blocked_resource: "coaching_findings"
+        })
+      );
+    }
+
+    errors.push(...validateEvidenceSpineFinding(finding).errors);
+  }
+
+  for (const evidence of report.data_receipt.evidence_used) {
+    if (
+      evidence.tenant_id !== report.tenant_id ||
+      evidence.user_id !== report.user_id ||
+      evidence.source_session_id !== report.source_session_id
+    ) {
+      errors.push(
+        createReportQualityCheck(report, {
+          evidence_item_id: evidence.id,
+          check_id: "T-L0-CT-024",
+          error_code: "report_evidence_scope_mismatch",
+          reason: "Report data receipts must cite evidence from the same tenant, user, and source session.",
+          blocked_resource: "evidence_items"
+        })
+      );
+    }
+
+    if (evidence.source_deleted_at !== null || !evidence.retrieval_allowed || !evidence.model_context_allowed) {
+      errors.push(
+        createReportQualityCheck(report, {
+          evidence_item_id: evidence.id,
+          check_id: "T-L0-CT-024",
+          error_code: "report_evidence_source_disabled",
+          reason: "Deleted or retrieval-disabled evidence cannot remain in a report data receipt.",
+          blocked_resource: "evidence_items"
+        })
+      );
+    }
+  }
+
+  for (const qualityCheck of report.quality_checks) {
+    if (
+      qualityCheck.tenant_id !== report.tenant_id ||
+      qualityCheck.user_id !== report.user_id ||
+      qualityCheck.report_id !== report.id
+    ) {
+      errors.push(
+        createReportQualityCheck(report, {
+          check_id: "T-L0-CT-024",
+          error_code: "quality_check_scope_mismatch",
+          reason: "Report quality checks must stay in the same tenant, user, and report scope.",
+          blocked_resource: "report_quality_checks"
+        })
+      );
+    }
+
+    if (qualityCheck.status === "blocked" || qualityCheck.blocking) {
+      errors.push(qualityCheck);
     }
   }
 
@@ -651,13 +842,49 @@ function createQualityCheck(
     tenant_id: finding.tenant_id,
     user_id: finding.user_id,
     check_id: values.check_id,
+    quality_check_schema_version: "quality_check.v1",
+    generator_version: "deterministic-validator.v1",
     status: "blocked",
     error_code: values.error_code,
     reason: values.reason,
+    blocking: true,
     blocked_resource: values.blocked_resource,
+    report_id: null,
     finding_id: finding.id,
     claim_id: values.claim_id ?? null,
-    evidence_item_id: values.evidence_item_id ?? null
+    evidence_item_id: values.evidence_item_id ?? null,
+    source_deleted_at: null
+  };
+}
+
+function createReportQualityCheck(
+  report: ReportEnvelope,
+  values: {
+    check_id: string;
+    error_code: string;
+    reason: string;
+    blocked_resource: string;
+    finding_id?: string;
+    evidence_item_id?: string;
+  }
+): QualityCheck {
+  return {
+    id: `${values.check_id}:${values.error_code}:${values.finding_id ?? report.id}`,
+    tenant_id: report.tenant_id,
+    user_id: report.user_id,
+    check_id: values.check_id,
+    quality_check_schema_version: report.quality_check_schema_version,
+    generator_version: "deterministic-validator.v1",
+    status: "blocked",
+    error_code: values.error_code,
+    reason: values.reason,
+    blocking: true,
+    blocked_resource: values.blocked_resource,
+    report_id: report.id,
+    finding_id: values.finding_id ?? null,
+    claim_id: null,
+    evidence_item_id: values.evidence_item_id ?? null,
+    source_deleted_at: report.source_deleted_at
   };
 }
 
@@ -875,28 +1102,50 @@ export const reportEnvelopeJsonSchema = {
     "tenant_id",
     "user_id",
     "match_id",
+    "source_session_id",
     "report_schema_version",
+    "finding_schema_version",
+    "evidence_schema_version",
+    "quality_check_schema_version",
+    "generator_version",
+    "input_digest",
+    "supersedes_report_id",
     "analysis_level",
     "reviewed_moment",
     "findings",
+    "primary_finding_id",
     "data_receipt",
     "primary_next_game_habit",
     "positive_behavior_status",
-    "quality_status"
+    "quality_status",
+    "publication_status",
+    "quality_checks",
+    "source_deleted_at"
   ],
   properties: {
     id: stringSchema,
     tenant_id: stringSchema,
     user_id: stringSchema,
     match_id: stringSchema,
+    source_session_id: stringSchema,
     report_schema_version: stringSchema,
+    finding_schema_version: stringSchema,
+    evidence_schema_version: stringSchema,
+    quality_check_schema_version: stringSchema,
+    generator_version: stringSchema,
+    input_digest: stringSchema,
+    supersedes_report_id: nullableStringSchema,
     analysis_level: { type: "string", enum: analysisLevels },
     reviewed_moment: { type: "object" },
     findings: { type: "array", items: coachingFindingJsonSchema },
+    primary_finding_id: stringSchema,
     data_receipt: { type: "object" },
     primary_next_game_habit: { type: "object" },
     positive_behavior_status: { type: "string", enum: positiveBehaviorStatuses },
-    quality_status: { type: "string", enum: qualityStatuses }
+    quality_status: { type: "string", enum: qualityStatuses },
+    publication_status: { type: "string", enum: publicationStatuses },
+    quality_checks: { type: "array", items: { type: "object" } },
+    source_deleted_at: nullableStringSchema
   }
 } as const;
 
@@ -905,19 +1154,41 @@ export const qualityCheckJsonSchema = {
   title: "QualityCheck",
   type: "object",
   additionalProperties: false,
-  required: ["id", "tenant_id", "user_id", "check_id", "status", "reason"],
+  required: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "check_id",
+    "quality_check_schema_version",
+    "generator_version",
+    "status",
+    "error_code",
+    "reason",
+    "blocking",
+    "blocked_resource",
+    "report_id",
+    "finding_id",
+    "claim_id",
+    "evidence_item_id",
+    "source_deleted_at"
+  ],
   properties: {
     id: stringSchema,
     tenant_id: stringSchema,
     user_id: stringSchema,
     check_id: stringSchema,
-    status: { type: "string", enum: ["pass", "blocked", "warning"] },
+    quality_check_schema_version: stringSchema,
+    generator_version: stringSchema,
+    status: { type: "string", enum: qualityCheckStatuses },
     error_code: nullableStringSchema,
     reason: stringSchema,
+    blocking: booleanSchema,
     blocked_resource: nullableStringSchema,
+    report_id: nullableStringSchema,
     finding_id: nullableStringSchema,
     claim_id: nullableStringSchema,
-    evidence_item_id: nullableStringSchema
+    evidence_item_id: nullableStringSchema,
+    source_deleted_at: nullableStringSchema
   }
 } as const;
 

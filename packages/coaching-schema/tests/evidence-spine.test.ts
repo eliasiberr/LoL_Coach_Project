@@ -4,11 +4,14 @@ import {
   type CoachingClaim,
   type CoachingFinding,
   type EvidenceItem,
+  type QualityCheck,
   type RawSourceSnapshot,
+  type ReportEnvelope,
   coachingSchemaJsonSchemas,
   evidenceScopeHasPlayerPov,
   supportLabels,
-  validateEvidenceSpineFinding
+  validateEvidenceSpineFinding,
+  validateReportEnvelope
 } from "../src";
 
 const primaryTimelineRef: ClaimEvidenceRef = {
@@ -35,6 +38,31 @@ const primaryTimelineRef: ClaimEvidenceRef = {
   retrieval_allowed: true,
   model_context_allowed: true,
   source_deleted_at: null
+};
+
+const primaryTimelineEvidence: EvidenceItem = {
+  id: "evidence-1",
+  tenant_id: "tenant-1",
+  user_id: "user-1",
+  source_session_id: "source-session-1",
+  source_object_id: "source-object-1",
+  evidence_scope: "timeline",
+  source_type: "riot_timeline_event",
+  citation_label: "Dragon death timing",
+  summary: "Riot timeline shows death before dragon spawn.",
+  source_uri: "s3://private/source-snapshots/timeline.json",
+  source_hash: "sha256:timeline",
+  source_lifecycle_status: "published",
+  player_visibility: "player_visible",
+  camera_perspective: "riot_timeline",
+  game_time_start_ms: 920000,
+  game_time_end_ms: 955000,
+  video_time_start_ms: null,
+  video_time_end_ms: null,
+  retrieval_allowed: true,
+  model_context_allowed: true,
+  source_deleted_at: null,
+  metadata: { riot_match_id: "NA1_123" }
 };
 
 function claim(overrides: Partial<CoachingClaim> = {}): CoachingClaim {
@@ -93,6 +121,85 @@ function finding(overrides: Partial<CoachingFinding> = {}): CoachingFinding {
   };
 }
 
+function qualityCheck(overrides: Partial<QualityCheck> = {}): QualityCheck {
+  return {
+    id: "quality-check-1",
+    tenant_id: "tenant-1",
+    user_id: "user-1",
+    check_id: "T-L0-CT-024",
+    quality_check_schema_version: "quality_check.v1",
+    generator_version: "deterministic-validator.v1",
+    status: "pass",
+    error_code: null,
+    reason: "Report envelope passed deterministic schema gate.",
+    blocking: false,
+    blocked_resource: null,
+    report_id: "report-1",
+    finding_id: null,
+    claim_id: null,
+    evidence_item_id: null,
+    source_deleted_at: null,
+    ...overrides
+  };
+}
+
+function report(overrides: Partial<ReportEnvelope> = {}): ReportEnvelope {
+  return {
+    id: "report-1",
+    tenant_id: "tenant-1",
+    user_id: "user-1",
+    match_id: "match-1",
+    source_session_id: "source-session-1",
+    report_schema_version: "report.v1",
+    finding_schema_version: "finding.v1",
+    evidence_schema_version: "evidence.v1",
+    quality_check_schema_version: "quality_check.v1",
+    generator_version: "coach-engine.test.v1",
+    input_digest: "sha256:inputs",
+    supersedes_report_id: null,
+    analysis_level: "timeline_only",
+    reviewed_moment: {
+      id: "moment-1",
+      tenant_id: "tenant-1",
+      user_id: "user-1",
+      match_id: "match-1",
+      review_window_id: "window-1",
+      source_mode: "timeline_only",
+      title: "Dragon setup death",
+      coach_verdict: "You lost objective setup by dying before dragon.",
+      primary_finding_id: "finding-1",
+      positive_finding_id: "finding-positive",
+      primary_habit_id: null,
+      quality_status: "pass"
+    },
+    findings: [finding()],
+    primary_finding_id: "finding-1",
+    data_receipt: {
+      evidence_used: [primaryTimelineEvidence],
+      evidence_missing: ["VOD for spacing and wave state"],
+      limitations: ["Timeline-only review cannot confirm camera attention."],
+      source_session_ids: ["source-session-1"],
+      source_object_ids: ["source-object-1"],
+      input_digest: "sha256:inputs"
+    },
+    primary_next_game_habit: {
+      finding_id: "finding-1",
+      claim_id: "claim-1",
+      cue: "Dragon in 45 seconds",
+      action: "Reset and arrive before river setup starts",
+      duration: "next three ranked games",
+      success_metric: "No death within 45 seconds before dragon",
+      future_evidence_requirement: "Riot timeline can judge death timing; VOD can judge spacing."
+    },
+    positive_behavior_status: "evidenced",
+    quality_status: "pass",
+    publication_status: "published",
+    quality_checks: [qualityCheck()],
+    source_deleted_at: null,
+    ...overrides
+  };
+}
+
 describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
   it("exports JSON Schema descriptors for Python-side validators", () => {
     expect(coachingSchemaJsonSchemas.evidenceItem.required).toContain("source_session_id");
@@ -103,7 +210,10 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
     expect(coachingSchemaJsonSchemas.coachingFinding.required).toContain("claims");
     expect(coachingSchemaJsonSchemas.coachingFinding.required).toContain("primary_claim_id");
     expect(coachingSchemaJsonSchemas.reportEnvelope.required).toContain("data_receipt");
+    expect(coachingSchemaJsonSchemas.reportEnvelope.required).toContain("quality_checks");
+    expect(coachingSchemaJsonSchemas.reportEnvelope.required).toContain("input_digest");
     expect(coachingSchemaJsonSchemas.qualityCheck.required).toContain("check_id");
+    expect(coachingSchemaJsonSchemas.qualityCheck.required).toContain("blocking");
   });
 
   it("keeps claim-level support labels instead of inheriting one finding label", () => {
@@ -267,6 +377,157 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
 
     expect(snapshot.retention_allowed).toBe(true);
     expect(snapshot.payload).toEqual({ riot_match_id: "NA1_123" });
+  });
+
+  it("requires report envelopes to carry revision, receipt, habit, and quality gates", () => {
+    expect(coachingSchemaJsonSchemas.reportEnvelope.required).toEqual([
+      "id",
+      "tenant_id",
+      "user_id",
+      "match_id",
+      "source_session_id",
+      "report_schema_version",
+      "finding_schema_version",
+      "evidence_schema_version",
+      "quality_check_schema_version",
+      "generator_version",
+      "input_digest",
+      "supersedes_report_id",
+      "analysis_level",
+      "reviewed_moment",
+      "findings",
+      "primary_finding_id",
+      "data_receipt",
+      "primary_next_game_habit",
+      "positive_behavior_status",
+      "quality_status",
+      "publication_status",
+      "quality_checks",
+      "source_deleted_at"
+    ]);
+  });
+
+  it("requires quality checks to carry publication-blocking scope", () => {
+    expect(coachingSchemaJsonSchemas.qualityCheck.required).toEqual([
+      "id",
+      "tenant_id",
+      "user_id",
+      "check_id",
+      "quality_check_schema_version",
+      "generator_version",
+      "status",
+      "error_code",
+      "reason",
+      "blocking",
+      "blocked_resource",
+      "report_id",
+      "finding_id",
+      "claim_id",
+      "evidence_item_id",
+      "source_deleted_at"
+    ]);
+  });
+});
+
+describe("T-L0-CT-024 report envelope and quality-check invariant", () => {
+  it("accepts a focused report with one reviewed moment, one primary finding, and one habit", () => {
+    const result = validateReportEnvelope(report());
+
+    expect(result.ok).toBe(true);
+    expect(result.errors).toEqual([]);
+  });
+
+  it("blocks publication when the primary finding or habit link is missing", () => {
+    const missingPrimary = validateReportEnvelope(report({ primary_finding_id: "missing" }));
+    const habitMismatch = validateReportEnvelope(
+      report({
+        primary_next_game_habit: {
+          ...report().primary_next_game_habit,
+          finding_id: "finding-other"
+        }
+      })
+    );
+
+    expect(missingPrimary.ok).toBe(false);
+    expect(missingPrimary.errors[0]?.error_code).toBe("report_without_primary_finding");
+    expect(habitMismatch.ok).toBe(false);
+    expect(habitMismatch.errors[0]?.error_code).toBe("primary_habit_finding_mismatch");
+  });
+
+  it("blocks pass reports with missing positive behavior or incomplete habits", () => {
+    const missingPositive = validateReportEnvelope(report({ positive_behavior_status: "missing" }));
+    const incompleteHabit = validateReportEnvelope(
+      report({
+        primary_next_game_habit: {
+          ...report().primary_next_game_habit,
+          success_metric: ""
+        }
+      })
+    );
+
+    expect(missingPositive.ok).toBe(false);
+    expect(missingPositive.errors[0]?.error_code).toBe(
+      "positive_behavior_missing_for_pass_report"
+    );
+    expect(incompleteHabit.ok).toBe(false);
+    expect(incompleteHabit.errors[0]?.error_code).toBe("primary_habit_incomplete");
+  });
+
+  it("blocks deleted evidence and blocking quality checks before publication", () => {
+    const deletedEvidence = validateReportEnvelope(
+      report({
+        data_receipt: {
+          ...report().data_receipt,
+          evidence_used: [
+            {
+              ...primaryTimelineEvidence,
+              retrieval_allowed: false,
+              source_deleted_at: "2026-05-03T20:45:00Z"
+            }
+          ]
+        }
+      })
+    );
+    const blockingQualityCheck = validateReportEnvelope(
+      report({
+        quality_checks: [
+          qualityCheck({
+            id: "blocking-check",
+            status: "blocked",
+            blocking: true,
+            error_code: "unsupported_claim",
+            reason: "Unsupported claim blocks publication.",
+            blocked_resource: "coaching_claims"
+          })
+        ]
+      })
+    );
+
+    expect(deletedEvidence.ok).toBe(false);
+    expect(deletedEvidence.errors[0]?.error_code).toBe("report_evidence_source_disabled");
+    expect(blockingQualityCheck.ok).toBe(false);
+    expect(blockingQualityCheck.errors[0]?.error_code).toBe("unsupported_claim");
+  });
+
+  it("blocks report receipts whose input digest or quality-check scope drifts", () => {
+    const digestMismatch = validateReportEnvelope(
+      report({
+        data_receipt: {
+          ...report().data_receipt,
+          input_digest: "sha256:other"
+        }
+      })
+    );
+    const qualityScopeMismatch = validateReportEnvelope(
+      report({
+        quality_checks: [qualityCheck({ report_id: "other-report" })]
+      })
+    );
+
+    expect(digestMismatch.ok).toBe(false);
+    expect(digestMismatch.errors[0]?.error_code).toBe("report_input_digest_mismatch");
+    expect(qualityScopeMismatch.ok).toBe(false);
+    expect(qualityScopeMismatch.errors[0]?.error_code).toBe("quality_check_scope_mismatch");
   });
 });
 
