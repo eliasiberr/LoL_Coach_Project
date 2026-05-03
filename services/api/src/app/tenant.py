@@ -111,6 +111,31 @@ def build_retrieval_filters(
     return filters
 
 
+def build_chat_retrieval_filters(
+    scope: TenantScope,
+    *,
+    match_scope_id: str | None,
+    reviewed_moment_id: str | None = None,
+) -> dict[str, Any]:
+    filters = build_retrieval_filters(
+        scope,
+        match_scope_id=_required_identifier(match_scope_id, field_name="match_scope_id"),
+    )
+    filters.update(
+        {
+            "publication_state": "published",
+            "evidence_scope": "reviewed_moment",
+            "reviewed_evidence_only": True,
+        }
+    )
+    if reviewed_moment_id is not None:
+        filters["reviewed_moment_id"] = _required_identifier(
+            reviewed_moment_id,
+            field_name="reviewed_moment_id",
+        )
+    return filters
+
+
 def tenant_scope_from_headers(
     x_tenant_id: Annotated[str | None, Header(alias=TENANT_HEADER)] = None,
     x_user_id: Annotated[str | None, Header(alias=USER_HEADER)] = None,
