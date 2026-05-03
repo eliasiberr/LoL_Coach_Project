@@ -1,0 +1,41 @@
+# /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/status/lol-coach-product.yaml
+feature: lol-coach-product
+display_name: AI League of Legends Coach
+created: "2026-05-03"
+status: ready_for_execution
+
+sources_of_truth: { spec: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md, tdd: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-tdd.md, strategy: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-strategy.md, bootstrap: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-bootstrap.md, architecture: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-architecture.md, agents_md: /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md, manifest: /Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/manifest.yaml }
+prompts: { kickoff: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-kickoff.md, push: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-push.md }
+beads: { prefix: lolc, cli: br, inventory_command: "br list --limit 0 --json", ready_command: "br ready --limit 0 --json", expected_total: "120-180", current_total_open: 179, current_epics: 15, current_features: 16, current_tasks: 148, current_ready_total: 12, current_phase_ready_command: "br ready --limit 0 --label phase-0a --json", current_phase_ready: 1, current_phase_first_bead: lolc-feat-P0a-monorepo-scaffold }
+provider_env: { root_env_file: /Users/elias/Desktop/LoL_Coach_Project/.env, gitignored: true, available: [SUPABASE_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, SUPABASE_SERVICE_ROLE_KEY, RIOT_API_KEY, OPENAI_API_KEY], pending_non_key_config: [DATABASE_URL, SUPABASE_DB_DIRECT_URL, SUPABASE_JWKS_URL], policy: "Use real provider envs for Supabase/Riot/OpenAI integrations; deterministic fixtures, OpenAI cassette replay, and L3B mock render worker are allowed only where bootstrap requires them." }
+
+current_phase: phase-0a-monorepo-scaffold
+phases:
+  - { id: phase-0a, name: Monorepo scaffold, layer: L0, status: ready, expected_beads: "5-8" }
+  - { id: phase-0b, name: Evidence spine schemas, layer: L0, status: "blocked-by:phase-0a", expected_beads: "12-20" }
+  - { id: phase-0c, name: Privacy and Riot disclaimer surfaces, layer: L0, status: "blocked-by:phase-0b", expected_beads: "5" }
+  - { id: phase-1a, name: Riot read path and raw snapshots, layer: L1, status: "blocked-by:phase-0c", expected_beads: "8" }
+  - { id: phase-1b, name: Derived metrics and review windows, layer: L1, status: "blocked-by:phase-1a", expected_beads: "10" }
+  - { id: phase-2a, name: Timeline candidate claim generation, layer: L2, status: "blocked-by:phase-1b", expected_beads: "6" }
+  - { id: phase-2b, name: Timeline Coach Card synthesis, layer: L2, status: "blocked-by:phase-2a", expected_beads: "12" }
+  - { id: phase-2c, name: Coach Card UI and habit handoff, layer: L2, status: "blocked-by:phase-2b", expected_beads: "7" }
+  - { id: phase-2-5a, name: Internal entitlement scaffolding, layer: L2.5, status: "blocked-by:phase-2c", expected_beads: "6" }
+  - { id: phase-3a0, name: VOD/replay shared contract slice, layer: L3A, status: "blocked-by:phase-2-5a", expected_beads: "5" }
+  - { id: phase-3a, name: VOD/replay fallback pipeline, layer: L3A, status: "blocked-by:phase-3a0", expected_beads: "15" }
+  - { id: phase-3b0, name: Render-host readiness pre-phase, layer: L3B, status: "blocked-by:phase-3a0", expected_beads: "4" }
+  - { id: phase-3b, name: Replay render canary, layer: L3B, status: "blocked-by:phase-3b0", expected_beads: "14" }
+  - { id: phase-3-5, name: Evidence-gap packaging states, layer: L3.5, status: "blocked-by:phase-3a+phase-3b", expected_beads: "5" }
+  - { id: phase-4, name: Thin habit attempts and beta memory, layer: L4, status: "blocked-by:phase-2c", expected_beads: "12" }
+  - { id: phase-5, name: Monetization and credits, layer: L5, status: "blocked-by:phase-3-5+phase-4", expected_beads: "8" }
+  - { id: phase-6, name: Controlled reviewed-moment follow-up, layer: L6, status: "blocked-by:phase-4", expected_beads: "8" }
+  - { id: phase-7, name: Future role expansion, layer: L7, status: deferred, expected_beads: defer }
+  - { id: phase-8-entry, name: Future L8 entry-gate meta-phase, layer: L8.0, status: deferred, expected_beads: defer }
+  - { id: phase-8, name: Future optional native capture, layer: L8, status: deferred, expected_beads: defer }
+  - { id: phase-9, name: Future full VOD upload review, layer: L9, status: deferred, expected_beads: defer }
+  - { id: phase-10, name: Future full Ask-the-Coach chat, layer: L10, status: deferred, expected_beads: defer }
+  - { id: phase-11, name: Future auto-capture and replay automation, layer: L11, status: deferred, expected_beads: defer }
+
+beta_boundaries: { internal_prototype_end: phase-2c-coach-card-ui, first_external_beta_end: phase-4-mistake-memory, monetized_beta_end: phase-5-monetization }
+cross_cutting_constraints: [ { id: FR-CC-001, label: post-game-only, bead_count: 0 }, { id: FR-CC-002, label: no-riot-keys-client-side, bead_count: 0 }, { id: FR-CC-003, label: tenant-isolation, bead_count: 0 }, { id: FR-CC-004, label: source-deletion-aware-retrieval, bead_count: 0 }, { id: FR-CC-005, label: manual-preview-no-durable-features, bead_count: 0 }, { id: FR-CC-006, label: active-match-service-lockout, bead_count: 0 }, { id: FR-CC-007, label: evidence-spine-claim-finding-evidence, bead_count: 0 }, { id: FR-CC-008, label: canonical-support-labels-only, bead_count: 0 }, { id: FR-CC-009, label: quality-gates-block-publication, bead_count: 0 }, { id: FR-CC-010, label: replay-world-vod-not-player-pov, bead_count: 0 } ]
+last_completion_audit: null
+fix_beads_outstanding: 0

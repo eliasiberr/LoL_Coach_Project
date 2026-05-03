@@ -12,7 +12,7 @@ Generate the Test Design Document (TDD) for the AI League of Legends Coach produ
 
 This product is a web-first AI coach that ingests Riot match data + uploaded `.rofl` replays, runs server-side replay rendering for selected windows, generates evidence-grounded Coach Cards with claim-level support labels, tracks habit attempts across later games, and gates everything through a strict post-game-only Riot compliance boundary.
 
-The TDD spans **all 12 build layers** (L0 through L11). The user explicitly chose whole-plan scope. Expect a very large TDD — anticipate 800-1500+ test IDs across unit, integration, E2E, contract, and compliance layers.
+The TDD spans the whole build plan (L0 through L11, including L2.5, L3A, L3B, and L3.5). The user explicitly chose whole-plan scope. The current generated TDD contains 2,725 test IDs; if you regenerate it, preserve or improve that coverage rather than shrinking it.
 
 ---
 
@@ -30,22 +30,26 @@ The plan now has FR IDs (`FR-§N.N-NNN`, `FR-ADR-NNN-N`, `FR-§16-LN-NNN`, `FR-C
 /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md                                — Project conventions, package manager rules, quality checks
 ```
 
-### Codebase Context (greenfield — there's no app code yet, but the convention shape is fixed)
-```
-{ENRICHMENT: After step 02 completes, the spec metadata fills in here:
-  - Total FR count (from Appendix A)
-  - Per-section FR distribution
-  - List of all 15 layers with FR ranges
-  - Full canonical enum lists (support_label, evidence_scope, verification_level)
-  - Cross-cutting FR-CC list with required test surfaces}
-```
+### Codebase Context (greenfield - no app code yet, but the convention shape is fixed)
+
+Current spec metadata from the validated plan and downstream TDD:
+
+- Total PLAN body FRs: 2,423.
+- Cross-cutting FRs: 10 (`FR-CC-001` through `FR-CC-010`).
+- Total FRs covered by the current TDD: 2,433.
+- Total current TDD test IDs: 2,725.
+- Build layers to cover: L0, L1, L2, L2.5, L3A, L3B, L3.5, L4, L5, L6, L7, L8, L9, L10, L11.
+- Canonical `support_label` values: `vod_confirmed`, `timeline_supported`, `local_log_supported`, `stat_inferred`, `knowledge_based`, `limited_data`.
+- Canonical `evidence_scope` values: `timeline`, `derived_metric`, `replay_world_vod`, `replay_player_fog_vod`, `uploaded_player_pov_vod`, `local_log`, `knowledge`.
+- Account verification levels in the plan: `none`, `manual_preview`, `rso_verified`, `approved_verified`.
+- Critical cross-cutting tests must exist across every applicable layer for post-game-only, no client-side secrets, tenant isolation, source deletion, manual-preview restrictions, active-match lockout, evidence spine, support-label normalization, blocking quality gates, and replay-world-vs-player-POV limits.
 
 ### Quality Bar (MATCH OR EXCEED)
 ```
 PLAN.md §9.8 (Report Quality Gates, lines 3255-3361) — itself a quality-gate checklist; treat it as the canonical example of how a quality artifact is structured
 ```
 
-There is no prior TDD in this repo. The TDD you produce sets the standard.
+The repo now has a generated TDD at `/Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-tdd.md`. Use this handoff to regenerate only if the user explicitly asks; otherwise treat the existing TDD as SOT #2 and improve it through the later audit handoffs.
 
 ---
 
@@ -155,27 +159,27 @@ ULTRATHINK these — fail-mode questions specific to this product:
    - Attaches a `replay_world_vod` evidence item
    - Asserts `support_label` is downgraded from `vod_confirmed` to `timeline_supported` or `limited_data`
    - Repeats with `uploaded_player_pov_vod` evidence and asserts `vod_confirmed` is upheld
-   
+
    If the TDD has only one "VOD test class" without splitting these scopes, that's a critical gap. Open the TDD and verify.
 
 2. **Did the TDD test that manual-preview subjects are blocked from durable features at the DB constraint level, not just service level?** Per `AGENTS.md` and ADR-008, `user_match_subjects.memory_allowed = false` for manual_preview must be enforceable. There should be:
    - An IT test that inserts a `mistake_pattern_occurrence` for a manual_preview subject and expects a constraint violation OR a service-layer reject
    - The same test repeated for `coach_chat_threads`, `share_links`, paid history
-   
+
    If the TDD only tests `memory_allowed = false` returns from a service helper but doesn't test the DB constraint or service gate, that's weak coverage.
 
 3. **Did the TDD test the source lifecycle deletion cascade?** Per §7.1 and §8.1:
    - Source object → derived metric → evidence_item → claim → finding → report (denormalized) → chat chunk → memory occurrence
    - Deleting at the source level must synchronously flip `retrieval_allowed = false` at every level
    - There must be an IT test that walks 5+ levels of derivation and verifies every level
-   
+
    This is the single most important integration test for compliance. If the TDD has it as one IT, that's fine. If it's missing or stubbed, the spec drift will surface in production deletion bugs.
 
 4. **Did the TDD address the `completed_partial` vs `limited_data` distinction (§10.0)?** They are *different* concepts: `completed_partial` = some windows didn't complete; `limited_data` = the completed evidence is too weak. A job can be both. The TDD should have:
    - IT tests for `completed_partial AND NOT limited_data` (some windows failed but the finished ones are strong)
    - IT tests for `NOT completed_partial AND limited_data` (all windows finished but evidence is too weak)
    - IT tests for the BOTH combination
-   
+
    If conflated, the user-facing copy decisions in §10.5 will be untestable.
 
 5. **Did the TDD test that the strategy's Layer 0-5 coherence gate is enforceable in code?** §16 line 5207 says "Layer 0-5 may define schema stubs but must not implement native/local capture, full-game VOD, full-history chat...". This is testable: at the end of L5, run a database introspection test that asserts certain tables (`local_log_sessions`, `coach_knowledge_chunks` for full chat, etc.) do NOT exist as production migrations. If the TDD doesn't have this layer-gate test, every PR could silently leak future-layer code into the L0-5 codebase.
@@ -185,14 +189,14 @@ ULTRATHINK these — fail-mode questions specific to this product:
    - Core: 3-6 findings
    - Pro/VOD selected-moment: 1 primary clip-linked + supporting
    - Pro/VOD full-game: 10-25 findings
-   
+
    These caps are testable. Each tier needs its own test that asserts the cap is enforced (and quality gates can FAIL a Pro report that has 25 findings with weak evidence).
 
 7. **Did the TDD include a contract test for the OpenAI Responses API integration?** Per ADR-013, MVP uses Responses API directly with Structured Outputs. This means:
    - Pydantic schemas must be wire-compatible with the Responses API's Structured Outputs format
    - Prompt versions must be tracked (`prompt_version`, `model_version`, `generator_version`)
    - A regenerated report with the same input_digest but newer generator_version must create a NEW report row, not mutate the old
-   
+
    The TDD should have a contract test using OpenAI's API mock that verifies the structured-output contract holds. Without this, breaking changes to the Responses API will silently corrupt published reports.
 
 8. **Bootstrap document audit**: Open the bootstrap doc. Can a fresh agent run the test suite from a clean checkout? Specifically:
@@ -201,7 +205,7 @@ ULTRATHINK these — fail-mode questions specific to this product:
    - Mock render worker for L3B tests (this is the highest-friction setup; bootstrap MUST describe this)
    - Seed fixtures for ranked ADC matches (synthetic Riot match payloads — the bootstrap should reference where these live, e.g. `services/api/tests/fixtures/ranked_adc/`)
    - OpenAI cassette tapes for deterministic LLM replay
-   
+
    If bootstrap is hand-wavy on any of these, fix.
 
 9. **Test ID stability**: Are test IDs stable across edits? If you renumber `T-L2-UT-042` to `T-L2-UT-040` later, the bead-to-test mapping breaks. The TDD must explicitly state: "test IDs are append-only; deprecated tests get marked deprecated, not renumbered". If this rule is missing, add it.

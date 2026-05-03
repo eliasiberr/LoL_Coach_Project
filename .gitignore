@@ -1,0 +1,26 @@
+# bv (beads viewer) local config and caches
+.bv/
+.env
+.claude/settings.local.json
+
+# JavaScript / Next.js
+node_modules/
+.next/
+out/
+coverage/
+dist/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+*.pyc
+
+# Local service data
+infra/docker/data/
+*.log

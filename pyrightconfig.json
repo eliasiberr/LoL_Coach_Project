@@ -1,0 +1,13 @@
+{
+  "include": [
+    "services/api/src",
+    "services/api/tests",
+    "services/workers/src",
+    "services/workers/tests",
+    "services/replay-renderer/src",
+    "services/replay-renderer/tests"
+  ],
+  "exclude": ["**/.venv", "**/__pycache__"],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "strict"
+}

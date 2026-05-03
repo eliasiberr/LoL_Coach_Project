@@ -3,6 +3,25 @@
 **Date:** 2026-05-03
 **Target Reviewer:** Product, UX, learning-loop, and packaging expert
 **Scope:** Fresh-eyes second-pass review of the product wedge, first-session flow, habit loop, and monetization timing in `PLAN.md`.
+**Canonical output path:** `planmaxer/active/reviews/product-wedge-and-roadmap-report.md`
+
+## Fresh-Agent Read Order
+
+Read these before writing the review:
+
+1. `/Users/elias/Desktop/LoL_Coach_Project/AGENTS.md` - project rules, non-deletion policy, web-first scope, Riot boundary, replay-rendering protocol.
+2. `/Users/elias/Desktop/LoL_Coach_Project/PLAN.md` - authoritative product/spec source. Read fully.
+3. `/Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-strategy.md` - skim phase order only, especially L0-L4, Layer 3A/3B/3.5, and the L0-L5 coherence gate.
+4. `/Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-tdd.md` - skim Coverage Summary and the critical compliance spine to understand what downstream agents must verify.
+5. Current domain reviews in `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/` only if you need to avoid repeating already-integrated feedback.
+
+Treat `PLAN.md` as authoritative if any handoff, review, TDD, strategy, bead, or generated prompt conflicts with it. Do not use older active handoffs that embed copied `PLAN.md` text as source context.
+
+## Current Project Context
+
+The repo is greenfield: no app code exists yet. The plan has already been upgraded for the 3-SOT pipeline with FR IDs, Appendix A coverage indexes, row-level migration/validator/state-machine anchors, and a fresh-eyes scaffolding audit. The downstream TDD currently covers 2,433 FRs with 2,725 test IDs. The implementation strategy decomposes the first external beta through L4: reviewed moment, Coach Card, evidence, Current Habit, selected-window VOD path where possible, and thin habit attempts.
+
+The first external beta is not monetization, broad chat, role expansion, native/local capture, full-game VOD, or a generic dashboard. It is the Reviewed Moment + Habit Beta.
 
 ## Expert Framing
 
@@ -12,123 +31,90 @@ This is not a generic SaaS audit. Review the plan as a value-thesis system: can 
 
 ## Mission
 
-ULTRATHINK and be meticulous. Your job is to pressure-test and improve the product wedge, UX sequencing, free/paid packaging, and habit loop in `PLAN.md`.
+ULTRATHINK and be meticulous. Pressure-test and improve the product wedge, UX sequencing, free/paid packaging, and habit loop in `PLAN.md`.
 
 Do not just answer the obvious questions. The questions the plan does not know to ask are more important. Look for product loops that are still too wide after the first review cycle, places where the plan over-corrected into too much process, and moments where paid packaging might distort the trust promise.
 
-This is a fresh-eyes second pass. Do not assume this handoff's older summaries are more current than `PLAN.md`; if there is any conflict, treat `PLAN.md` as authoritative and call out the conflict.
+This is a fresh-eyes second pass. `PLAN.md` already includes Layer 0-5 coherence gates, Layer 3A/3B/3.5 separation, first external beta criteria, and early Free/Core/VOD packaging rules. Your job is to decide whether those are clear enough for implementation agents.
 
 ## Reviewer Operating Protocol
 
-1. Read `AGENTS.md` first, then read `PLAN.md` cover to cover before reviewing.
-2. Build the product mental model from current `PLAN.md`, especially the Layer 0-5 coherence gate and the split Layer 3A/3B/3.5 sequence.
-3. Review the plan as if an implementation agent will scaffold directly from your notes. Flag wording that could cause dashboard-first, monetization-first, or chat-first implementation.
+1. Read the required source docs in the order above before reviewing.
+2. Build the product mental model from current `PLAN.md`, especially sections 1, 2, 5, 12, 13, 16, 18, 19, 20, and 22.
+3. Review as if an implementation agent will scaffold directly from your notes. Flag wording that could cause dashboard-first, monetization-first, upload-workflow-first, or chat-first implementation.
 4. For every proposed change, explain the product rationale and provide git-diff style edits grouped by `PLAN.md` section.
-5. If you are running as a native coding agent, write your complete response to `planmaxer/active/reviews/product-wedge-and-roadmap-report.md` and do not modify `PLAN.md` directly.
+5. If you are running as a native coding agent, write your complete response to `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/product-wedge-and-roadmap-report.md` and do not modify `PLAN.md` directly.
 
 ## User's Strong Beliefs To Engage With
 
-- The product must not become a generic stat tracker, dashboard, or broad League chatbot.
+- The product must not become a generic stat tracker, dashboard, broad League chatbot, live overlay, or champion-select assistant.
 - The first shippable experience must be one reviewed moment, one evidence-backed Coach Card, one positive behavior, and one next-game habit.
 - VOD-backed review is the emotional premium value, but the product must remain serviceable as a web app without requiring a desktop install.
-- Paid tiers should sell better proof, precision, continuity, and follow-up, not basic respect or privacy rights.
+- Paid tiers should sell better proof, precision, continuity, processing capacity, and follow-up, not basic respect, privacy rights, or uncertainty disclosure.
+- `.rofl` replay upload plus server-side selected-window rendering is part of the early VOD evidence path, while manual video upload is fallback.
 
 Challenge these beliefs if they are wrong, but do it by strengthening the product thesis rather than widening the product into a conventional companion app.
 
 ## Essential Context
 
-The plan describes a web-first AI League of Legends coaching product for ranked ADC/bot carry players, initially Gold through Emerald. The atomic unit is a reviewed moment: a selected match window that produces a Coach Card with a verdict, evidence, why it mattered, better play, positive behavior, and one next-game habit.
+The atomic product unit is a reviewed moment: a selected match window that produces a Coach Card with a verdict, evidence, why it mattered, better play, positive behavior, and one next-game habit.
 
-The product intentionally avoids live tactical help. It is post-game coaching only. Optional native/local capture is deferred. `.rofl` replay upload and server-side rendering are part of the early VOD evidence path because users should not have to convert replays or record full games manually.
+Current layer shape:
 
-The major product layers are:
-
-- Layer 0: foundation, evidence schema, source lifecycle, and claim-label primitives.
-- Layer 1: focused ranked ADC Riot import.
-- Layer 2: timeline-supported Coach Card plus immediate report-embedded habit and Current Habit handoff.
-- Layer 2.5a: internal usage/entitlement scaffolding without visible paywall emphasis.
-- Layer 3A: selected-window VOD contract and fallback video pipeline.
-- Layer 3B: narrow current-patch replay-render canary from `.rofl`.
-- Layer 3.5: missing-evidence upgrade copy and visible packaging only after real VOD states exist.
-- Layer 4: thin persistent habit attempts for first external beta.
-- Layer 5: paid subscriptions, VOD credits, Stripe.
-- Layer 6+: scoped chat, role expansion, optional native capture, full VOD, full chat.
-
-## Current Product Architecture
-
-Key plan sections to inspect:
-
-- `PLAN.md` sections 1-2: north star, positioning, core product sections.
-- `PLAN.md` sections 5 and 5.1-5.7: packaging and upgrade moments.
-- `PLAN.md` sections 12-13: web UX and replay-rendering UX.
-- `PLAN.md` section 16: MVP layers.
-- `PLAN.md` sections 18-20: open questions, quality bar, value thesis.
-
-The first external beta is currently defined as a Reviewed Moment + Habit Beta: focused Riot import, one honest Coach Card, immediate habit commitment, selected-window VOD proof where possible, fallback video when render is unavailable, and thin habit-attempt persistence. Monetized beta begins at Layer 5.
+- L0: monorepo, evidence schema, source lifecycle, support labels, privacy foundation.
+- L1: focused ranked ADC Riot import with PUUID and manual-preview boundaries.
+- L2: timeline-supported Coach Card, claim-level evidence, immediate report-embedded habit.
+- L2.5: internal usage/entitlement scaffolding and Current Habit shell without visible paywall overreach.
+- L3A: selected-window VOD contract and fallback video pipeline.
+- L3B: narrow current-patch replay-render canary from uploaded `.rofl`.
+- L3.5: missing-evidence upgrade copy and locked-preview states only after real VOD states exist.
+- L4: thin persistent next-three-games habit attempts and beta mistake memory.
+- L5+: monetization, scoped chat, role expansion, optional native capture, full VOD, full chat, automation.
 
 ## Tensions To Resolve
 
-### 1. "One Reviewed Moment" vs Product Scope Creep
-
-Current resolution: the plan now has a Layer 0-5 coherence gate and says early surfaces must support reviewed moments, evidence, Current Habit, selected-window VOD proof, thin habit attempts, privacy/account ownership, or scoped billing.
-
-Why it might be wrong: even with the gate, implementation could still feel like account setup, match import, VOD status, entitlement plumbing, and report archive before it feels like "my coach found the moment."
+### 1. One Reviewed Moment vs Product Scope Creep
 
 Stress test: a tilted ADC has 90 seconds after a loss. What is the fewest number of screens and decisions required before they see a useful verdict and habit?
 
-### 2. Timeline-Only Coach Card vs "This Coach Saw My Game"
-
-Current resolution: Layer 2 proves an honest timeline-supported Coach Card and immediate habit; Layers 3A/3B add selected-window VOD contract, fallback upload, and a narrow replay-render canary.
-
-Why it might be wrong: the product's strongest promise is visual review. A timeline-only first impression may look like the same stat-card AI competitors already ship.
+### 2. Timeline-Only Coach Card vs This Coach Saw My Game
 
 Stress test: if a user only tries one free review, does timeline-only output make them believe in the VOD product, or does it undercut the brand?
 
 ### 3. Free Coach Memo vs Paid Upgrade Pressure
 
-Current resolution: Free should be real, useful, and include one habit. Internal usage scaffolding can exist before VOD proof, but visible upgrade pressure waits until Layer 3.5/5.
-
-Why it might be wrong: if Free is too thin, trust collapses; if it is too complete, upgrade urgency weakens. The plan has principles but not crisp product acceptance criteria.
-
 Stress test: define exactly what a Free user gets in their first 10 minutes and what naturally makes them want paid depth without feeling baited.
 
 ### 4. Habit Loop vs Match Review Loop
-
-Current resolution: every Coach Card produces an immediate report-embedded habit in Layer 2; Layer 4 persists next-three-games attempts and only later promotes stronger patterns.
-
-Why it might be wrong: a habit that appears after a single reviewed match may not feel earned, while waiting until Layer 4 may delay the core coaching loop too long.
 
 Stress test: what exact habit-attempt behavior must exist before first external beta so "carry one cue into the next three games" is real without building the full mistake-memory engine?
 
 ### 5. Serious Coach Notebook vs SaaS Navigation
 
-Current resolution: the UX should feel like a coach notebook, not a dashboard.
-
-Why it might be wrong: the plan names the desired feeling but still lists many familiar SaaS pages and shelves that could dominate implementation.
-
-Stress test: if an engineer scaffolds the UI directly from this plan, what product copy, hierarchy, and navigation constraints keep them from building a dashboard by accident?
+Stress test: if an engineer scaffolds UI from the plan, what copy, hierarchy, route, and empty-state constraints keep them from building a dashboard by accident?
 
 ## What I Don't Want
 
-- Do not propose a live overlay, live tactical coach, champion-select assistant as the core wedge, or active-match alerts.
-- Do not recommend broad OP.GG-style profile pages as the first surface.
-- Do not solve packaging by hiding basic privacy, deletion, export, or a real first habit behind payment.
-- Do not suggest requiring desktop install, manual `.rofl` conversion, OBS recording, or user-managed codecs for the normal early VOD flow.
-- Do not widen the target segment before the ADC reviewed-moment loop is excellent.
+- Live overlay, live tactical coach, champion-select assistant, active-match alerts, or contextual in-game stats.
+- Broad OP.GG-style profile pages as the first surface.
+- A free tier that is a hollow teaser.
+- Packaging that hides privacy, deletion, export, cancellation, share revocation, or a real first habit.
+- Desktop install, manual `.rofl` conversion, OBS recording, full-replay recording, trimming, or user-managed codecs as normal flow.
+- Target segment expansion before the ADC reviewed-moment loop is excellent.
 
 ## What I Do Want
 
-Please produce:
+Produce:
 
-- A concise critique of the current wedge and whether Layers 0-4 are the right first external beta.
-- A revised first-session user journey with the fewest screens/decisions that still respects evidence and consent.
-- Concrete acceptance criteria for Free Coach Memo, Core Coach, VOD Review Pass, and first external beta.
-- A pass/fail first-screen rule that prevents the first implementation from becoming a dashboard, report archive, or billing funnel.
+- A concise critique of whether L0-L4 are the right first external beta.
+- A revised first-session user journey with the fewest screens/decisions that still respects evidence, consent, and manual-preview limits.
+- Concrete acceptance criteria for Free Coach Memo, Core Habit Coach, VOD Review Pass, Pro Review Credits, and first external beta.
+- A pass/fail first-screen rule that prevents dashboard, report archive, or billing funnel drift.
 - Specific edits to `PLAN.md` in git-diff style, grouped by section.
-- Any non-obvious product mechanisms that would strengthen the value thesis without expanding scope.
-- A list of "remove from early UX or defer" recommendations if anything currently distracts from the reviewed moment.
+- Non-obvious product mechanisms that strengthen the value thesis without expanding scope.
+- A "defer/remove from early UX" list for distracting surfaces.
+- At least five questions the plan should answer before implementation begins.
 
-## Context Docs To Attach
+## Review Quality Bar
 
-- `AGENTS.md`: project rules and non-negotiable product boundaries.
-- `PLAN.md`: full plan; pay special attention to sections 1, 2, 5, 12, 13, 16, 18, 19, and 20.
+The review is only useful if a fresh implementation agent can convert it into exact plan edits or beads without asking what you meant. Be concrete about sections, acceptance criteria, and forbidden product drift. If a suggestion requires external facts about Riot, Stripe, or legal policy, mark it as "verify against current official docs" rather than presenting stale memory as truth.

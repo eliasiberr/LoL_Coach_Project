@@ -89,8 +89,31 @@ tech_stack:
   object_storage: Cloudflare R2 or Supabase Storage
   ai_provider: OpenAI Responses API (direct, not Agents SDK)
   deployment: Railway (with replay renderer portable to specialized hosts)
-  auth: Supabase Auth or Clerk (decide during scaffold)
+  auth: Supabase Auth
   billing: Stripe (Layer 5+)
+
+provider_env:
+  root_env_file: /Users/elias/Desktop/LoL_Coach_Project/.env
+  root_env_file_gitignored: true
+  available:
+    supabase:
+      - SUPABASE_URL
+      - NEXT_PUBLIC_SUPABASE_URL
+      - NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+      - SUPABASE_SERVICE_ROLE_KEY
+    riot:
+      - RIOT_API_KEY
+    openai:
+      - OPENAI_API_KEY
+  pending_non_key_config:
+    - DATABASE_URL
+    - SUPABASE_DB_DIRECT_URL
+    - SUPABASE_JWKS_URL
+  policy:
+    - Provider credentials are available through environment variables; do not hardcode fake provider success paths.
+    - Web code may use only NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.
+    - Riot, OpenAI, Supabase service role, and database credentials are backend/worker only.
+    - Test fixtures, OpenAI cassette replay, and the L3B mock render worker are allowed only where the bootstrap explicitly requires deterministic test media.
 
 build_commands:
   install_ts: pnpm install

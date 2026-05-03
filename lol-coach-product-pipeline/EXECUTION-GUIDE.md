@@ -61,7 +61,7 @@ Output: `/Users/elias/Desktop/LoL_Coach_Project/PLAN.md` annotated with FR IDs a
 - All 13 ADR IDs (verify each has FR-ADR-NNN-N annotations)
 - All 15 layer FR ranges
 
-Update handoffs 03-14 by replacing `{ENRICHMENT: ...}` placeholders with the actual extracted data.
+Verify handoffs 03-14 contain the actual extracted data. If any enrichment placeholder remains, replace it before continuing.
 
 ### Batch 2 — TDD (Create + Optimize)
 

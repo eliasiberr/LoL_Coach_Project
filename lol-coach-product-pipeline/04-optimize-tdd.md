@@ -25,13 +25,18 @@ This product is the AI League of Legends Coach (web-first, replay-rendered Coach
 /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md                                — Project conventions
 ```
 
-### Codebase (greenfield — verify the TDD bootstrap matches AGENTS.md tech stack)
-```
-{ENRICHMENT: After step 02 enriches, this section gets:
-  - Total FR count from Appendix A
-  - List of state machines and their state counts
-  - Layer-to-FR mapping for cross-checking}
-```
+### Codebase (greenfield - verify the TDD bootstrap matches AGENTS.md tech stack)
+
+Current spec/TDD metadata to cross-check:
+
+- Total PLAN body FRs: 2,423.
+- Cross-cutting FRs: 10.
+- Total FRs covered by the current TDD: 2,433.
+- Total current TDD test IDs: 2,725.
+- Test ID distribution by kind: CC 289, CT 121, E2E 22, IT 314, PERF 87, SEC 208, UT 1,208, UX 476.
+- Test ID distribution by layer: CC 220, L0 412, L1 143, L2 564, L2.5 64, L3A 315, L3B 188, L3.5 20, L4 211, L5 223, L6 158, L7 7, L8 80, L9 68, L10 31, L11 21.
+- State-machine families to audit: `source_sessions`, `replay_assets`, `replay_render_jobs`, `vod_assets`, `vod_analysis_jobs`, `vod_segments`, future native/local capture session states, credit/review-unit states, mistake-pattern states, and report quality statuses.
+- Appendix A layer mapping covers L0, L1, L2, L2.5, L3A, L3B, L3.5, L4, L5, L6, L7, L8, L9, L10, L11. Verify TDD tests and strategy gates preserve these dependency edges.
 
 ---
 
@@ -257,14 +262,14 @@ ULTRATHINK these — TDD-specific risks:
    - 10 synthetic occurrence histories
    - Each with mixed support_label distributions
    - Assert promotion outcomes per the weight table
-   
+
    If the TDD has ONE test like "test_pattern_promotion" instead of a parametric matrix, it'll mask edge cases. Force a parametric matrix.
 
 9. **Quality gate retry behavior (§9.8 retry section)**: Each retry path is testable:
    - Missing evidence refs → retry attachment → if still missing → downgrade
    - Missing positive observation → search same-match positives → if none → mark limited_data
    - Live-advice violation → fail; require prompt/schema correction
-   
+
    These are state-machine-like flows. Each must have an IT test.
 
 10. **Final readability check**: Hand the TDD to a fresh agent and ask "give me 3 tests you would write for FR-§9.8-007". Can they answer in 60 seconds without reading PLAN.md? If not, the TDD's per-FR description is too thin.

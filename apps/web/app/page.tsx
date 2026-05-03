@@ -1,0 +1,118 @@
+import { LayerZeroScope } from "@lol-coach/shared";
+
+const flow = [
+  {
+    title: "Import one match",
+    body: "Start from a completed ranked ADC game and keep the review post-game only."
+  },
+  {
+    title: "Find one moment",
+    body: "Choose the most decisive reviewed moment before broad analysis."
+  },
+  {
+    title: "Publish one card",
+    body: "Show a verdict, one improvement, one positive, and cited evidence."
+  },
+  {
+    title: "Carry one habit",
+    body: "Track the next-game cue across the next three ranked games."
+  }
+];
+
+export default function Home() {
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <div className="brand" aria-label="AI League of Legends Coach">
+          <strong>AI LoL Coach</strong>
+          <span>Reviewed Moment + Habit Beta</span>
+        </div>
+        <div className="nav-note">
+          {LayerZeroScope.PostGameOnly} · evidence-backed · ADC first
+        </div>
+      </header>
+
+      <main className="main">
+        <section className="hero" aria-labelledby="page-title">
+          <div className="intro">
+            <span className="eyebrow">Layer 0 scaffold</span>
+            <h1 id="page-title">One painful match. One Coach Card. One habit.</h1>
+            <p>
+              The first product surface stays focused on post-game review: import
+              a completed ranked ADC match, identify one decisive reviewed
+              moment, cite the evidence, and leave the player with a single
+              next-game cue.
+            </p>
+
+            <div className="flow" aria-label="Reviewed moment loop">
+              {flow.map((step) => (
+                <div className="flow-item" key={step.title}>
+                  <strong>{step.title}</strong>
+                  <span>{step.body}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="review-stack" aria-label="Coach Card shell">
+            <article className="coach-card">
+              <div className="moment">
+                <div>
+                  <span className="eyebrow">Reviewed moment</span>
+                  <h2>Bot lane tempo break</h2>
+                </div>
+                <span className="timestamp">18:42</span>
+              </div>
+
+              <p className="verdict">
+                You stayed for one extra wave after your support reset, turning
+                a small lane lead into a dragon setup loss.
+              </p>
+
+              <div className="coach-grid">
+                <div>
+                  <h3>Primary improvement</h3>
+                  <p>
+                    Recall with your support when the next wave is already
+                    secured and your buy changes the next fight.
+                  </p>
+                </div>
+                <div>
+                  <h3>Positive behavior</h3>
+                  <p className="positive">
+                    You protected the slow push before leaving lane, which kept
+                    the next review focused on timing rather than wave control.
+                  </p>
+                </div>
+              </div>
+            </article>
+
+            <section className="habit-panel" aria-labelledby="habit-title">
+              <h2 id="habit-title">Current Habit</h2>
+              <p className="habit-text">
+                Before contesting dragon, ask: did support reset with me?
+              </p>
+            </section>
+
+            <section className="evidence-panel" aria-labelledby="evidence-title">
+              <h2 id="evidence-title">Evidence Drawer</h2>
+              <p className="citation">
+                Claims remain qualified until source-backed evidence is attached.
+              </p>
+              <ul className="evidence-list">
+                <li>
+                  <span className="label">timeline_supported</span>
+                  <span>Recall, death, objective, and lane event timing.</span>
+                </li>
+                <li>
+                  <span className="label">limited_data</span>
+                  <span>Wave state and spacing wait for replay or uploaded VOD.</span>
+                </li>
+              </ul>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
