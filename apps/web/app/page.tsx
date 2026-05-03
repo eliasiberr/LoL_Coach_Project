@@ -1,5 +1,12 @@
 import { LayerZeroScope } from "@lol-coach/shared";
-import { AuthPlaceholder, EvidenceList, ReviewAction, SectionLabel } from "@lol-coach/ui";
+import {
+  AuthPlaceholder,
+  EvidenceList,
+  PrivacyControlList,
+  ReviewAction,
+  RiotDisclaimer,
+  SectionLabel
+} from "@lol-coach/ui";
 
 const flow = [
   {
@@ -29,6 +36,23 @@ export default function Home() {
     {
       label: "limited_data",
       description: "Wave state and spacing wait for replay or uploaded VOD."
+    }
+  ];
+  const privacyControls = [
+    {
+      label: "Delete reviewed sources",
+      status: "available" as const,
+      description: "Immediately disables retrieval, citations, sharing, and model context."
+    },
+    {
+      label: "Request report export",
+      status: "queued" as const,
+      description: "Queues generated report data for account review."
+    },
+    {
+      label: "Privacy settings",
+      status: "available" as const,
+      description: "Keeps coaching scoped to post-game reviewed evidence."
     }
   ];
 
@@ -113,6 +137,15 @@ export default function Home() {
                 Claims remain qualified until source-backed evidence is attached.
               </p>
               <EvidenceList className="evidence-list" items={evidenceItems} />
+            </section>
+
+            <section className="privacy-panel" aria-labelledby="privacy-title">
+              <div>
+                <SectionLabel className="eyebrow">Privacy</SectionLabel>
+                <h2 id="privacy-title">Controls</h2>
+              </div>
+              <PrivacyControlList className="privacy-list" items={privacyControls} />
+              <RiotDisclaimer className="riot-disclaimer" />
             </section>
           </div>
         </section>

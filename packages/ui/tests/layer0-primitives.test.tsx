@@ -4,6 +4,8 @@ import {
   AuthPlaceholder,
   EvidenceList,
   LayerZeroPanel,
+  PrivacyControlList,
+  RiotDisclaimer,
   layerZeroUiPrimitiveNames
 } from "../src/index";
 
@@ -43,7 +45,8 @@ describe("T-L0-SEC-044 layer 0 UI primitives", () => {
       "coach_card",
       "current_habit",
       "evidence_drawer",
-      "settings_privacy"
+      "settings_privacy",
+      "riot_disclaimer"
     ]);
   });
 
@@ -79,5 +82,34 @@ describe("T-L0-SEC-044 layer 0 UI primitives", () => {
     expect(serialized).toContain("timeline_supported");
     expect(serialized).not.toMatch(forbiddenFutureSurfaces);
     expect(serialized).not.toMatch(forbiddenSecretNames);
+  });
+
+  it("renders privacy controls and Riot boilerplate without future-layer affordances", () => {
+    const privacyControls = serializeElement(
+      PrivacyControlList({
+        items: [
+          {
+            label: "Delete reviewed sources",
+            status: "available",
+            description: "Disable retrieval before cleanup finishes."
+          },
+          {
+            label: "Request report export",
+            status: "queued",
+            description: "Prepare generated report data for account review."
+          }
+        ]
+      })
+    );
+    const riotDisclaimer = serializeElement(RiotDisclaimer({}));
+
+    expect(privacyControls).toContain("settings-privacy");
+    expect(privacyControls).toContain("Delete reviewed sources");
+    expect(privacyControls).toContain("Request report export");
+    expect(privacyControls).not.toMatch(forbiddenFutureSurfaces);
+    expect(privacyControls).not.toMatch(forbiddenSecretNames);
+    expect(riotDisclaimer).toContain("riot-disclaimer");
+    expect(riotDisclaimer).toContain("not endorsed by Riot Games");
+    expect(riotDisclaimer).not.toMatch(forbiddenSecretNames);
   });
 });

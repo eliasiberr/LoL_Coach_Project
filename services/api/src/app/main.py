@@ -23,3 +23,40 @@ def health() -> dict[str, object]:
         },
         "secrets_exposed": False,
     }
+
+
+@app.get("/privacy/surfaces", tags=["privacy"])
+def privacy_surfaces() -> dict[str, object]:
+    return {
+        "layer": "L0",
+        "post_game_only": True,
+        "controls": [
+            {
+                "id": "delete_reviewed_sources",
+                "label": "Delete reviewed sources",
+                "status": "available",
+                "retrieval_disablement": "synchronous",
+                "polished_sharing_export": False,
+            },
+            {
+                "id": "request_report_export",
+                "label": "Request report export",
+                "status": "queued_shell",
+                "retrieval_disablement": "synchronous",
+                "polished_sharing_export": False,
+            },
+            {
+                "id": "privacy_settings",
+                "label": "Privacy settings",
+                "status": "available",
+                "retrieval_disablement": "synchronous",
+                "polished_sharing_export": False,
+            },
+        ],
+        "riot_disclaimer": (
+            "AI LoL Coach is not endorsed by Riot Games and does not reflect Riot Games "
+            "or anyone officially involved in League of Legends."
+        ),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }

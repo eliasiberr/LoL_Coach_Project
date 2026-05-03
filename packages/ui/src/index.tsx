@@ -6,7 +6,8 @@ export const layerZeroUiPrimitiveNames = [
   "coach_card",
   "current_habit",
   "evidence_drawer",
-  "settings_privacy"
+  "settings_privacy",
+  "riot_disclaimer"
 ] as const;
 
 export type LayerZeroUiPrimitiveName = (typeof layerZeroUiPrimitiveNames)[number];
@@ -101,5 +102,39 @@ export function EvidenceList({
         </li>
       ))}
     </ul>
+  );
+}
+
+export type PrivacyControlItem = {
+  label: string;
+  status: "available" | "queued" | "later_layer";
+  description: ReactNode;
+};
+
+export function PrivacyControlList({
+  items,
+  className
+}: {
+  items: PrivacyControlItem[];
+  className?: string;
+}) {
+  return (
+    <ul className={className} data-ui="settings-privacy">
+      {items.map((item) => (
+        <li key={item.label} data-status={item.status}>
+          <strong>{item.label}</strong>
+          <span>{item.description}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function RiotDisclaimer({ className }: { className?: string }) {
+  return (
+    <p className={className} data-ui="riot-disclaimer">
+      AI LoL Coach is not endorsed by Riot Games and does not reflect Riot
+      Games or anyone officially involved in League of Legends.
+    </p>
   );
 }

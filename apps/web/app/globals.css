@@ -135,7 +135,8 @@ select {
 .flow-item,
 .coach-card,
 .habit-panel,
-.evidence-panel {
+.evidence-panel,
+.privacy-panel {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -167,7 +168,8 @@ select {
 
 .coach-card h2,
 .habit-panel h2,
-.evidence-panel h2 {
+.evidence-panel h2,
+.privacy-panel h2 {
   margin: 0 0 12px;
   font-size: 1.15rem;
 }
@@ -201,7 +203,8 @@ select {
 
 .coach-grid div,
 .habit-panel,
-.evidence-panel {
+.evidence-panel,
+.privacy-panel {
   padding: 16px;
 }
 
@@ -259,6 +262,43 @@ select {
   color: var(--accent-strong);
   font-size: 0.78rem;
   font-weight: 700;
+}
+
+.privacy-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.privacy-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.privacy-list li {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8faf9;
+}
+
+.privacy-list strong {
+  color: var(--accent-strong);
+}
+
+.privacy-list span,
+.riot-disclaimer {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.riot-disclaimer {
+  margin: 0;
+  font-size: 0.82rem;
 }
 
 @media (max-width: 860px) {
