@@ -69,3 +69,629 @@ export const supportLabelJsonSchema = {
   type: "string",
   enum: supportLabels
 } as const;
+
+export const evidenceSourceTypes = [
+  "riot_match_detail",
+  "riot_timeline_event",
+  "derived_metric",
+  "report_section",
+  "vod_segment",
+  "local_log_window",
+  "mistake_pattern",
+  "knowledge"
+] as const;
+
+export type EvidenceSourceType = (typeof evidenceSourceTypes)[number];
+
+export const playerVisibilityScopes = [
+  "player_visible",
+  "team_visible",
+  "world_visible",
+  "not_applicable",
+  "unknown"
+] as const;
+
+export type PlayerVisibilityScope = (typeof playerVisibilityScopes)[number];
+
+export const cameraPerspectives = [
+  "riot_timeline",
+  "derived_metric",
+  "replay_world_vod",
+  "replay_player_fog_vod",
+  "uploaded_player_pov_vod",
+  "local_log",
+  "knowledge",
+  "unknown"
+] as const;
+
+export type CameraPerspective = (typeof cameraPerspectives)[number];
+
+export const claimRoles = [
+  "fact",
+  "interpretation",
+  "alternative",
+  "habit",
+  "positive",
+  "limitation"
+] as const;
+
+export type ClaimRole = (typeof claimRoles)[number];
+
+export const claimTypes = [
+  "match_specific",
+  "coaching_interpretation",
+  "generic_knowledge",
+  "privacy_limit"
+] as const;
+
+export type ClaimType = (typeof claimTypes)[number];
+
+export const evidenceRefRoles = ["primary", "supporting", "limitation", "contradictory"] as const;
+
+export type EvidenceRefRole = (typeof evidenceRefRoles)[number];
+
+export const qualityStatuses = ["pass", "limited_data", "fail", "retracted"] as const;
+
+export type QualityStatus = (typeof qualityStatuses)[number];
+
+export const publicationStatuses = ["draft", "published", "retracted", "source_limited"] as const;
+
+export type PublicationStatus = (typeof publicationStatuses)[number];
+
+export const reviewWindowTypes = [
+  "death",
+  "objective_setup",
+  "teamfight",
+  "lane_phase",
+  "reset",
+  "gold_swing"
+] as const;
+
+export type ReviewWindowType = (typeof reviewWindowTypes)[number];
+
+export const analysisLevels = ["timeline_only", "clip_uploaded", "vod_window", "local_capture"] as const;
+
+export type AnalysisLevel = (typeof analysisLevels)[number];
+
+export const positiveBehaviorStatuses = [
+  "evidenced",
+  "conservative_evidence_backed",
+  "missing"
+] as const;
+
+export type PositiveBehaviorStatus = (typeof positiveBehaviorStatuses)[number];
+
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | { [key: string]: JsonValue } | JsonValue[];
+export type JsonObject = { [key: string]: JsonValue };
+
+export interface RawSourceSnapshot {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  source_session_id: string;
+  source_type: EvidenceSourceType;
+  source_uri: string;
+  payload_sha256: string;
+  captured_at: string;
+  retention_allowed: boolean;
+  source_deleted_at: string | null;
+  payload: JsonObject;
+}
+
+export interface EvidenceItem {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  source_session_id: string;
+  source_object_id: string;
+  evidence_scope: EvidenceScope;
+  source_type: EvidenceSourceType;
+  citation_label: string;
+  summary: string;
+  source_uri: string | null;
+  player_visibility: PlayerVisibilityScope;
+  camera_perspective: CameraPerspective;
+  game_time_start_ms: number | null;
+  game_time_end_ms: number | null;
+  video_time_start_ms: number | null;
+  video_time_end_ms: number | null;
+  retrieval_allowed: boolean;
+  model_context_allowed: boolean;
+  source_deleted_at: string | null;
+  metadata: JsonObject;
+}
+
+export interface EvidenceCompatibilityResult {
+  compatible: boolean;
+  support_label: SupportLabel;
+  evidence_scope: EvidenceScope;
+  reason: string;
+  limitations: string[];
+}
+
+export interface ClaimEvidenceRef {
+  claim_id: string;
+  evidence_item_id: string;
+  ref_role: EvidenceRefRole;
+  evidence_scope: EvidenceScope;
+  support_label: SupportLabel;
+  compatibility: EvidenceCompatibilityResult;
+}
+
+export interface ClaimLimits {
+  known: string[];
+  inferred: string[];
+  unknown: string[];
+}
+
+export interface CoachingClaim {
+  id: string;
+  finding_id: string;
+  tenant_id: string;
+  user_id: string;
+  match_id: string | null;
+  claim_order: number;
+  claim_role: ClaimRole;
+  claim_type: ClaimType;
+  claim_text: string;
+  support_label: SupportLabel;
+  confidence: number;
+  confidence_reason: string | null;
+  limits: ClaimLimits;
+  evidence_refs: ClaimEvidenceRef[];
+  requires_vod: boolean;
+  requires_local_log: boolean;
+  hidden_information_risk: boolean;
+  source_deleted_at: string | null;
+  quality_status: QualityStatus;
+  publication_status: PublicationStatus;
+}
+
+export interface CoachingFinding {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  match_id: string;
+  reviewed_moment_id: string | null;
+  category: string;
+  severity: "low" | "medium" | "high";
+  title: string;
+  what_happened: string;
+  why_it_matters: string;
+  better_play: string | null;
+  positive_feedback: string | null;
+  repeatable_cue: string | null;
+  data_limitations: string[];
+  claims: CoachingClaim[];
+  primary_claim_id: string | null;
+  overall_support_label: SupportLabel;
+  confidence: number;
+  quality_status: QualityStatus;
+  publication_status: PublicationStatus;
+}
+
+export interface ReviewWindow {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  match_id: string;
+  user_match_subject_id: string | null;
+  window_type: ReviewWindowType;
+  game_time_start_ms: number;
+  game_time_end_ms: number;
+  selection_reason: string;
+  priority_score: number;
+  selected_by: "system" | "user";
+  vod_required_for_confidence: boolean;
+}
+
+export interface ReviewedMoment {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  match_id: string;
+  review_window_id: string;
+  source_mode: AnalysisLevel;
+  title: string;
+  coach_verdict: string;
+  primary_finding_id: string;
+  positive_finding_id: string;
+  primary_habit_id: string | null;
+  quality_status: QualityStatus;
+}
+
+export interface ReportEnvelope {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  match_id: string;
+  report_schema_version: string;
+  analysis_level: AnalysisLevel;
+  reviewed_moment: ReviewedMoment;
+  findings: CoachingFinding[];
+  data_receipt: {
+    evidence_used: EvidenceItem[];
+    evidence_missing: string[];
+    limitations: string[];
+  };
+  primary_next_game_habit: {
+    cue: string;
+    action: string;
+    duration: string;
+    success_metric: string;
+    future_evidence_requirement: string;
+  };
+  positive_behavior_status: PositiveBehaviorStatus;
+  quality_status: QualityStatus;
+}
+
+export interface QualityCheck {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  check_id: string;
+  status: "pass" | "blocked" | "warning";
+  error_code: string | null;
+  reason: string;
+  blocked_resource: string | null;
+  finding_id: string | null;
+  claim_id: string | null;
+  evidence_item_id: string | null;
+}
+
+export interface EvidenceSpineValidationResult {
+  ok: boolean;
+  errors: QualityCheck[];
+}
+
+export function validateEvidenceSpineFinding(finding: CoachingFinding): EvidenceSpineValidationResult {
+  const errors: QualityCheck[] = [];
+
+  if (finding.publication_status === "published" && finding.claims.length === 0) {
+    errors.push(
+      createQualityCheck(finding, {
+        check_id: "T-CC-IT-012",
+        error_code: "published_finding_without_claims",
+        reason: "Published findings must contain at least one coaching claim.",
+        blocked_resource: "coaching_findings"
+      })
+    );
+  }
+
+  for (const claim of finding.claims) {
+    if (!isSupportLabel(claim.support_label)) {
+      errors.push(
+        createQualityCheck(finding, {
+          claim_id: claim.id,
+          check_id: "T-L0-CT-902",
+          error_code: "invalid_support_label",
+          reason: "Coaching claims must use canonical support labels.",
+          blocked_resource: "coaching_claims"
+        })
+      );
+    }
+
+    if (isLegacySupportLabel(claim.support_label)) {
+      errors.push(
+        createQualityCheck(finding, {
+          claim_id: claim.id,
+          check_id: "T-L0-CC-014",
+          error_code: "legacy_support_label",
+          reason: "Legacy support labels must be rewritten before persistence.",
+          blocked_resource: "coaching_claims"
+        })
+      );
+    }
+
+    if (!claimHasPrimaryEvidenceOrLimitedDataException(claim)) {
+      errors.push(
+        createQualityCheck(finding, {
+          claim_id: claim.id,
+          check_id: "T-CC-IT-012",
+          error_code: "claim_without_primary_evidence",
+          reason:
+            "Every claim needs primary evidence unless it is a limited_data limitation claim.",
+          blocked_resource: "claim_evidence_refs"
+        })
+      );
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+export function claimHasPrimaryEvidenceOrLimitedDataException(claim: CoachingClaim): boolean {
+  if (claim.evidence_refs.some((ref) => ref.ref_role === "primary")) {
+    return true;
+  }
+
+  return claim.support_label === "limited_data" && claim.claim_role === "limitation";
+}
+
+function createQualityCheck(
+  finding: CoachingFinding,
+  values: {
+    check_id: string;
+    error_code: string;
+    reason: string;
+    blocked_resource: string;
+    claim_id?: string;
+    evidence_item_id?: string;
+  }
+): QualityCheck {
+  return {
+    id: `${values.check_id}:${values.error_code}:${values.claim_id ?? finding.id}`,
+    tenant_id: finding.tenant_id,
+    user_id: finding.user_id,
+    check_id: values.check_id,
+    status: "blocked",
+    error_code: values.error_code,
+    reason: values.reason,
+    blocked_resource: values.blocked_resource,
+    finding_id: finding.id,
+    claim_id: values.claim_id ?? null,
+    evidence_item_id: values.evidence_item_id ?? null
+  };
+}
+
+const stringSchema = { type: "string" } as const;
+const nullableStringSchema = { type: ["string", "null"] } as const;
+const numberSchema = { type: "number" } as const;
+const booleanSchema = { type: "boolean" } as const;
+const stringArraySchema = { type: "array", items: stringSchema } as const;
+
+export const evidenceItemJsonSchema = {
+  $id: "https://schemas.lolcoach.local/evidence-item.schema.json",
+  title: "EvidenceItem",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "source_session_id",
+    "source_object_id",
+    "evidence_scope",
+    "source_type",
+    "citation_label",
+    "summary",
+    "player_visibility",
+    "camera_perspective",
+    "retrieval_allowed",
+    "model_context_allowed",
+    "source_deleted_at"
+  ],
+  properties: {
+    id: stringSchema,
+    tenant_id: stringSchema,
+    user_id: stringSchema,
+    source_session_id: stringSchema,
+    source_object_id: stringSchema,
+    evidence_scope: { type: "string", enum: evidenceScopes },
+    source_type: { type: "string", enum: evidenceSourceTypes },
+    citation_label: stringSchema,
+    summary: stringSchema,
+    source_uri: nullableStringSchema,
+    player_visibility: { type: "string", enum: playerVisibilityScopes },
+    camera_perspective: { type: "string", enum: cameraPerspectives },
+    game_time_start_ms: { type: ["number", "null"] },
+    game_time_end_ms: { type: ["number", "null"] },
+    video_time_start_ms: { type: ["number", "null"] },
+    video_time_end_ms: { type: ["number", "null"] },
+    retrieval_allowed: booleanSchema,
+    model_context_allowed: booleanSchema,
+    source_deleted_at: nullableStringSchema,
+    metadata: { type: "object" }
+  }
+} as const;
+
+export const claimEvidenceRefJsonSchema = {
+  $id: "https://schemas.lolcoach.local/claim-evidence-ref.schema.json",
+  title: "ClaimEvidenceRef",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "claim_id",
+    "evidence_item_id",
+    "ref_role",
+    "evidence_scope",
+    "support_label",
+    "compatibility"
+  ],
+  properties: {
+    claim_id: stringSchema,
+    evidence_item_id: stringSchema,
+    ref_role: { type: "string", enum: evidenceRefRoles },
+    evidence_scope: { type: "string", enum: evidenceScopes },
+    support_label: { type: "string", enum: supportLabels },
+    compatibility: { type: "object" }
+  }
+} as const;
+
+export const coachingClaimJsonSchema = {
+  $id: "https://schemas.lolcoach.local/coaching-claim.schema.json",
+  title: "CoachingClaim",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "id",
+    "finding_id",
+    "tenant_id",
+    "user_id",
+    "claim_role",
+    "claim_type",
+    "claim_text",
+    "support_label",
+    "confidence",
+    "limits",
+    "evidence_refs",
+    "quality_status",
+    "publication_status"
+  ],
+  properties: {
+    id: stringSchema,
+    finding_id: stringSchema,
+    tenant_id: stringSchema,
+    user_id: stringSchema,
+    match_id: nullableStringSchema,
+    claim_order: numberSchema,
+    claim_role: { type: "string", enum: claimRoles },
+    claim_type: { type: "string", enum: claimTypes },
+    claim_text: stringSchema,
+    support_label: { type: "string", enum: supportLabels },
+    confidence: numberSchema,
+    confidence_reason: nullableStringSchema,
+    limits: { type: "object" },
+    evidence_refs: { type: "array", items: claimEvidenceRefJsonSchema },
+    requires_vod: booleanSchema,
+    requires_local_log: booleanSchema,
+    hidden_information_risk: booleanSchema,
+    source_deleted_at: nullableStringSchema,
+    quality_status: { type: "string", enum: qualityStatuses },
+    publication_status: { type: "string", enum: publicationStatuses }
+  }
+} as const;
+
+export const coachingFindingJsonSchema = {
+  $id: "https://schemas.lolcoach.local/coaching-finding.schema.json",
+  title: "CoachingFinding",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "match_id",
+    "title",
+    "what_happened",
+    "why_it_matters",
+    "claims",
+    "overall_support_label",
+    "confidence",
+    "quality_status",
+    "publication_status"
+  ],
+  properties: {
+    id: stringSchema,
+    tenant_id: stringSchema,
+    user_id: stringSchema,
+    match_id: stringSchema,
+    reviewed_moment_id: nullableStringSchema,
+    category: stringSchema,
+    severity: { type: "string", enum: ["low", "medium", "high"] },
+    title: stringSchema,
+    what_happened: stringSchema,
+    why_it_matters: stringSchema,
+    better_play: nullableStringSchema,
+    positive_feedback: nullableStringSchema,
+    repeatable_cue: nullableStringSchema,
+    data_limitations: stringArraySchema,
+    claims: { type: "array", items: coachingClaimJsonSchema },
+    primary_claim_id: nullableStringSchema,
+    overall_support_label: { type: "string", enum: supportLabels },
+    confidence: numberSchema,
+    quality_status: { type: "string", enum: qualityStatuses },
+    publication_status: { type: "string", enum: publicationStatuses }
+  }
+} as const;
+
+export const reportEnvelopeJsonSchema = {
+  $id: "https://schemas.lolcoach.local/report-envelope.schema.json",
+  title: "ReportEnvelope",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "match_id",
+    "report_schema_version",
+    "analysis_level",
+    "reviewed_moment",
+    "findings",
+    "data_receipt",
+    "primary_next_game_habit",
+    "positive_behavior_status",
+    "quality_status"
+  ],
+  properties: {
+    id: stringSchema,
+    tenant_id: stringSchema,
+    user_id: stringSchema,
+    match_id: stringSchema,
+    report_schema_version: stringSchema,
+    analysis_level: { type: "string", enum: analysisLevels },
+    reviewed_moment: { type: "object" },
+    findings: { type: "array", items: coachingFindingJsonSchema },
+    data_receipt: { type: "object" },
+    primary_next_game_habit: { type: "object" },
+    positive_behavior_status: { type: "string", enum: positiveBehaviorStatuses },
+    quality_status: { type: "string", enum: qualityStatuses }
+  }
+} as const;
+
+export const qualityCheckJsonSchema = {
+  $id: "https://schemas.lolcoach.local/quality-check.schema.json",
+  title: "QualityCheck",
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "tenant_id", "user_id", "check_id", "status", "reason"],
+  properties: {
+    id: stringSchema,
+    tenant_id: stringSchema,
+    user_id: stringSchema,
+    check_id: stringSchema,
+    status: { type: "string", enum: ["pass", "blocked", "warning"] },
+    error_code: nullableStringSchema,
+    reason: stringSchema,
+    blocked_resource: nullableStringSchema,
+    finding_id: nullableStringSchema,
+    claim_id: nullableStringSchema,
+    evidence_item_id: nullableStringSchema
+  }
+} as const;
+
+export const rawSourceSnapshotJsonSchema = {
+  $id: "https://schemas.lolcoach.local/raw-source-snapshot.schema.json",
+  title: "RawSourceSnapshot",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "source_session_id",
+    "source_type",
+    "source_uri",
+    "payload_sha256",
+    "captured_at",
+    "retention_allowed",
+    "source_deleted_at",
+    "payload"
+  ],
+  properties: {
+    id: stringSchema,
+    tenant_id: stringSchema,
+    user_id: stringSchema,
+    source_session_id: stringSchema,
+    source_type: { type: "string", enum: evidenceSourceTypes },
+    source_uri: stringSchema,
+    payload_sha256: stringSchema,
+    captured_at: stringSchema,
+    retention_allowed: booleanSchema,
+    source_deleted_at: nullableStringSchema,
+    payload: { type: "object" }
+  }
+} as const;
+
+export const coachingSchemaJsonSchemas = {
+  supportLabel: supportLabelJsonSchema,
+  rawSourceSnapshot: rawSourceSnapshotJsonSchema,
+  evidenceItem: evidenceItemJsonSchema,
+  claimEvidenceRef: claimEvidenceRefJsonSchema,
+  coachingClaim: coachingClaimJsonSchema,
+  coachingFinding: coachingFindingJsonSchema,
+  reportEnvelope: reportEnvelopeJsonSchema,
+  qualityCheck: qualityCheckJsonSchema
+} as const;
