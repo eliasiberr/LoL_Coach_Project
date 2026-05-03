@@ -1,6 +1,15 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from replay_renderer.mock_worker import app
+from replay_renderer.render_host import (
+    FallbackOption,
+    RenderHostHealth,
+    RenderPhase,
+    build_redacted_diagnostic_log,
+    default_render_host_capabilities,
+    preview_lease,
+)
 
 
 def test_mock_worker_health_and_capabilities__T_L0_IT_903() -> None:
@@ -17,3 +26,102 @@ def test_mock_worker_health_and_capabilities__T_L0_IT_903() -> None:
     if capabilities["real_render_host_required"] is not False:
         raise AssertionError("mock render worker must not require a real render host")
     assert capabilities["supported_profiles"] == ["current_patch_720p30"]  # nosec B101
+
+
+@pytest.mark.l3b
+def test_render_host_capabilities_gate_job_leases__T_L3B_CT_001_T_L3B_CT_002() -> None:
+    capabilities = default_render_host_capabilities()
+
+    if capabilities.layer != "L3B":
+        raise AssertionError("render host capabilities must be scoped to L3B")
+    if capabilities.health != RenderHostHealth.READY:
+        raise AssertionError("render host must advertise ready health before leases")
+    if not capabilities.preflight.ready_for_lease:
+        raise AssertionError("render host preflight must pass before leases")
+    if capabilities.environment_family != "mock_replay_control":
+        raise AssertionError("render host must expose an environment family")
+    if capabilities.max_concurrency != 1:
+        raise AssertionError("mock render host should be single-concurrency")
+    if not capabilities.can_accept_lease_for(
+        required_client_version="current_patch",
+        render_profile_id="current_patch_720p30",
+    ):
+        raise AssertionError("compatible current-patch jobs should be leaseable")
+
+
+@pytest.mark.l3b
+def test_lease_preview_falls_back_for_incompatible_patch__T_L3B_CT_003() -> None:
+    lease = preview_lease(
+        default_render_host_capabilities(),
+        job_id="job-1",
+        required_client_version="unsupported_patch",
+        render_profile_id="current_patch_720p30",
+    )
+
+    if lease.accepted:
+        raise AssertionError("incompatible patch must not be leaseable")
+    if lease.lease_id is not None:
+        raise AssertionError("rejected leases must not receive a lease id")
+    if lease.fallback_options != (
+        FallbackOption.TIMELINE_ONLY_REVIEW,
+        FallbackOption.MANUAL_VIDEO_UPLOAD,
+        FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+    ):
+        raise AssertionError("incompatible replays must expose all fallback options")
+
+
+@pytest.mark.l3b
+def test_render_host_contract_endpoints__T_L3B_IT_024_T_L3B_UX_027() -> None:
+    client = TestClient(app)
+
+    capabilities = client.get("/render-host/capabilities").json()
+    if capabilities["layer"] != "L3B":
+        raise AssertionError("render host endpoint must expose L3B capabilities")
+    if capabilities["preflight"]["replay_control_enabled"] is not True:
+        raise AssertionError("preflight must verify replay control is enabled")
+    if capabilities["preflight"]["replay_api_reachable"] is not True:
+        raise AssertionError("preflight must verify Replay API reachability")
+    if capabilities["preflight"]["recording_path_writable"] is not True:
+        raise AssertionError("preflight must verify local recording path writability")
+
+    lease = client.get("/render-host/leases/preview").json()
+    if lease["accepted"] is not True:
+        raise AssertionError("compatible lease previews should be accepted")
+    if lease["lease_id"] != "lease:job-preview:mock_replay_control":
+        raise AssertionError("lease preview should be deterministic for the mock host")
+
+    heartbeat = client.get(
+        "/render-host/heartbeat",
+        params={"phase": RenderPhase.REPLAY_API_READY.value},
+    ).json()
+    if heartbeat["phase"] != "replay_api_ready":
+        raise AssertionError("heartbeat must emit canonical phase values")
+    if heartbeat["worker_id_ref"] != "mock-worker-ref":
+        raise AssertionError("heartbeat must use a worker reference, not a secret")
+
+
+@pytest.mark.l3b
+def test_render_diagnostics_redact_secret_material__T_L3A_CC_007_T_L3A_SEC_020() -> None:
+    log = build_redacted_diagnostic_log(
+        event_name="worker_preflight_checked",
+        phase=RenderPhase.WORKER_PREFLIGHT,
+        severity="warning",
+        message=(
+            "checked https://signed.example/replay.rofl?token=abc with riot_api_key=RGAPI-secret"
+        ),
+        fields={
+            "input_signed_get_url_ref": "opaque-secret-ref",
+            "raw_private_video_url": "https://signed.example/video.mp4?token=abc",
+            "chat_text": "chat_text=private player chat",
+        },
+    )
+    serialized = log.model_dump_json()
+
+    if "https://signed.example" in serialized:
+        raise AssertionError("signed URLs must be redacted from render diagnostics")
+    if "RGAPI-secret" in serialized:
+        raise AssertionError("Riot API keys must be redacted from render diagnostics")
+    if "private player chat" in serialized:
+        raise AssertionError("chat text must be redacted from render diagnostics")
+    if "[redacted]" not in serialized:
+        raise AssertionError("diagnostics should retain redaction markers")

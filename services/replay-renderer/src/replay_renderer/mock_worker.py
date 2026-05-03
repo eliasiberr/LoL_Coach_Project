@@ -5,6 +5,18 @@ import uvicorn
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from replay_renderer.render_host import (
+    RedactedDiagnosticLog,
+    RenderHeartbeatEvent,
+    RenderHostCapabilities,
+    RenderLeasePreview,
+    RenderPhase,
+    build_heartbeat_event,
+    build_redacted_diagnostic_log,
+    default_render_host_capabilities,
+    preview_lease,
+)
+
 
 class CapabilityResponse(BaseModel):
     service: Literal["mock-render-worker"] = "mock-render-worker"
@@ -25,6 +37,54 @@ def health() -> dict[str, str]:
 @app.get("/capabilities")
 def capabilities() -> CapabilityResponse:
     return CapabilityResponse()
+
+
+@app.get("/render-host/capabilities")
+def render_host_capabilities() -> RenderHostCapabilities:
+    return default_render_host_capabilities()
+
+
+@app.get("/render-host/leases/preview")
+def render_host_lease_preview(
+    job_id: str = "job-preview",
+    required_client_version: str = "current_patch",
+    render_profile_id: str = "current_patch_720p30",
+) -> RenderLeasePreview:
+    return preview_lease(
+        default_render_host_capabilities(),
+        job_id=job_id,
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+    )
+
+
+@app.get("/render-host/heartbeat")
+def render_host_heartbeat(
+    job_id: str = "job-preview",
+    lease_id: str = "lease:job-preview:mock_replay_control",
+    phase: RenderPhase = RenderPhase.WORKER_PREFLIGHT,
+) -> RenderHeartbeatEvent:
+    return build_heartbeat_event(
+        job_id=job_id,
+        lease_id=lease_id,
+        phase=phase,
+        worker_id_ref="mock-worker-ref",
+    )
+
+
+@app.get("/render-host/diagnostic-log-preview")
+def render_host_diagnostic_log_preview() -> RedactedDiagnosticLog:
+    return build_redacted_diagnostic_log(
+        event_name="worker_preflight_checked",
+        phase=RenderPhase.WORKER_PREFLIGHT,
+        severity="info",
+        message="Replay API checked with input_signed_get_url=https://example.invalid/private",
+        fields={
+            "input_signed_get_url_ref": "secret-ref://input",
+            "raw_url": "https://example.invalid/replay.rofl?token=secret",
+            "worker_id_ref": "mock-worker-ref",
+        },
+    )
 
 
 def main() -> None:

@@ -1,0 +1,235 @@
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from re import IGNORECASE, Pattern, compile
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class RenderHostHealth(StrEnum):
+    READY = "ready"
+    DEGRADED = "degraded"
+    UNAVAILABLE = "unavailable"
+
+
+class RenderPhase(StrEnum):
+    WORKER_PREFLIGHT = "worker_preflight"
+    FETCHING_REPLAY = "fetching_replay"
+    ENVIRONMENT_PREPARING = "environment_preparing"
+    CLIENT_LAUNCHING = "client_launching"
+    REPLAY_LOADING = "replay_loading"
+    REPLAY_API_READY = "replay_api_ready"
+    SEEKING_WINDOW = "seeking_window"
+    RECORDING_WINDOW = "recording_window"
+    UPLOADING_RENDERED_ARTIFACT = "uploading_rendered_artifact"
+    VERIFYING_RENDERED_ARTIFACT = "verifying_rendered_artifact"
+
+
+class FallbackOption(StrEnum):
+    TIMELINE_ONLY_REVIEW = "timeline_only_review"
+    MANUAL_VIDEO_UPLOAD = "manual_video_upload"
+    RETRY_COMPATIBLE_ENVIRONMENT = "retry_compatible_environment"
+
+
+class RenderProfile(BaseModel):
+    profile_id: str
+    resolution: str
+    fps: int
+    codec: str
+    audio: bool
+    camera_mode: Literal["directed", "champion_follow", "world"]
+    hud_mode: Literal["minimal", "full"]
+    max_render_wall_clock_seconds: int
+
+
+class ReplayControlPreflight(BaseModel):
+    replay_control_enabled: bool
+    replay_api_reachable: bool
+    replay_api_schema_compatible: bool
+    recording_path_writable: bool
+    local_recording_path_ref: str
+    replay_api_schema_hash: str
+
+    @property
+    def ready_for_lease(self) -> bool:
+        return (
+            self.replay_control_enabled
+            and self.replay_api_reachable
+            and self.replay_api_schema_compatible
+            and self.recording_path_writable
+        )
+
+
+class RenderHostCapabilities(BaseModel):
+    service: Literal["mock-render-worker"] = "mock-render-worker"
+    layer: Literal["L3B"] = "L3B"
+    environment_family: str
+    supported_client_versions: tuple[str, ...]
+    supported_patch_lines: tuple[str, ...]
+    supported_profiles: tuple[str, ...]
+    render_profiles: tuple[RenderProfile, ...]
+    max_concurrency: int
+    health: RenderHostHealth
+    preflight: ReplayControlPreflight
+
+    def can_accept_lease_for(
+        self,
+        *,
+        required_client_version: str,
+        render_profile_id: str,
+    ) -> bool:
+        return (
+            self.health == RenderHostHealth.READY
+            and self.preflight.ready_for_lease
+            and required_client_version in self.supported_client_versions
+            and render_profile_id in self.supported_profiles
+        )
+
+
+class RenderLeasePreview(BaseModel):
+    lease_id: str | None
+    accepted: bool
+    expires_at: datetime | None
+    blocked_reason: str | None
+    fallback_options: tuple[FallbackOption, ...]
+
+
+class RenderHeartbeatEvent(BaseModel):
+    job_id: str
+    lease_id: str
+    phase: RenderPhase
+    worker_id_ref: str
+    emitted_at: datetime
+    lease_expires_at: datetime
+
+
+class RedactedDiagnosticLog(BaseModel):
+    event_name: str
+    phase: RenderPhase
+    severity: Literal["info", "warning", "error"]
+    message: str
+    fields: dict[str, str] = Field(default_factory=dict)
+    retention_policy: Literal["private_render_diagnostics"] = "private_render_diagnostics"
+
+
+FORBIDDEN_LOG_PATTERNS: tuple[Pattern[str], ...] = (
+    compile(r"https?://[^\s]+", IGNORECASE),
+    compile(r"riot[_-]?api[_-]?key\s*[:=]\s*[^\s]+", IGNORECASE),
+    compile(r"rgapi-[a-z0-9_-]+", IGNORECASE),
+    compile(r"input_signed_get_url\s*[:=]\s*[^\s]+", IGNORECASE),
+    compile(r"callback_auth\s*[:=]\s*[^\s]+", IGNORECASE),
+    compile(r"chat[_-]?text\s*[:=].+", IGNORECASE),
+)
+
+
+def default_render_host_capabilities() -> RenderHostCapabilities:
+    profile = RenderProfile(
+        profile_id="current_patch_720p30",
+        resolution="1280x720",
+        fps=30,
+        codec="webm_vp9",
+        audio=False,
+        camera_mode="champion_follow",
+        hud_mode="minimal",
+        max_render_wall_clock_seconds=300,
+    )
+    preflight = ReplayControlPreflight(
+        replay_control_enabled=True,
+        replay_api_reachable=True,
+        replay_api_schema_compatible=True,
+        recording_path_writable=True,
+        local_recording_path_ref="render_worker_local_review_folder",
+        replay_api_schema_hash="replay-api-schema-v1",
+    )
+    return RenderHostCapabilities(
+        environment_family="mock_replay_control",
+        supported_client_versions=("current_patch",),
+        supported_patch_lines=("current_patch",),
+        supported_profiles=(profile.profile_id,),
+        render_profiles=(profile,),
+        max_concurrency=1,
+        health=RenderHostHealth.READY,
+        preflight=preflight,
+    )
+
+
+def preview_lease(
+    capabilities: RenderHostCapabilities,
+    *,
+    job_id: str,
+    required_client_version: str,
+    render_profile_id: str,
+    now: datetime | None = None,
+) -> RenderLeasePreview:
+    timestamp = now if now is not None else datetime.now(UTC)
+    if capabilities.can_accept_lease_for(
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+    ):
+        return RenderLeasePreview(
+            lease_id=f"lease:{job_id}:{capabilities.environment_family}",
+            accepted=True,
+            expires_at=timestamp + timedelta(minutes=2),
+            blocked_reason=None,
+            fallback_options=(),
+        )
+
+    return RenderLeasePreview(
+        lease_id=None,
+        accepted=False,
+        expires_at=None,
+        blocked_reason="render_environment_not_compatible_or_ready",
+        fallback_options=(
+            FallbackOption.TIMELINE_ONLY_REVIEW,
+            FallbackOption.MANUAL_VIDEO_UPLOAD,
+            FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+        ),
+    )
+
+
+def build_heartbeat_event(
+    *,
+    job_id: str,
+    lease_id: str,
+    phase: RenderPhase,
+    worker_id_ref: str,
+    now: datetime | None = None,
+) -> RenderHeartbeatEvent:
+    timestamp = now if now is not None else datetime.now(UTC)
+    return RenderHeartbeatEvent(
+        job_id=job_id,
+        lease_id=lease_id,
+        phase=phase,
+        worker_id_ref=worker_id_ref,
+        emitted_at=timestamp,
+        lease_expires_at=timestamp + timedelta(minutes=2),
+    )
+
+
+def build_redacted_diagnostic_log(
+    *,
+    event_name: str,
+    phase: RenderPhase,
+    severity: Literal["info", "warning", "error"],
+    message: str,
+    fields: Mapping[str, str] | None = None,
+) -> RedactedDiagnosticLog:
+    redacted_fields = {
+        key: _redact_log_value(value)
+        for key, value in (fields.items() if fields is not None else ())
+    }
+    return RedactedDiagnosticLog(
+        event_name=event_name,
+        phase=phase,
+        severity=severity,
+        message=_redact_log_value(message),
+        fields=redacted_fields,
+    )
+
+
+def _redact_log_value(value: str) -> str:
+    redacted_value = value
+    for pattern in FORBIDDEN_LOG_PATTERNS:
+        redacted_value = pattern.sub("[redacted]", redacted_value)
+    return redacted_value
