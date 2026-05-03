@@ -38,20 +38,18 @@ services:
       - "9001:9001"
     volumes:
       - lolcoach_minio_data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
   minio-init:
     image: minio/mc:RELEASE.2025-04-16T18-13-26Z
     depends_on:
-      minio:
-        condition: service_healthy
+      - minio
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 lolcoach lolcoach-local-only &&
+      until mc alias set local http://minio:9000 lolcoach lolcoach-local-only; do
+        echo 'Waiting for MinIO to become ready...' >&2;
+        sleep 2;
+      done &&
+      mc ready local &&
       mc mb --ignore-existing local/replay-inputs &&
       mc mb --ignore-existing local/rendered-assets &&
       mc mb --ignore-existing local/vod-uploads &&
@@ -59,6 +57,26 @@ services:
       mc anonymous set none local/rendered-assets &&
       mc anonymous set none local/vod-uploads
       "
+
+  minio-healthcheck:
+    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 lolcoach lolcoach-local-only &&
+        mc ready local; do
+        echo 'Waiting for MinIO health endpoint...' >&2;
+        sleep 2;
+      done &&
+      sleep infinity
+      "
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
 
   mock-render-worker:
     profiles: ["render"]
