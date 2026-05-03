@@ -42,6 +42,71 @@ SOURCE_SESSION_STATES: Final[tuple[str, ...]] = (
     "deleted",
 )
 
+SOURCE_OBJECT_KINDS: Final[tuple[str, ...]] = (
+    "source_session",
+    "raw_snapshot",
+    "derived_metric",
+    "evidence_item",
+    "coaching_claim",
+    "coaching_finding",
+    "player_match_report",
+    "chat_chunk",
+    "memory_occurrence",
+    "storage_object",
+    "share_link",
+    "model_attempt_artifact",
+)
+
+SOURCE_OBJECT_LIFECYCLE_STATUSES: Final[tuple[str, ...]] = (
+    "active",
+    "quarantined",
+    "processing",
+    "published",
+    "deletion_pending",
+    "retrieval_disabled",
+    "deleted",
+    "deidentified",
+)
+
+SOURCE_OBJECT_VERIFICATION_LEVELS: Final[tuple[str, ...]] = (
+    "none",
+    "manual_preview",
+    "rso_verified",
+    "approved_verified",
+)
+
+SOURCE_OBJECT_OWNERSHIP_SCOPES: Final[tuple[str, ...]] = (
+    "user_owned",
+    "user_uploaded",
+    "public_lookup",
+    "system_generated",
+    "shared_match_raw",
+)
+
+SOURCE_LINEAGE_DERIVATION_TYPES: Final[tuple[str, ...]] = (
+    "normalized_from",
+    "computed_from",
+    "cited_by",
+    "embedded_from",
+    "clipped_from",
+    "summarized_from",
+    "generated_from",
+)
+
+STORAGE_PRIVACY_CLASSES: Final[tuple[str, ...]] = (
+    "private_user_source",
+    "private_generated",
+    "redacted_diagnostic",
+)
+
+STORAGE_DELETE_STATUSES: Final[tuple[str, ...]] = (
+    "active",
+    "revoke_urls",
+    "deletion_pending",
+    "deleted",
+    "delete_failed",
+)
+
 L0_PRODUCTION_TABLES: Final[tuple[str, ...]] = (
     "tenants",
     "users",
@@ -183,18 +248,53 @@ def upgrade() -> None:
         "storage_objects",
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column(
+            "source_session_id",
+            sa.String(length=64),
+            sa.ForeignKey("source_sessions.id"),
+            nullable=True,
+        ),
         sa.Column("bucket", sa.String(length=120), nullable=False),
-        sa.Column("object_key", sa.String(length=512), nullable=False),
+        sa.Column("object_key_token", sa.String(length=512), nullable=False),
+        sa.Column("content_type", sa.String(length=160), nullable=False),
+        sa.Column("byte_size", sa.Integer(), nullable=False),
         sa.Column("checksum_sha256", sa.String(length=64), nullable=True),
+        sa.Column("privacy_class", sa.String(length=80), nullable=False),
+        sa.Column("contains_audio", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("contains_chat", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column(
+            "contains_third_party_identifiers",
+            sa.Boolean(),
+            nullable=False,
+            server_default=sa.false(),
+        ),
         sa.Column("retrieval_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("signed_url_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("delete_status", sa.String(length=48), nullable=False, server_default="active"),
+        sa.Column("deletion_requested_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("deletion_verified_at", sa.DateTime(timezone=True), nullable=True),
         *_timestamps(),
+        sa.CheckConstraint("byte_size >= 0", name="ck_storage_objects_byte_size_nonnegative"),
+        sa.CheckConstraint(
+            "privacy_class in ("
+            + ", ".join(f"'{privacy_class}'" for privacy_class in STORAGE_PRIVACY_CLASSES)
+            + ")",
+            name="ck_storage_objects_privacy_class",
+        ),
+        sa.CheckConstraint(
+            "delete_status in ("
+            + ", ".join(f"'{status}'" for status in STORAGE_DELETE_STATUSES)
+            + ")",
+            name="ck_storage_objects_delete_status",
+        ),
     )
     op.create_table(
         "source_objects",
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
         sa.Column(
             "source_session_id",
             sa.String(length=64),
@@ -207,15 +307,74 @@ def upgrade() -> None:
             sa.ForeignKey("storage_objects.id"),
             nullable=True,
         ),
-        sa.Column("object_type", sa.String(length=80), nullable=False),
+        sa.Column("source_kind", sa.String(length=80), nullable=False),
+        sa.Column("source_table", sa.String(length=120), nullable=True),
+        sa.Column("source_pk", sa.String(length=160), nullable=True),
+        sa.Column("match_id", sa.String(length=64), nullable=True),
+        sa.Column("user_match_subject_id", sa.String(length=64), nullable=True),
+        sa.Column(
+            "verification_level", sa.String(length=48), nullable=False, server_default="none"
+        ),
+        sa.Column(
+            "ownership_scope",
+            sa.String(length=48),
+            nullable=False,
+            server_default="user_owned",
+        ),
+        sa.Column(
+            "lifecycle_status", sa.String(length=48), nullable=False, server_default="active"
+        ),
+        sa.Column("post_game_eligible_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("retention_expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "consent_request_id",
+            sa.String(length=64),
+            sa.ForeignKey("consent_requests.id"),
+            nullable=True,
+        ),
+        sa.Column("source_hash", sa.String(length=64), nullable=True),
+        sa.Column("source_deleted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("retrieval_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("signed_url_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("share_link_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("model_context_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("memory_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("retrieval_disabled_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "deletion_request_id",
+            sa.String(length=64),
+            sa.ForeignKey("deletion_requests.id"),
+            nullable=True,
+        ),
         *_timestamps(),
+        sa.CheckConstraint(
+            "source_kind in (" + ", ".join(f"'{kind}'" for kind in SOURCE_OBJECT_KINDS) + ")",
+            name="ck_source_objects_source_kind",
+        ),
+        sa.CheckConstraint(
+            "verification_level in ("
+            + ", ".join(f"'{level}'" for level in SOURCE_OBJECT_VERIFICATION_LEVELS)
+            + ")",
+            name="ck_source_objects_verification_level",
+        ),
+        sa.CheckConstraint(
+            "ownership_scope in ("
+            + ", ".join(f"'{scope}'" for scope in SOURCE_OBJECT_OWNERSHIP_SCOPES)
+            + ")",
+            name="ck_source_objects_ownership_scope",
+        ),
+        sa.CheckConstraint(
+            "lifecycle_status in ("
+            + ", ".join(f"'{status}'" for status in SOURCE_OBJECT_LIFECYCLE_STATUSES)
+            + ")",
+            name="ck_source_objects_lifecycle_status",
+        ),
     )
     op.create_table(
         "source_lineage_edges",
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
         sa.Column(
             "parent_source_object_id",
             sa.String(length=64),
@@ -228,8 +387,25 @@ def upgrade() -> None:
             sa.ForeignKey("source_objects.id"),
             nullable=False,
         ),
-        sa.Column("edge_type", sa.String(length=80), nullable=False),
+        sa.Column("derivation_type", sa.String(length=80), nullable=False),
+        sa.Column("input_digest", sa.String(length=128), nullable=True),
         *_timestamps(),
+        sa.CheckConstraint(
+            "parent_source_object_id <> child_source_object_id",
+            name="ck_source_lineage_edges_no_self_edge",
+        ),
+        sa.CheckConstraint(
+            "derivation_type in ("
+            + ", ".join(f"'{kind}'" for kind in SOURCE_LINEAGE_DERIVATION_TYPES)
+            + ")",
+            name="ck_source_lineage_edges_derivation_type",
+        ),
+        sa.UniqueConstraint(
+            "parent_source_object_id",
+            "child_source_object_id",
+            "derivation_type",
+            name="uq_source_lineage_edges_parent_child_derivation",
+        ),
     )
     op.create_table(
         "analysis_jobs",

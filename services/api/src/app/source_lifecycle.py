@@ -93,6 +93,7 @@ class SourceObjectRecord:
     share_link_allowed: bool = True
     model_context_allowed: bool = True
     memory_allowed: bool = True
+    source_deleted_at: datetime | None = None
     retrieval_disabled_at: datetime | None = None
     deletion_request_id: str | None = None
 
@@ -117,6 +118,7 @@ class SourceObjectRecord:
             share_link_allowed=False,
             model_context_allowed=False,
             memory_allowed=False,
+            source_deleted_at=disabled_at,
             retrieval_disabled_at=disabled_at,
             deletion_request_id=deletion_request_id,
         )

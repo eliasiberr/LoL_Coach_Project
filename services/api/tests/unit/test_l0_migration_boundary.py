@@ -110,6 +110,94 @@ class TestL0MigrationBoundary(unittest.TestCase):
             self.assertIn("post_game_eligible", tuple_constant(migration, "SOURCE_SESSION_STATES"))
             self.assertIn("quarantined", tuple_constant(migration, "SOURCE_SESSION_STATES"))
 
+    def test_source_object_lineage_and_storage_tables_carry_retrieval_disablement_gates(
+        self,
+    ) -> None:
+        migration = load_l0_migration()
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            run_upgrade(migration, Operations(context))
+
+            inspector = inspect(connection)
+            source_object_columns = {
+                column["name"] for column in inspector.get_columns("source_objects")
+            }
+            storage_columns = {
+                column["name"] for column in inspector.get_columns("storage_objects")
+            }
+            lineage_columns = {
+                column["name"] for column in inspector.get_columns("source_lineage_edges")
+            }
+            source_object_checks = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints("source_objects")
+            }
+            storage_checks = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints("storage_objects")
+            }
+            lineage_checks = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints("source_lineage_edges")
+            }
+
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "source_session_id",
+                    "source_kind",
+                    "verification_level",
+                    "ownership_scope",
+                    "lifecycle_status",
+                    "source_hash",
+                    "source_deleted_at",
+                    "retrieval_allowed",
+                    "signed_url_allowed",
+                    "share_link_allowed",
+                    "model_context_allowed",
+                    "memory_allowed",
+                    "retrieval_disabled_at",
+                    "deletion_request_id",
+                }.issubset(source_object_columns)
+            )
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "source_session_id",
+                    "bucket",
+                    "object_key_token",
+                    "content_type",
+                    "byte_size",
+                    "checksum_sha256",
+                    "privacy_class",
+                    "retrieval_allowed",
+                    "signed_url_allowed",
+                    "delete_status",
+                    "deletion_requested_at",
+                    "deleted_at",
+                    "deletion_verified_at",
+                }.issubset(storage_columns)
+            )
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "parent_source_object_id",
+                    "child_source_object_id",
+                    "derivation_type",
+                    "input_digest",
+                }.issubset(lineage_columns)
+            )
+            self.assertIn("ck_source_objects_source_kind", source_object_checks)
+            self.assertIn("ck_source_objects_lifecycle_status", source_object_checks)
+            self.assertIn("ck_storage_objects_delete_status", storage_checks)
+            self.assertIn("ck_source_lineage_edges_derivation_type", lineage_checks)
+            self.assertIn("ck_source_lineage_edges_no_self_edge", lineage_checks)
+
 
 if __name__ == "__main__":
     unittest.main()

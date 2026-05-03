@@ -82,6 +82,7 @@ class TestSourceLifecycleRegistry(unittest.TestCase):
             self.assertFalse(record.share_link_allowed)
             self.assertFalse(record.model_context_allowed)
             self.assertFalse(record.memory_allowed)
+            self.assertEqual(record.source_deleted_at, disabled_at)
             self.assertEqual(record.retrieval_disabled_at, disabled_at)
             self.assertEqual(record.deletion_request_id, "delete-1")
 
