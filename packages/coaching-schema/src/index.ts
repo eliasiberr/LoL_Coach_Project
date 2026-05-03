@@ -225,9 +225,202 @@ export const positiveBehaviorStatuses = [
 
 export type PositiveBehaviorStatus = (typeof positiveBehaviorStatuses)[number];
 
+export const futureLayerSchemaStubKinds = [
+  "practice_habit",
+  "habit_attempt",
+  "finding_feedback",
+  "review_credit",
+  "vod_citation",
+  "local_log_citation",
+  "chat_citation"
+] as const;
+
+export type FutureLayerSchemaStubKind = (typeof futureLayerSchemaStubKinds)[number];
+
+export const citationShapeKinds = [
+  "vod_citation_shape",
+  "chat_citation_shape",
+  "habit_citation_shape",
+  "local_log_citation_shape"
+] as const;
+
+export type CitationShapeKind = (typeof citationShapeKinds)[number];
+
+export const l0ForbiddenFutureProductionTables = [
+  "vod_assets",
+  "vod_analysis_jobs",
+  "vod_segments",
+  "replay_assets",
+  "replay_render_jobs",
+  "coach_chat_threads",
+  "coach_chat_messages",
+  "coach_knowledge_chunks",
+  "practice_habits",
+  "habit_attempts",
+  "mistake_patterns",
+  "mistake_pattern_occurrences",
+  "billing_customers",
+  "subscriptions",
+  "review_credit_ledger",
+  "native_capture_sessions",
+  "local_log_windows"
+] as const;
+
+export interface CitationShapeContract {
+  kind: CitationShapeKind;
+  required_fields: string[];
+  tenant_scoped: true;
+  source_scoped: true;
+  deletion_aware: true;
+  production_table_allowed_in_l0: false;
+}
+
+export interface FutureLayerSchemaStub {
+  kind: FutureLayerSchemaStubKind;
+  target_layer: string;
+  schema_only: true;
+  migration_allowed_in_l0: false;
+  citation_shape: CitationShapeKind | null;
+  required_contract_fields: string[];
+  forbidden_l0_tables: readonly (typeof l0ForbiddenFutureProductionTables)[number][];
+}
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | { [key: string]: JsonValue } | JsonValue[];
 export type JsonObject = { [key: string]: JsonValue };
+
+export const citationShapeContracts: Record<CitationShapeKind, CitationShapeContract> = {
+  vod_citation_shape: {
+    kind: "vod_citation_shape",
+    required_fields: [
+      "tenant_id",
+      "user_id",
+      "source_session_id",
+      "source_object_id",
+      "evidence_item_id",
+      "game_time_start_ms",
+      "game_time_end_ms",
+      "source_deleted_at"
+    ],
+    tenant_scoped: true,
+    source_scoped: true,
+    deletion_aware: true,
+    production_table_allowed_in_l0: false
+  },
+  chat_citation_shape: {
+    kind: "chat_citation_shape",
+    required_fields: [
+      "tenant_id",
+      "user_id",
+      "match_id",
+      "finding_id",
+      "claim_id",
+      "evidence_item_id",
+      "source_deleted_at"
+    ],
+    tenant_scoped: true,
+    source_scoped: true,
+    deletion_aware: true,
+    production_table_allowed_in_l0: false
+  },
+  habit_citation_shape: {
+    kind: "habit_citation_shape",
+    required_fields: [
+      "tenant_id",
+      "user_id",
+      "match_id",
+      "practice_habit_stub_id",
+      "finding_id",
+      "future_evidence_requirement",
+      "source_deleted_at"
+    ],
+    tenant_scoped: true,
+    source_scoped: true,
+    deletion_aware: true,
+    production_table_allowed_in_l0: false
+  },
+  local_log_citation_shape: {
+    kind: "local_log_citation_shape",
+    required_fields: [
+      "tenant_id",
+      "user_id",
+      "source_session_id",
+      "source_object_id",
+      "evidence_item_id",
+      "source_deleted_at"
+    ],
+    tenant_scoped: true,
+    source_scoped: true,
+    deletion_aware: true,
+    production_table_allowed_in_l0: false
+  }
+};
+
+export const futureLayerSchemaStubs: readonly FutureLayerSchemaStub[] = [
+  {
+    kind: "practice_habit",
+    target_layer: "L4",
+    schema_only: true,
+    migration_allowed_in_l0: false,
+    citation_shape: "habit_citation_shape",
+    required_contract_fields: ["tenant_id", "user_id", "finding_id", "cue", "action"],
+    forbidden_l0_tables: ["practice_habits"]
+  },
+  {
+    kind: "habit_attempt",
+    target_layer: "L4",
+    schema_only: true,
+    migration_allowed_in_l0: false,
+    citation_shape: "habit_citation_shape",
+    required_contract_fields: ["tenant_id", "user_id", "practice_habit_stub_id", "attempt_number"],
+    forbidden_l0_tables: ["habit_attempts"]
+  },
+  {
+    kind: "finding_feedback",
+    target_layer: "L2.5",
+    schema_only: true,
+    migration_allowed_in_l0: false,
+    citation_shape: null,
+    required_contract_fields: ["tenant_id", "user_id", "finding_id", "feedback_value"],
+    forbidden_l0_tables: []
+  },
+  {
+    kind: "review_credit",
+    target_layer: "L5",
+    schema_only: true,
+    migration_allowed_in_l0: false,
+    citation_shape: null,
+    required_contract_fields: ["tenant_id", "user_id", "credit_bucket", "usage_event_id"],
+    forbidden_l0_tables: ["review_credit_ledger", "subscriptions", "billing_customers"]
+  },
+  {
+    kind: "vod_citation",
+    target_layer: "L3A",
+    schema_only: true,
+    migration_allowed_in_l0: false,
+    citation_shape: "vod_citation_shape",
+    required_contract_fields: ["tenant_id", "user_id", "source_session_id", "evidence_item_id"],
+    forbidden_l0_tables: ["vod_assets", "vod_analysis_jobs", "vod_segments"]
+  },
+  {
+    kind: "local_log_citation",
+    target_layer: "L8",
+    schema_only: true,
+    migration_allowed_in_l0: false,
+    citation_shape: "local_log_citation_shape",
+    required_contract_fields: ["tenant_id", "user_id", "source_session_id", "evidence_item_id"],
+    forbidden_l0_tables: ["native_capture_sessions", "local_log_windows"]
+  },
+  {
+    kind: "chat_citation",
+    target_layer: "L6",
+    schema_only: true,
+    migration_allowed_in_l0: false,
+    citation_shape: "chat_citation_shape",
+    required_contract_fields: ["tenant_id", "user_id", "match_id", "finding_id", "evidence_item_id"],
+    forbidden_l0_tables: ["coach_chat_threads", "coach_chat_messages", "coach_knowledge_chunks"]
+  }
+];
 
 export interface RawSourceSnapshot {
   id: string;
@@ -1357,6 +1550,57 @@ export const rawSourceSnapshotJsonSchema = {
   }
 } as const;
 
+export const citationShapeContractJsonSchema = {
+  $id: "https://schemas.lolcoach.local/citation-shape-contract.schema.json",
+  title: "CitationShapeContract",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "kind",
+    "required_fields",
+    "tenant_scoped",
+    "source_scoped",
+    "deletion_aware",
+    "production_table_allowed_in_l0"
+  ],
+  properties: {
+    kind: { type: "string", enum: citationShapeKinds },
+    required_fields: stringArraySchema,
+    tenant_scoped: booleanSchema,
+    source_scoped: booleanSchema,
+    deletion_aware: booleanSchema,
+    production_table_allowed_in_l0: booleanSchema
+  }
+} as const;
+
+export const futureLayerSchemaStubJsonSchema = {
+  $id: "https://schemas.lolcoach.local/future-layer-schema-stub.schema.json",
+  title: "FutureLayerSchemaStub",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "kind",
+    "target_layer",
+    "schema_only",
+    "migration_allowed_in_l0",
+    "citation_shape",
+    "required_contract_fields",
+    "forbidden_l0_tables"
+  ],
+  properties: {
+    kind: { type: "string", enum: futureLayerSchemaStubKinds },
+    target_layer: stringSchema,
+    schema_only: booleanSchema,
+    migration_allowed_in_l0: booleanSchema,
+    citation_shape: { anyOf: [{ type: "string", enum: citationShapeKinds }, { type: "null" }] },
+    required_contract_fields: stringArraySchema,
+    forbidden_l0_tables: {
+      type: "array",
+      items: { type: "string", enum: l0ForbiddenFutureProductionTables }
+    }
+  }
+} as const;
+
 export const coachingSchemaJsonSchemas = {
   supportLabel: supportLabelJsonSchema,
   rawSourceSnapshot: rawSourceSnapshotJsonSchema,
@@ -1365,5 +1609,7 @@ export const coachingSchemaJsonSchemas = {
   coachingClaim: coachingClaimJsonSchema,
   coachingFinding: coachingFindingJsonSchema,
   reportEnvelope: reportEnvelopeJsonSchema,
-  qualityCheck: qualityCheckJsonSchema
+  qualityCheck: qualityCheckJsonSchema,
+  citationShapeContract: citationShapeContractJsonSchema,
+  futureLayerSchemaStub: futureLayerSchemaStubJsonSchema
 } as const;

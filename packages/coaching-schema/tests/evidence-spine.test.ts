@@ -8,7 +8,11 @@ import {
   type RawSourceSnapshot,
   type ReportEnvelope,
   coachingSchemaJsonSchemas,
+  citationShapeContracts,
   evidenceScopeHasPlayerPov,
+  futureLayerSchemaStubs,
+  futureLayerSchemaStubKinds,
+  l0ForbiddenFutureProductionTables,
   supportLabels,
   validateEvidenceSpineFinding,
   validateFirstCoachCardQualityGate,
@@ -607,6 +611,64 @@ describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
     expect(limitedCritical.errors[0]?.error_code).toBe("critical_finding_limited_data");
     expect(scopeMismatch.ok).toBe(false);
     expect(scopeMismatch.errors[0]?.error_code).toBe("primary_support_label_scope_mismatch");
+  });
+});
+
+describe("T-L0-CT-027 future-layer schema stubs", () => {
+  it("documents future habit, VOD, local-log, credit, feedback, and chat stubs only", () => {
+    expect(futureLayerSchemaStubs.map((stub) => stub.kind)).toEqual([
+      ...futureLayerSchemaStubKinds
+    ]);
+    expect(futureLayerSchemaStubs.every((stub) => stub.schema_only)).toBe(true);
+    expect(futureLayerSchemaStubs.every((stub) => !stub.migration_allowed_in_l0)).toBe(true);
+  });
+
+  it("keeps future production tables out of L0 schema stubs", () => {
+    const forbiddenTablesUsedForGuards = new Set(
+      futureLayerSchemaStubs.flatMap((stub) => stub.forbidden_l0_tables)
+    );
+
+    expect(forbiddenTablesUsedForGuards.has("vod_assets")).toBe(true);
+    expect(forbiddenTablesUsedForGuards.has("practice_habits")).toBe(true);
+    expect(forbiddenTablesUsedForGuards.has("coach_chat_messages")).toBe(true);
+    expect(l0ForbiddenFutureProductionTables).toContain("review_credit_ledger");
+    expect(futureLayerSchemaStubs.some((stub) => stub.required_contract_fields.length === 0)).toBe(
+      false
+    );
+  });
+
+  it("exports deletion-aware citation shapes without enabling L0 production tables", () => {
+    expect(Object.keys(citationShapeContracts)).toEqual([
+      "vod_citation_shape",
+      "chat_citation_shape",
+      "habit_citation_shape",
+      "local_log_citation_shape"
+    ]);
+
+    for (const contract of Object.values(citationShapeContracts)) {
+      expect(contract.tenant_scoped).toBe(true);
+      expect(contract.source_scoped).toBe(true);
+      expect(contract.deletion_aware).toBe(true);
+      expect(contract.production_table_allowed_in_l0).toBe(false);
+      expect(contract.required_fields).toContain("tenant_id");
+      expect(contract.required_fields).toContain("user_id");
+      expect(contract.required_fields).toContain("source_deleted_at");
+    }
+  });
+
+  it("emits JSON Schema descriptors for shared stubs only", () => {
+    expect(coachingSchemaJsonSchemas.futureLayerSchemaStub.required).toEqual([
+      "kind",
+      "target_layer",
+      "schema_only",
+      "migration_allowed_in_l0",
+      "citation_shape",
+      "required_contract_fields",
+      "forbidden_l0_tables"
+    ]);
+    expect(coachingSchemaJsonSchemas.citationShapeContract.required).toContain(
+      "production_table_allowed_in_l0"
+    );
   });
 });
 
