@@ -8,6 +8,7 @@ from app.riot import (
     RiotPlatformRoute,
     RiotVerificationLevel,
     build_manual_lookup_preview,
+    derive_l1_metrics_and_review_windows,
     import_match_detail_and_timeline,
     import_match_list,
     l1_riot_readiness,
@@ -77,6 +78,16 @@ class NormalizedMatchSubjectRowsRequest(BaseModel):
     manual_lookup_session_id: str | None = Field(default=None, max_length=128)
     riot_account_profile_id: str | None = Field(default=None, max_length=128)
     riot_account_link_id: str | None = Field(default=None, max_length=128)
+
+
+class DerivedReviewWindowsRequest(BaseModel):
+    match_detail_payload: dict[str, object]
+    timeline_payload: dict[str, object]
+    platform_route: RiotPlatformRoute
+    subject_puuid: str = Field(min_length=1, max_length=128)
+    verification_level: RiotVerificationLevel = RiotVerificationLevel.MANUAL_PREVIEW
+    manual_lookup_session_id: str | None = Field(default=None, max_length=128)
+    source_object_id: str | None = Field(default=None, max_length=128)
 
 
 app = FastAPI(
@@ -268,7 +279,7 @@ def create_normalized_match_subject_rows(
         )
     except RiotApiError as exc:
         raise HTTPException(
-            status_code=exc.status_code or status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=exc.status_code or 422,
             detail={
                 "error_code": "riot_match_normalization_failed",
                 "reason": str(exc),
@@ -281,6 +292,55 @@ def create_normalized_match_subject_rows(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **result.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/derived-review-windows",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def create_derived_review_windows(
+    request: DerivedReviewWindowsRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        normalized_rows = normalize_match_detail_subject_rows(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            match_detail_payload=request.match_detail_payload,
+            platform_route=request.platform_route,
+            subject_puuid=request.subject_puuid,
+            verification_level=request.verification_level,
+            manual_lookup_session_id=request.manual_lookup_session_id,
+        )
+        derived_result = derive_l1_metrics_and_review_windows(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            match_row=normalized_rows.match,
+            participants=normalized_rows.participants,
+            user_match_subject=normalized_rows.user_match_subject,
+            timeline_payload=request.timeline_payload,
+            source_object_id=request.source_object_id,
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or 422,
+            detail={
+                "error_code": "riot_derived_review_windows_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "layer": "L1",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "normalized_rows": normalized_rows.as_dict(),
+        **derived_result.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }

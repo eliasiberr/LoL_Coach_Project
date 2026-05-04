@@ -320,3 +320,112 @@ class TestL1MigrationBoundary(unittest.TestCase):
                 }.issubset(l1_forbidden)
             )
             self.assertTrue(l1_forbidden.isdisjoint(tables))
+
+    def test_l1_derived_metric_evidence_and_window_tables_exist__T_L1_UT_075(self) -> None:
+        l0_migration = load_migration(L0_MIGRATION_PATH)
+        l1_migration = load_migration(L1_MIGRATION_PATH)
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            operations = Operations(context)
+            run_upgrade(l0_migration, operations)
+            run_upgrade(l1_migration, operations)
+
+            inspector = inspect(connection)
+            derived_columns = {
+                column["name"] for column in inspector.get_columns("derived_metrics")
+            }
+            evidence_columns = {
+                column["name"] for column in inspector.get_columns("evidence_items")
+            }
+            window_columns = {column["name"] for column in inspector.get_columns("review_windows")}
+
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "riot_match_id",
+                    "user_match_subject_id",
+                    "metric_type",
+                    "window_start_ms",
+                    "window_end_ms",
+                    "value_json",
+                    "input_digest",
+                }.issubset(derived_columns)
+            )
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "riot_match_id",
+                    "user_match_subject_id",
+                    "source_object_id",
+                    "evidence_type",
+                    "support_label",
+                    "summary",
+                    "payload",
+                    "retrieval_allowed",
+                    "source_deleted_at",
+                }.issubset(evidence_columns)
+            )
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "riot_match_id",
+                    "user_match_subject_id",
+                    "window_type",
+                    "status",
+                    "start_ms",
+                    "end_ms",
+                    "primary_evidence_item_id",
+                    "selection_reason",
+                }.issubset(window_columns)
+            )
+
+    def test_l1_must_not_migrate_memory_chat_paid_history__T_L1_IT_010(self) -> None:
+        l0_migration = load_migration(L0_MIGRATION_PATH)
+        l1_migration = load_migration(L1_MIGRATION_PATH)
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            operations = Operations(context)
+            run_upgrade(l0_migration, operations)
+            run_upgrade(l1_migration, operations)
+
+            tables = set(inspect(connection).get_table_names())
+
+            self.assertTrue(
+                {
+                    "mistake_patterns",
+                    "mistake_pattern_occurrences",
+                    "coach_chat_threads",
+                    "coach_chat_messages",
+                    "billing_customers",
+                    "subscriptions",
+                }.isdisjoint(tables)
+            )
+
+    def test_l1_practice_habits_absence_audit__T_L1_IT_011(self) -> None:
+        l0_migration = load_migration(L0_MIGRATION_PATH)
+        l1_migration = load_migration(L1_MIGRATION_PATH)
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            operations = Operations(context)
+            run_upgrade(l0_migration, operations)
+            run_upgrade(l1_migration, operations)
+
+            tables = set(inspect(connection).get_table_names())
+
+            self.assertTrue(
+                {
+                    "practice_habits",
+                    "habit_attempts",
+                    "mistake_patterns",
+                    "coach_chat_messages",
+                }.isdisjoint(tables)
+            )

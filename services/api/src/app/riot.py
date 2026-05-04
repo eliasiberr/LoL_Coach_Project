@@ -420,6 +420,75 @@ class NormalizedMatchSubjectRowsResult:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class DerivedMetricRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    metric_type: str
+    window_start_ms: int | None
+    window_end_ms: int | None
+    value_json: Mapping[str, object]
+    input_digest: str
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceItemRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    source_object_id: str | None
+    evidence_type: str
+    support_label: str
+    summary: str
+    payload: Mapping[str, object]
+    retrieval_allowed: bool = True
+    source_deleted_at: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewWindowRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    window_type: str
+    status: str
+    start_ms: int
+    end_ms: int
+    primary_evidence_item_id: str | None
+    selection_reason: str | None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class DerivedMetricsReviewWindowsResult:
+    status: str
+    derived_metrics: tuple[DerivedMetricRow, ...]
+    evidence_items: tuple[EvidenceItemRow, ...]
+    review_windows: tuple[ReviewWindowRow, ...]
+    post_game_only: bool = True
+    claims_generated: bool = False
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 def build_user_match_subject_policy(
     verification_level: RiotVerificationLevel,
 ) -> UserMatchSubjectPolicy:
@@ -838,6 +907,585 @@ def normalize_match_detail_subject_rows(
         match=match_row,
         participants=participants,
         user_match_subject=user_match_subject,
+    )
+
+
+def _timeline_frames(timeline_payload: Mapping[str, object]) -> list[Mapping[str, object]]:
+    info = _required_mapping(timeline_payload, "info")
+    raw_frames = _required_list(info, "frames")
+    frames: list[Mapping[str, object]] = []
+    for raw_frame in raw_frames:
+        if not isinstance(raw_frame, Mapping):
+            raise RiotApiError("Riot timeline frame must be an object")
+        frames.append(cast(Mapping[str, object], raw_frame))
+    return frames
+
+
+def _frame_timestamp_ms(frame: Mapping[str, object]) -> int:
+    return _required_int(frame, "timestamp")
+
+
+def _frame_events(frame: Mapping[str, object]) -> list[Mapping[str, object]]:
+    raw_events = frame.get("events", [])
+    if not isinstance(raw_events, list):
+        raise RiotApiError("Riot timeline frame events must be a list")
+    events: list[Mapping[str, object]] = []
+    for raw_event in cast(list[object], raw_events):
+        if not isinstance(raw_event, Mapping):
+            raise RiotApiError("Riot timeline event must be an object")
+        events.append(cast(Mapping[str, object], raw_event))
+    return events
+
+
+def _timeline_events(timeline_payload: Mapping[str, object]) -> tuple[Mapping[str, object], ...]:
+    events: list[Mapping[str, object]] = []
+    for frame in _timeline_frames(timeline_payload):
+        events.extend(_frame_events(frame))
+    return tuple(sorted(events, key=lambda event: _required_int(event, "timestamp")))
+
+
+def _participant_frame(
+    frame: Mapping[str, object],
+    participant_id: int,
+) -> Mapping[str, object] | None:
+    participant_frames = _required_mapping(frame, "participantFrames")
+    raw_frame = participant_frames.get(str(participant_id))
+    if not isinstance(raw_frame, Mapping):
+        return None
+    return cast(Mapping[str, object], raw_frame)
+
+
+def _closest_participant_frame_at_or_before(
+    frames: list[Mapping[str, object]],
+    *,
+    participant_id: int,
+    timestamp_ms: int,
+) -> Mapping[str, object] | None:
+    selected_frame: Mapping[str, object] | None = None
+    selected_timestamp = -1
+    for frame in frames:
+        frame_timestamp = _frame_timestamp_ms(frame)
+        if frame_timestamp > timestamp_ms or frame_timestamp < selected_timestamp:
+            continue
+        participant_frame = _participant_frame(frame, participant_id)
+        if participant_frame is not None:
+            selected_frame = participant_frame
+            selected_timestamp = frame_timestamp
+    return selected_frame
+
+
+def _participant_cs_at(
+    frames: list[Mapping[str, object]],
+    *,
+    participant_id: int,
+    timestamp_ms: int,
+) -> int | None:
+    participant_frame = _closest_participant_frame_at_or_before(
+        frames,
+        participant_id=participant_id,
+        timestamp_ms=timestamp_ms,
+    )
+    if participant_frame is None:
+        return None
+    minions = _required_int(participant_frame, "minionsKilled")
+    jungle_minions = _required_int(participant_frame, "jungleMinionsKilled")
+    return minions + jungle_minions
+
+
+def _participant_total_gold_at(
+    frames: list[Mapping[str, object]],
+    *,
+    participant_id: int,
+    timestamp_ms: int,
+) -> int | None:
+    participant_frame = _closest_participant_frame_at_or_before(
+        frames,
+        participant_id=participant_id,
+        timestamp_ms=timestamp_ms,
+    )
+    if participant_frame is None:
+        return None
+    return _required_int(participant_frame, "totalGold")
+
+
+def _event_int(event: Mapping[str, object], key: str) -> int | None:
+    value = event.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise RiotApiError(f"Riot timeline event has invalid integer field: {key}")
+    return value
+
+
+def _event_string(event: Mapping[str, object], key: str) -> str | None:
+    value = event.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise RiotApiError(f"Riot timeline event has invalid string field: {key}")
+    return value
+
+
+def _assisting_participant_ids(event: Mapping[str, object]) -> tuple[int, ...]:
+    raw_ids = event.get("assistingParticipantIds", [])
+    if not isinstance(raw_ids, list):
+        raise RiotApiError("Riot timeline event assistingParticipantIds must be a list")
+    ids: list[int] = []
+    for raw_id in cast(list[object], raw_ids):
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int):
+            raise RiotApiError("Riot timeline assisting participant id must be an integer")
+        ids.append(raw_id)
+    return tuple(ids)
+
+
+def _clamped_window(
+    *,
+    center_ms: int,
+    match_duration_ms: int,
+    before_ms: int = 45_000,
+    after_ms: int = 45_000,
+) -> tuple[int, int]:
+    start_ms = max(0, center_ms - before_ms)
+    end_ms = min(match_duration_ms, center_ms + after_ms)
+    if end_ms <= start_ms:
+        end_ms = start_ms + 1
+    return start_ms, end_ms
+
+
+def _metric_digest(*payloads: Mapping[str, object]) -> str:
+    canonical_payload = json.dumps(
+        payloads,
+        ensure_ascii=True,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return sha256(canonical_payload.encode("utf-8")).hexdigest()
+
+
+def _derived_metric_row(
+    *,
+    tenant_id: str,
+    user_id: str,
+    match_row: NormalizedMatchRow,
+    subject: NormalizedUserMatchSubjectRow,
+    metric_type: str,
+    window_start_ms: int | None,
+    window_end_ms: int | None,
+    value_json: Mapping[str, object],
+) -> DerivedMetricRow:
+    input_digest = _metric_digest(value_json)
+    return DerivedMetricRow(
+        id=normalized_row_id(
+            "derived-metric",
+            subject.id,
+            metric_type,
+            window_start_ms,
+            window_end_ms,
+            input_digest,
+        ),
+        tenant_id=tenant_id,
+        user_id=user_id,
+        riot_match_id=match_row.riot_match_id,
+        user_match_subject_id=subject.id,
+        metric_type=metric_type,
+        window_start_ms=window_start_ms,
+        window_end_ms=window_end_ms,
+        value_json=value_json,
+        input_digest=input_digest,
+    )
+
+
+def _evidence_item_row(
+    *,
+    tenant_id: str,
+    user_id: str,
+    match_row: NormalizedMatchRow,
+    subject: NormalizedUserMatchSubjectRow,
+    source_object_id: str | None,
+    evidence_type: str,
+    support_label: str,
+    summary: str,
+    payload: Mapping[str, object],
+) -> EvidenceItemRow:
+    return EvidenceItemRow(
+        id=normalized_row_id("evidence-item", subject.id, evidence_type, support_label, payload),
+        tenant_id=tenant_id,
+        user_id=user_id,
+        riot_match_id=match_row.riot_match_id,
+        user_match_subject_id=subject.id,
+        source_object_id=source_object_id,
+        evidence_type=evidence_type,
+        support_label=support_label,
+        summary=summary,
+        payload=payload,
+    )
+
+
+def _review_window_row(
+    *,
+    tenant_id: str,
+    user_id: str,
+    match_row: NormalizedMatchRow,
+    subject: NormalizedUserMatchSubjectRow,
+    window_type: str,
+    start_ms: int,
+    end_ms: int,
+    primary_evidence_item_id: str | None,
+    selection_reason: str,
+) -> ReviewWindowRow:
+    return ReviewWindowRow(
+        id=normalized_row_id(
+            "review-window",
+            subject.id,
+            window_type,
+            start_ms,
+            end_ms,
+            primary_evidence_item_id,
+        ),
+        tenant_id=tenant_id,
+        user_id=user_id,
+        riot_match_id=match_row.riot_match_id,
+        user_match_subject_id=subject.id,
+        window_type=window_type,
+        status="candidate",
+        start_ms=start_ms,
+        end_ms=end_ms,
+        primary_evidence_item_id=primary_evidence_item_id,
+        selection_reason=selection_reason,
+    )
+
+
+def _participant_team_id(
+    participants: tuple[NormalizedMatchParticipantRow, ...],
+    participant_id: int,
+) -> int | None:
+    for participant in participants:
+        if participant.participant_id == participant_id:
+            return participant.team_id
+    return None
+
+
+def _team_gold_at(
+    frames: list[Mapping[str, object]],
+    *,
+    participants: tuple[NormalizedMatchParticipantRow, ...],
+    team_id: int,
+    timestamp_ms: int,
+) -> int | None:
+    team_total = 0
+    participant_count = 0
+    for participant in participants:
+        if participant.team_id != team_id:
+            continue
+        total_gold = _participant_total_gold_at(
+            frames,
+            participant_id=participant.participant_id,
+            timestamp_ms=timestamp_ms,
+        )
+        if total_gold is None:
+            return None
+        team_total += total_gold
+        participant_count += 1
+    return team_total if participant_count > 0 else None
+
+
+def derive_l1_metrics_and_review_windows(
+    *,
+    tenant_id: str,
+    user_id: str,
+    match_row: NormalizedMatchRow,
+    participants: tuple[NormalizedMatchParticipantRow, ...],
+    user_match_subject: NormalizedUserMatchSubjectRow,
+    timeline_payload: Mapping[str, object],
+    source_object_id: str | None = None,
+) -> DerivedMetricsReviewWindowsResult:
+    frames = _timeline_frames(timeline_payload)
+    events = _timeline_events(timeline_payload)
+    match_duration_ms = max(match_row.game_duration_seconds * 1000, 1)
+    subject_participant_id = user_match_subject.participant_id
+    subject_team_id = _participant_team_id(participants, subject_participant_id)
+
+    metrics: list[DerivedMetricRow] = []
+    evidence_items: list[EvidenceItemRow] = []
+    review_windows: list[ReviewWindowRow] = []
+
+    cs_at_10 = _participant_cs_at(
+        frames, participant_id=subject_participant_id, timestamp_ms=600_000
+    )
+    cs_at_15 = _participant_cs_at(
+        frames, participant_id=subject_participant_id, timestamp_ms=900_000
+    )
+    if cs_at_10 is not None:
+        cs_value: Mapping[str, object] = {
+            "cs_at_10": cs_at_10,
+            "cs_per_min_10": round(cs_at_10 / 10, 2),
+            "cs_at_15": cs_at_15,
+            "cs_delta_10_to_15": None if cs_at_15 is None else cs_at_15 - cs_at_10,
+        }
+        metrics.append(
+            _derived_metric_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                metric_type="cs_phase",
+                window_start_ms=0,
+                window_end_ms=600_000,
+                value_json=cs_value,
+            )
+        )
+        evidence_items.append(
+            _evidence_item_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                source_object_id=source_object_id,
+                evidence_type="derived_metric_window",
+                support_label="stat_inferred",
+                summary=f"Subject had {cs_at_10} CS at 10 minutes.",
+                payload=cs_value,
+            )
+        )
+        if cs_at_15 is not None and cs_at_15 - cs_at_10 < 10:
+            evidence = evidence_items[-1]
+            review_windows.append(
+                _review_window_row(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    match_row=match_row,
+                    subject=user_match_subject,
+                    window_type="farm_drop",
+                    start_ms=600_000,
+                    end_ms=min(900_000, match_duration_ms),
+                    primary_evidence_item_id=evidence.id,
+                    selection_reason="Low CS gain from 10 to 15 minutes marks a farm-drop window.",
+                )
+            )
+
+    objective_events = tuple(
+        event
+        for event in events
+        if _event_string(event, "type") == "ELITE_MONSTER_KILL"
+        and _event_string(event, "monsterType") in {"DRAGON", "BARON_NASHOR", "RIFTHERALD"}
+    )
+    for event in events:
+        if _event_string(event, "type") != "CHAMPION_KILL":
+            continue
+        if _event_int(event, "victimId") != subject_participant_id:
+            continue
+        death_timestamp = _required_int(event, "timestamp")
+        next_objective = next(
+            (
+                objective
+                for objective in objective_events
+                if 0 <= _required_int(objective, "timestamp") - death_timestamp <= 90_000
+            ),
+            None,
+        )
+        if next_objective is None:
+            continue
+        objective_timestamp = _required_int(next_objective, "timestamp")
+        objective_type = _event_string(next_objective, "monsterType") or "objective"
+        value: Mapping[str, object] = {
+            "death_timestamp_ms": death_timestamp,
+            "objective_timestamp_ms": objective_timestamp,
+            "objective_type": objective_type,
+            "delta_ms": objective_timestamp - death_timestamp,
+        }
+        metrics.append(
+            _derived_metric_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                metric_type="death_before_objective",
+                window_start_ms=death_timestamp,
+                window_end_ms=objective_timestamp,
+                value_json=value,
+            )
+        )
+        evidence = _evidence_item_row(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            match_row=match_row,
+            subject=user_match_subject,
+            source_object_id=source_object_id,
+            evidence_type="riot_timeline_event",
+            support_label="timeline_supported",
+            summary=(
+                f"Subject died {objective_timestamp - death_timestamp}ms before {objective_type}."
+            ),
+            payload=value,
+        )
+        evidence_items.append(evidence)
+        start_ms, end_ms = _clamped_window(
+            center_ms=death_timestamp,
+            match_duration_ms=match_duration_ms,
+        )
+        review_windows.append(
+            _review_window_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                window_type="death_before_objective",
+                start_ms=start_ms,
+                end_ms=end_ms,
+                primary_evidence_item_id=evidence.id,
+                selection_reason="A death shortly before a major objective is citation-worthy.",
+            )
+        )
+
+    subject_item_events = tuple(
+        event
+        for event in events
+        if _event_string(event, "type") == "ITEM_PURCHASED"
+        and _event_int(event, "participantId") == subject_participant_id
+    )
+    if subject_item_events:
+        first_item_event = subject_item_events[0]
+        timestamp = _required_int(first_item_event, "timestamp")
+        value = {
+            "first_item_purchase_timestamp_ms": timestamp,
+            "item_id": _event_int(first_item_event, "itemId"),
+        }
+        metrics.append(
+            _derived_metric_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                metric_type="item_timing",
+                window_start_ms=timestamp,
+                window_end_ms=timestamp,
+                value_json=value,
+            )
+        )
+        evidence_items.append(
+            _evidence_item_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                source_object_id=source_object_id,
+                evidence_type="riot_timeline_event",
+                support_label="timeline_supported",
+                summary="Subject item purchase timing is available from the Riot timeline.",
+                payload=value,
+            )
+        )
+
+    if subject_team_id is not None:
+        objective_participation_count = 0
+        for event in objective_events:
+            killer_id = _event_int(event, "killerId")
+            participant_ids = (killer_id,) + _assisting_participant_ids(event)
+            if subject_participant_id in participant_ids:
+                objective_participation_count += 1
+        objective_value = {
+            "objective_participation_count": objective_participation_count,
+            "tracked_objective_count": len(objective_events),
+        }
+        metrics.append(
+            _derived_metric_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                metric_type="objective_participation",
+                window_start_ms=None,
+                window_end_ms=None,
+                value_json=objective_value,
+            )
+        )
+
+        opposing_team_ids = sorted(
+            {
+                participant.team_id
+                for participant in participants
+                if participant.team_id != subject_team_id
+            }
+        )
+        opposing_team_id = opposing_team_ids[0] if opposing_team_ids else None
+        if opposing_team_id is not None:
+            prior_advantage: int | None = None
+            prior_timestamp: int | None = None
+            for frame in frames:
+                timestamp = _frame_timestamp_ms(frame)
+                own_gold = _team_gold_at(
+                    frames,
+                    participants=participants,
+                    team_id=subject_team_id,
+                    timestamp_ms=timestamp,
+                )
+                opposing_gold = _team_gold_at(
+                    frames,
+                    participants=participants,
+                    team_id=opposing_team_id,
+                    timestamp_ms=timestamp,
+                )
+                if own_gold is None or opposing_gold is None:
+                    continue
+                advantage = own_gold - opposing_gold
+                if prior_advantage is not None and prior_timestamp is not None:
+                    swing = advantage - prior_advantage
+                    if swing <= -1500:
+                        value = {
+                            "start_advantage": prior_advantage,
+                            "end_advantage": advantage,
+                            "gold_swing": swing,
+                            "start_ms": prior_timestamp,
+                            "end_ms": timestamp,
+                        }
+                        metrics.append(
+                            _derived_metric_row(
+                                tenant_id=tenant_id,
+                                user_id=user_id,
+                                match_row=match_row,
+                                subject=user_match_subject,
+                                metric_type="unspent_gold_before_fight",
+                                window_start_ms=prior_timestamp,
+                                window_end_ms=timestamp,
+                                value_json=value,
+                            )
+                        )
+                        evidence = _evidence_item_row(
+                            tenant_id=tenant_id,
+                            user_id=user_id,
+                            match_row=match_row,
+                            subject=user_match_subject,
+                            source_object_id=source_object_id,
+                            evidence_type="derived_metric_window",
+                            support_label="stat_inferred",
+                            summary="Timeline gold frames show a large negative team-gold swing.",
+                            payload=value,
+                        )
+                        evidence_items.append(evidence)
+                        review_windows.append(
+                            _review_window_row(
+                                tenant_id=tenant_id,
+                                user_id=user_id,
+                                match_row=match_row,
+                                subject=user_match_subject,
+                                window_type="major_swing",
+                                start_ms=prior_timestamp,
+                                end_ms=timestamp,
+                                primary_evidence_item_id=evidence.id,
+                                selection_reason=(
+                                    "Large team-gold swing marks a major swing candidate."
+                                ),
+                            )
+                        )
+                        break
+                prior_advantage = advantage
+                prior_timestamp = timestamp
+
+    return DerivedMetricsReviewWindowsResult(
+        status="derived",
+        derived_metrics=tuple(metrics),
+        evidence_items=tuple(evidence_items),
+        review_windows=tuple(review_windows),
     )
 
 
