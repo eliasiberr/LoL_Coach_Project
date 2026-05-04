@@ -3,7 +3,13 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
-from app.riot import RiotPlatformRoute, build_manual_lookup_preview, l1_riot_readiness
+from app.riot import (
+    RiotApiError,
+    RiotPlatformRoute,
+    build_manual_lookup_preview,
+    l1_riot_readiness,
+    resolve_riot_id_to_puuid,
+)
 from app.settings import ApiSettings
 from app.source_lifecycle import (
     SourceLifecycleError,
@@ -34,6 +40,12 @@ class ReportExportRequest(BaseModel):
 
 class ManualLookupPreviewRequest(BaseModel):
     manual_lookup_session_id: str = Field(min_length=1)
+    game_name: str = Field(min_length=1, max_length=80)
+    tag_line: str = Field(min_length=1, max_length=32)
+    platform_route: RiotPlatformRoute
+
+
+class PuuidResolutionRequest(BaseModel):
     game_name: str = Field(min_length=1, max_length=80)
     tag_line: str = Field(min_length=1, max_length=32)
     platform_route: RiotPlatformRoute
@@ -88,6 +100,42 @@ def create_manual_lookup_session(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **preview.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/puuid-resolutions",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def resolve_puuid(
+    request: PuuidResolutionRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        resolution = resolve_riot_id_to_puuid(
+            game_name=request.game_name,
+            tag_line=request.tag_line,
+            platform_route=request.platform_route,
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "error_code": "riot_puuid_resolution_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "status": "resolved_preview",
+        "layer": "L1",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **resolution.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }

@@ -1,6 +1,12 @@
+import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from http.client import HTTPException as HttpClientException
+from http.client import HTTPSConnection
+from typing import Protocol, cast
+from urllib.parse import quote, urlsplit
 
 from app.settings import ApiSettings
 
@@ -55,6 +61,58 @@ REGIONAL_ROUTE_BY_PLATFORM: dict[RiotPlatformRoute, RiotRegionalRoute] = {
     RiotPlatformRoute.JP1: RiotRegionalRoute.ASIA,
     RiotPlatformRoute.KR: RiotRegionalRoute.ASIA,
 }
+
+
+class RiotApiError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class RiotAccountTransport(Protocol):
+    def get_json(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> Mapping[str, object]: ...
+
+
+class UrllibRiotAccountTransport:
+    def get_json(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> Mapping[str, object]:
+        parsed_url = urlsplit(url)
+        if parsed_url.scheme != "https" or parsed_url.hostname is None:
+            raise RiotApiError("Riot account lookup URL must use HTTPS")
+        if not parsed_url.hostname.endswith(".api.riotgames.com"):
+            raise RiotApiError("Riot account lookup URL host is not allowed")
+
+        connection = HTTPSConnection(parsed_url.hostname, timeout=timeout_seconds)
+        try:
+            connection.request("GET", parsed_url.path, headers=dict(headers))
+            response = connection.getresponse()
+            raw_payload = response.read().decode("utf-8")
+        except (OSError, HttpClientException) as exc:
+            raise RiotApiError("Riot account lookup could not be completed") from exc
+        finally:
+            connection.close()
+
+        if response.status >= 400:
+            raise RiotApiError("Riot account lookup failed", status_code=response.status)
+        try:
+            payload = json.loads(raw_payload)
+        except json.JSONDecodeError as exc:
+            raise RiotApiError("Riot account lookup returned invalid JSON") from exc
+
+        if not isinstance(payload, dict):
+            raise RiotApiError("Riot account lookup returned an invalid payload")
+        return cast(Mapping[str, object], payload)
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +190,32 @@ class ManualLookupPreview:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class PuuidResolution:
+    requested_riot_id: str
+    puuid: str
+    game_name: str
+    tag_line: str
+    platform_route: str
+    regional_route: str
+    account_v1_url: str
+    verification_level: str
+    subject_label: str
+    profile_table: str
+    account_link_table: str
+    ownership_claim_allowed: bool
+    durable_features_allowed: bool
+    memory_promotion_allowed: bool
+    private_chat_allowed: bool
+    paid_history_allowed: bool
+    shareable_profile_allowed: bool
+    vod_account_link_allowed: bool
+    post_game_only: bool = True
+
+    def as_dict(self) -> dict[str, str | bool]:
+        return asdict(self)
+
+
 def build_user_match_subject_policy(
     verification_level: RiotVerificationLevel,
 ) -> UserMatchSubjectPolicy:
@@ -157,6 +241,80 @@ def build_user_match_subject_policy(
         private_chat_allowed=True,
         paid_history_allowed=True,
         share_link_allowed=True,
+    )
+
+
+def build_account_v1_riot_id_url(
+    *,
+    regional_route: RiotRegionalRoute,
+    game_name: str,
+    tag_line: str,
+) -> str:
+    encoded_game_name = quote(game_name.strip(), safe="")
+    encoded_tag_line = quote(tag_line.strip(), safe="")
+    return (
+        f"https://{regional_route.value}.api.riotgames.com"
+        f"/riot/account/v1/accounts/by-riot-id/{encoded_game_name}/{encoded_tag_line}"
+    )
+
+
+def resolve_riot_id_to_puuid(
+    *,
+    game_name: str,
+    tag_line: str,
+    platform_route: RiotPlatformRoute,
+    settings: ApiSettings | None = None,
+    transport: RiotAccountTransport | None = None,
+    timeout_seconds: float = 5.0,
+) -> PuuidResolution:
+    resolved_settings = settings if settings is not None else ApiSettings()
+    riot_api_key = resolved_settings.riot_api_key
+    if riot_api_key is None or not riot_api_key.strip():
+        raise RiotApiError("Riot API key is not configured", status_code=503)
+
+    regional_route = REGIONAL_ROUTE_BY_PLATFORM[platform_route]
+    url = build_account_v1_riot_id_url(
+        regional_route=regional_route,
+        game_name=game_name,
+        tag_line=tag_line,
+    )
+    resolved_transport = transport if transport is not None else UrllibRiotAccountTransport()
+    payload = resolved_transport.get_json(
+        url=url,
+        headers={"X-Riot-Token": riot_api_key.strip()},
+        timeout_seconds=timeout_seconds,
+    )
+    puuid = payload.get("puuid")
+    resolved_game_name = payload.get("gameName", game_name.strip())
+    resolved_tag_line = payload.get("tagLine", tag_line.strip())
+    if not isinstance(puuid, str) or not puuid.strip():
+        raise RiotApiError("Riot account lookup did not return a PUUID")
+    if not isinstance(resolved_game_name, str) or not resolved_game_name.strip():
+        raise RiotApiError("Riot account lookup returned an invalid gameName")
+    if not isinstance(resolved_tag_line, str) or not resolved_tag_line.strip():
+        raise RiotApiError("Riot account lookup returned an invalid tagLine")
+
+    policy = ManualPreviewPolicy()
+    tables = RiotAccountOwnershipTables()
+    return PuuidResolution(
+        requested_riot_id=f"{game_name.strip()}#{tag_line.strip()}",
+        puuid=puuid,
+        game_name=resolved_game_name,
+        tag_line=resolved_tag_line,
+        platform_route=platform_route.value,
+        regional_route=regional_route.value,
+        account_v1_url=url,
+        verification_level=policy.verification_level,
+        subject_label=policy.subject_label,
+        profile_table=tables.profile_table,
+        account_link_table=tables.account_link_table,
+        ownership_claim_allowed=False,
+        durable_features_allowed=policy.durable_features_allowed,
+        memory_promotion_allowed=policy.memory_promotion_allowed,
+        private_chat_allowed=policy.private_chat_allowed,
+        paid_history_allowed=policy.paid_history_allowed,
+        shareable_profile_allowed=policy.shareable_profile_allowed,
+        vod_account_link_allowed=policy.vod_account_link_allowed,
     )
 
 
