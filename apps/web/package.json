@@ -5,7 +5,7 @@
     "dev": "next dev",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests --exclude tests/e2e/**",
+    "test": "vitest run --passWithNoTests --exclude 'tests/e2e/**'",
     "test:e2e": "playwright test",
     "build": "next build"
   },

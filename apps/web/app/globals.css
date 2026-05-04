@@ -99,14 +99,93 @@ select {
 .main {
   width: min(1180px, calc(100% - 32px));
   margin: 0 auto;
-  padding: clamp(28px, 5vw, 72px) 0;
+  padding: clamp(14px, 3vw, 36px) 0 clamp(28px, 5vw, 72px);
+}
+
+.report-first {
+  margin-bottom: clamp(22px, 4vw, 52px);
+}
+
+.primary-report-card {
+  display: grid;
+  gap: 14px;
+}
+
+.report-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.report-heading h1 {
+  margin: 4px 0 0;
+  font-size: clamp(1.55rem, 4vw, 3rem);
+  line-height: 1.02;
+  letter-spacing: 0;
+}
+
+.habit-callout {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #bdd8cf;
+  border-radius: 8px;
+  background: #f2fbf7;
+}
+
+.habit-cta {
+  width: fit-content;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.report-positive,
+.report-improvement {
+  display: grid;
+  gap: 6px;
+}
+
+.report-positive h2,
+.report-improvement h2 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.report-positive p,
+.report-improvement p {
+  margin: 0;
+  line-height: 1.42;
+}
+
+.support-strip {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.42;
 }
 
 .hero {
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
   gap: clamp(24px, 4vw, 56px);
-  align-items: start;
+  align-items: flex-start;
 }
 
 .intro h1 {
@@ -195,6 +274,10 @@ select {
   line-height: 1.25;
 }
 
+.primary-report-card .verdict {
+  margin: 0;
+}
+
 .coach-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -252,7 +335,7 @@ select {
   display: grid;
   grid-template-columns: minmax(118px, 0.42fr) 1fr;
   gap: 10px;
-  align-items: start;
+  align-items: flex-start;
 }
 
 .match-detail-drawer dt {
@@ -295,7 +378,7 @@ select {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 10px;
-  align-items: start;
+  align-items: flex-start;
 }
 
 .label {
@@ -362,5 +445,72 @@ select {
 
   .nav-note {
     text-align: left;
+  }
+}
+
+@media (max-width: 520px) {
+  .main {
+    width: min(100% - 20px, 1180px);
+    padding-top: 10px;
+  }
+
+  .topbar {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .brand span,
+  .nav-note,
+  .auth-pill {
+    font-size: 0.76rem;
+  }
+
+  .auth-pill {
+    width: 100%;
+    min-width: 0;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    padding: 7px 8px;
+  }
+
+  .coach-card,
+  .coach-grid div,
+  .habit-panel,
+  .evidence-panel,
+  .privacy-panel {
+    padding: 12px;
+  }
+
+  .primary-report-card {
+    gap: 10px;
+  }
+
+  .report-heading {
+    gap: 10px;
+    padding-bottom: 8px;
+  }
+
+  .report-heading h1 {
+    font-size: 1.52rem;
+  }
+
+  .primary-report-card .verdict,
+  .habit-text {
+    font-size: 1rem;
+    line-height: 1.38;
+  }
+
+  .habit-callout {
+    padding: 10px;
+  }
+
+  .habit-cta {
+    width: 100%;
+  }
+
+  .support-strip {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    font-size: 0.82rem;
   }
 }

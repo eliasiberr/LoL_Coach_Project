@@ -28,11 +28,26 @@ const flow = [
   }
 ];
 
+const coachCardReport = {
+  title: "Bot lane tempo break",
+  timestamp: "18:42",
+  supportLabel: "timeline_supported",
+  limitation: "Timeline data shows recalls, deaths, lane timing, and objective timing. Wave state, exact spacing, target selection, mechanics, camera awareness, and intent stay unclaimed until VOD or player-POV evidence exists.",
+  verdict:
+    "You stayed for one extra wave after your support reset, turning a small lane lead into a dragon setup loss.",
+  habit:
+    "For the next 3 ranked games, before contesting dragon, ask: did support reset with me?",
+  positive:
+    "You protected the slow push before leaving lane, which kept the review focused on recall timing rather than wave control.",
+  primaryImprovement:
+    "Recall with your support when the next wave is already secured and your buy changes the next fight."
+};
+
 export default function Home() {
   const evidenceItems = [
     {
       label: "timeline_supported",
-      description: "Recall, death, objective, and lane event timing."
+      description: "Recall, death, objective, and lane event timing support this Coach Card."
     },
     {
       label: "limited_data",
@@ -93,9 +108,64 @@ export default function Home() {
       </header>
 
       <main className="main">
+        <section
+          aria-labelledby="report-title"
+          className="report-first"
+          data-ui="coach-card-report"
+        >
+          <article
+            aria-label="Coach Card"
+            className="coach-card primary-report-card"
+            data-ui="coach-card"
+          >
+            <div className="report-heading" data-ui="reviewed-moment">
+              <div>
+                <SectionLabel className="eyebrow">Reviewed moment</SectionLabel>
+                <h1 id="report-title">{coachCardReport.title}</h1>
+              </div>
+              <span className="timestamp">{coachCardReport.timestamp}</span>
+            </div>
+
+            <p className="verdict" data-ui="coach-verdict">
+              {coachCardReport.verdict}
+            </p>
+
+            <div className="habit-callout" data-ui="primary-next-game-habit">
+              <SectionLabel className="eyebrow">Next-three-games habit</SectionLabel>
+              <ReviewAction className="habit-text">{coachCardReport.habit}</ReviewAction>
+              <a className="habit-cta" data-ui="habit-commitment-cta" href="#current-habit">
+                Commit to Current Habit
+              </a>
+            </div>
+
+            <section
+              aria-label="Evidence-backed positive behavior"
+              className="report-positive"
+              data-ui="positive-behavior"
+            >
+              <h2>Positive behavior</h2>
+              <p className="positive">{coachCardReport.positive}</p>
+            </section>
+
+            <div className="support-strip" data-ui="support-and-limitations">
+              <span className="label">Support: {coachCardReport.supportLabel}</span>
+              <span>{coachCardReport.limitation}</span>
+            </div>
+
+            <section
+              aria-label="Primary improvement"
+              className="report-improvement"
+              data-ui="primary-improvement"
+            >
+              <h2>Primary improvement</h2>
+              <p>{coachCardReport.primaryImprovement}</p>
+            </section>
+          </article>
+        </section>
+
         <section className="hero" aria-labelledby="page-title">
           <div className="intro">
-            <SectionLabel className="eyebrow">Layer 0 scaffold</SectionLabel>
+            <SectionLabel className="eyebrow">Reviewed Moment + Habit Beta</SectionLabel>
             <h1 id="page-title">One painful match. One Coach Card. One habit.</h1>
             <p>
               The first product surface stays focused on post-game review: import
@@ -123,30 +193,21 @@ export default function Home() {
               <div className="moment">
                 <div>
                   <SectionLabel className="eyebrow">Selected review window</SectionLabel>
-                  <h2>Bot lane tempo break</h2>
+                  <h2>{coachCardReport.title}</h2>
                 </div>
-                <span className="timestamp">18:42</span>
+                <span className="timestamp">{coachCardReport.timestamp}</span>
               </div>
 
-              <p className="verdict">
-                You stayed for one extra wave after your support reset, turning
-                a small lane lead into a dragon setup loss.
-              </p>
+              <p className="verdict">{coachCardReport.verdict}</p>
 
               <div className="coach-grid">
                 <div>
                   <h3>Primary improvement</h3>
-                  <p>
-                    Recall with your support when the next wave is already
-                    secured and your buy changes the next fight.
-                  </p>
+                  <p>{coachCardReport.primaryImprovement}</p>
                 </div>
                 <div>
                   <h3>Positive behavior</h3>
-                  <p className="positive">
-                    You protected the slow push before leaving lane, which kept
-                    the next review focused on timing rather than wave control.
-                  </p>
+                  <p className="positive">{coachCardReport.positive}</p>
                 </div>
               </div>
 
@@ -175,11 +236,9 @@ export default function Home() {
               </ReviewAction>
             </section>
 
-            <section className="habit-panel" aria-labelledby="habit-title">
+            <section className="habit-panel" id="current-habit" aria-labelledby="habit-title">
               <h2 id="habit-title">Current Habit</h2>
-              <ReviewAction className="habit-text">
-                Before contesting dragon, ask: did support reset with me?
-              </ReviewAction>
+              <ReviewAction className="habit-text">{coachCardReport.habit}</ReviewAction>
             </section>
 
             <section className="evidence-panel" aria-labelledby="evidence-title">

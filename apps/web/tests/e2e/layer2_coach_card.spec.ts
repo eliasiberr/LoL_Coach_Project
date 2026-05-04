@@ -1,0 +1,112 @@
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+const reportSelectors = [
+  '[data-ui="reviewed-moment"]',
+  '[data-ui="coach-verdict"]',
+  '[data-ui="primary-next-game-habit"]',
+  '[data-ui="positive-behavior"]',
+  '[data-ui="support-and-limitations"]'
+];
+
+async function expectStartsInViewport(locator: Locator, viewportHeight: number) {
+  await expect(locator).toBeVisible();
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box?.y ?? viewportHeight + 1).toBeLessThan(viewportHeight);
+}
+
+async function expectReportBeforeSecondaryMaterial(page: Page) {
+  const report = page.locator('[data-ui="coach-card-report"]');
+  const secondary = page.getByRole("heading", {
+    name: "One painful match. One Coach Card. One habit."
+  });
+  const reportBox = await report.boundingBox();
+  const secondaryBox = await secondary.boundingBox();
+  expect(reportBox).not.toBeNull();
+  expect(secondaryBox).not.toBeNull();
+  expect(reportBox?.y ?? 0).toBeLessThan(secondaryBox?.y ?? 0);
+}
+
+for (const viewport of [
+  { width: 320, height: 720, testId: "T-L2-UX-086" },
+  { width: 768, height: 720, testId: "T-L2-UX-087" },
+  { width: 1280, height: 720, testId: "T-L2-UX-088" },
+  { width: 1920, height: 900, testId: "T-L2-UX-089" }
+] as const) {
+  test(`${viewport.testId} Coach Card essentials start in first viewport at ${viewport.width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.goto("/");
+
+    for (const selector of reportSelectors) {
+      await expectStartsInViewport(page.locator(selector), viewport.height);
+    }
+    await expectReportBeforeSecondaryMaterial(page);
+    await expect(page.getByText(/upgrade/i)).toHaveCount(0);
+    await expect(page.getByText(/dashboard/i)).toHaveCount(0);
+  });
+}
+
+test("T-L2-UX-081 T-L2-UX-085 Coach Card page leads with verdict habit positive support and limits", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  await expect(page.locator('[data-ui="coach-card-report"]')).toHaveCount(1);
+  await expect(
+    page.locator('[data-ui="coach-card-report"]').getByRole("heading", {
+      name: "Bot lane tempo break"
+    })
+  ).toBeVisible();
+  await expect(page.locator('[data-ui="coach-verdict"]')).toContainText(
+    "support reset"
+  );
+  await expect(page.locator('[data-ui="primary-next-game-habit"]')).toContainText(
+    "next 3 ranked games"
+  );
+  await expect(page.locator('[data-ui="positive-behavior"]')).toContainText(
+    "protected the slow push"
+  );
+  await expect(page.locator('[data-ui="support-and-limitations"]')).toContainText(
+    "timeline_supported"
+  );
+  await expect(page.locator('[data-ui="support-and-limitations"]')).toContainText(
+    "Wave state"
+  );
+  await expectReportBeforeSecondaryMaterial(page);
+});
+
+test("T-L2-UX-084 T-L2-IT-024 T-L2-UX-901 habit CTA targets Current Habit shell", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.goto("/");
+
+  const habit = page.locator('[data-ui="primary-next-game-habit"]');
+  const cta = page.locator('[data-ui="habit-commitment-cta"]');
+  const currentHabit = page.locator("#current-habit");
+
+  await expectStartsInViewport(habit, 720);
+  await expect(cta).toHaveAttribute("href", "#current-habit");
+  await expect(currentHabit).toContainText(
+    "For the next 3 ranked games, before contesting dragon"
+  );
+  await cta.click();
+  await expect(currentHabit).toBeInViewport();
+});
+
+test("T-L2-UX-900 warm report page paints Coach Card essentials within budget", async ({
+  page
+}) => {
+  await page.goto("/");
+  await expect(page.locator('[data-ui="coach-verdict"]')).toBeVisible();
+  await expect(page.locator('[data-ui="primary-next-game-habit"]')).toBeVisible();
+  await expect(page.locator('[data-ui="positive-behavior"]')).toBeVisible();
+
+  const navigationDuration = await page.evaluate(() => {
+    const navigation = performance.getEntriesByType("navigation")[0];
+    return navigation?.duration ?? performance.now();
+  });
+  expect(navigationDuration).toBeLessThan(2000);
+});
