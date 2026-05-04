@@ -833,6 +833,29 @@ class CoachingFindingRow:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewedMomentRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    match_id: str
+    user_match_subject_id: str
+    review_window_id: str
+    source_mode: str
+    title: str
+    coach_verdict: str
+    primary_finding_id: str
+    positive_finding_id: str
+    primary_habit_id: str | None
+    quality_status: str
+    post_game_only: bool = True
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class TimelineCoachCardQualityAttempt:
     id: str
     tenant_id: str
@@ -860,6 +883,7 @@ class PlayerMatchReportRow:
     quality_check_schema_version: str
     input_digest: str
     supersedes_report_id: str | None
+    reviewed_moment_id: str
     primary_finding_id: str
     finding_ids: tuple[str, ...]
     claim_ids: tuple[str, ...]
@@ -882,6 +906,7 @@ class TimelineReportSchemaValidationResult:
     ok: bool
     errors: tuple[str, ...]
     report_schema_version: str | None
+    reviewed_moment_schema_valid: bool
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -890,6 +915,7 @@ class TimelineReportSchemaValidationResult:
 @dataclass(frozen=True, slots=True)
 class TimelineCoachCardSynthesisResult:
     status: str
+    reviewed_moments: tuple[ReviewedMomentRow, ...]
     coaching_findings: tuple[CoachingFindingRow, ...]
     coaching_claims: tuple[CoachingClaimRow, ...]
     claim_evidence_refs: tuple[ClaimEvidenceRefRow, ...]
@@ -3539,6 +3565,17 @@ def synthesize_timeline_coach_card_report(
     )
     return TimelineCoachCardSynthesisResult(
         status="coach_card_published",
+        reviewed_moments=(
+            _timeline_reviewed_moment(
+                candidate=candidate,
+                finding=finding,
+                primary_claim=primary_claim_row,
+                positive_claim=positive_claim_row,
+                habit_id=normalized_row_id(
+                    "primary-next-game-habit", finding.id, primary_claim_row.id
+                ),
+            ),
+        ),
         coaching_findings=(finding,),
         coaching_claims=tuple(coaching_claims),
         claim_evidence_refs=tuple(claim_evidence_refs),
@@ -3745,6 +3782,7 @@ def _blocked_timeline_coach_card_result(
 ) -> TimelineCoachCardSynthesisResult:
     return TimelineCoachCardSynthesisResult(
         status="coach_card_blocked",
+        reviewed_moments=(),
         coaching_findings=(),
         coaching_claims=(),
         claim_evidence_refs=(),
@@ -3837,6 +3875,32 @@ def _claim_evidence_ref_row(
     )
 
 
+def _timeline_reviewed_moment(
+    *,
+    candidate: DerivedMatchCandidate,
+    finding: CoachingFindingRow,
+    primary_claim: CoachingClaimRow,
+    positive_claim: CoachingClaimRow,
+    habit_id: str | None,
+) -> ReviewedMomentRow:
+    return ReviewedMomentRow(
+        id=normalized_row_id("reviewed-moment", candidate.user_match_subject.id, finding.id),
+        tenant_id=finding.tenant_id,
+        user_id=finding.user_id,
+        riot_match_id=finding.riot_match_id,
+        match_id=finding.riot_match_id,
+        user_match_subject_id=finding.user_match_subject_id,
+        review_window_id=finding.review_window_id,
+        source_mode="timeline_supported_coach_card",
+        title="Reviewed Moment Coach Card",
+        coach_verdict=primary_claim.claim_text,
+        primary_finding_id=finding.id,
+        positive_finding_id=positive_claim.finding_id,
+        primary_habit_id=habit_id,
+        quality_status="passed",
+    )
+
+
 def _timeline_player_match_report(
     *,
     candidate: DerivedMatchCandidate,
@@ -3860,6 +3924,13 @@ def _timeline_player_match_report(
         "attempt_window_count": 3,
         "memory_written": False,
     }
+    reviewed_moment = _timeline_reviewed_moment(
+        candidate=candidate,
+        finding=finding,
+        primary_claim=primary_claim,
+        positive_claim=positive_claim,
+        habit_id=str(habit["id"]),
+    )
     payload: dict[str, object] = {
         "report_schema_version": L2_TIMELINE_REPORT_SCHEMA_VERSION,
         "finding_schema_version": L2_TIMELINE_FINDING_SCHEMA_VERSION,
@@ -3869,15 +3940,12 @@ def _timeline_player_match_report(
         "input_digest": input_digest,
         "supersedes_report_id": None,
         "analysis_level": "timeline_supported_coach_card",
+        "reviewed_moment_id": reviewed_moment.id,
         "primary_finding_id": finding.id,
         "finding_ids": [finding.id],
         "claim_ids": list(finding.claim_ids),
         "claim_evidence_ref_ids": list(finding.claim_evidence_ref_ids),
-        "reviewed_moment": {
-            "review_window_id": finding.review_window_id,
-            "riot_match_id": finding.riot_match_id,
-            "source": "riot_timeline",
-        },
+        "reviewed_moment": reviewed_moment.as_dict(),
         "coach_card": {
             "coach_verdict": primary_claim.claim_text,
             "primary_improvement": {
@@ -3930,6 +3998,7 @@ def _timeline_player_match_report(
         quality_check_schema_version=L2_TIMELINE_QUALITY_CHECK_SCHEMA_VERSION,
         input_digest=input_digest,
         supersedes_report_id=None,
+        reviewed_moment_id=reviewed_moment.id,
         primary_finding_id=finding.id,
         finding_ids=(finding.id,),
         claim_ids=finding.claim_ids,
@@ -3958,6 +4027,7 @@ def validate_timeline_report_schema(
         ("generator_version", report.generator_version),
         ("input_digest", report.input_digest),
         ("supersedes_report_id", report.supersedes_report_id),
+        ("reviewed_moment_id", report.reviewed_moment_id),
         ("primary_finding_id", report.primary_finding_id),
         ("finding_ids", list(report.finding_ids)),
         ("claim_ids", list(report.claim_ids)),
@@ -4010,6 +4080,19 @@ def validate_timeline_report_schema(
             if habit_mapping.get("source_claim_id") not in report.claim_ids:
                 errors.append("primary_habit_claim_mismatch")
 
+    reviewed_moment = payload.get("reviewed_moment")
+    reviewed_moment_schema_valid = False
+    if not isinstance(reviewed_moment, Mapping):
+        errors.append("missing_reviewed_moment")
+    else:
+        reviewed_moment_mapping = cast(Mapping[str, object], reviewed_moment)
+        reviewed_moment_errors = _validate_reviewed_moment_mapping(
+            report=report,
+            reviewed_moment=reviewed_moment_mapping,
+        )
+        reviewed_moment_schema_valid = not reviewed_moment_errors
+        errors.extend(reviewed_moment_errors)
+
     if len(report.finding_ids) != 1:
         errors.append("l2_report_requires_one_primary_finding")
     if report.primary_finding_id not in report.finding_ids:
@@ -4023,7 +4106,63 @@ def validate_timeline_report_schema(
         ok=not errors,
         errors=tuple(errors),
         report_schema_version=report_schema_version,
+        reviewed_moment_schema_valid=reviewed_moment_schema_valid,
     )
+
+
+def validate_timeline_reviewed_moment_schema(
+    reviewed_moment: ReviewedMomentRow,
+    *,
+    report: PlayerMatchReportRow,
+) -> TimelineReportSchemaValidationResult:
+    errors = _validate_reviewed_moment_mapping(
+        report=report,
+        reviewed_moment=reviewed_moment.as_dict(),
+    )
+    return TimelineReportSchemaValidationResult(
+        ok=not errors,
+        errors=tuple(errors),
+        report_schema_version=report.report_schema_version,
+        reviewed_moment_schema_valid=not errors,
+    )
+
+
+def _validate_reviewed_moment_mapping(
+    *,
+    report: PlayerMatchReportRow,
+    reviewed_moment: Mapping[str, object],
+) -> tuple[str, ...]:
+    errors: list[str] = []
+    expected_values: tuple[tuple[str, object], ...] = (
+        ("id", report.reviewed_moment_id),
+        ("tenant_id", report.tenant_id),
+        ("user_id", report.user_id),
+        ("riot_match_id", report.riot_match_id),
+        ("match_id", report.riot_match_id),
+        ("user_match_subject_id", report.user_match_subject_id),
+        ("source_mode", "timeline_supported_coach_card"),
+        ("primary_finding_id", report.primary_finding_id),
+        ("quality_status", report.quality_status),
+    )
+    for key, expected in expected_values:
+        if reviewed_moment.get(key) != expected:
+            errors.append(f"reviewed_moment_{key}_mismatch")
+    if not isinstance(reviewed_moment.get("review_window_id"), str):
+        errors.append("reviewed_moment_missing_review_window_id")
+    title = reviewed_moment.get("title")
+    if not isinstance(title, str) or not title.strip():
+        errors.append("reviewed_moment_missing_title")
+    coach_verdict = reviewed_moment.get("coach_verdict")
+    if not isinstance(coach_verdict, str) or not coach_verdict.strip():
+        errors.append("reviewed_moment_missing_coach_verdict")
+    primary_habit_id = reviewed_moment.get("primary_habit_id")
+    if primary_habit_id is not None and not isinstance(primary_habit_id, str):
+        errors.append("reviewed_moment_invalid_primary_habit_id")
+    if reviewed_moment.get("post_game_only") is not True:
+        errors.append("reviewed_moment_not_post_game_only")
+    if reviewed_moment.get("future_surfaces_enabled") not in ((), []):
+        errors.append("reviewed_moment_future_surface_enabled")
+    return tuple(errors)
 
 
 def _elapsed_ms(started_at: float) -> float:
