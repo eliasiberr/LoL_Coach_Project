@@ -31,6 +31,12 @@ class RiotRegionalRoute(StrEnum):
     SEA = "sea"
 
 
+class RiotVerificationLevel(StrEnum):
+    MANUAL_PREVIEW = "manual_preview"
+    RSO_VERIFIED = "rso_verified"
+    APPROVED_VERIFIED = "approved_verified"
+
+
 REGIONAL_ROUTE_BY_PLATFORM: dict[RiotPlatformRoute, RiotRegionalRoute] = {
     RiotPlatformRoute.BR1: RiotRegionalRoute.AMERICAS,
     RiotPlatformRoute.LA1: RiotRegionalRoute.AMERICAS,
@@ -52,6 +58,20 @@ REGIONAL_ROUTE_BY_PLATFORM: dict[RiotPlatformRoute, RiotRegionalRoute] = {
 
 
 @dataclass(frozen=True, slots=True)
+class RiotAccountOwnershipTables:
+    profile_table: str = "riot_account_profiles"
+    account_link_table: str = "user_riot_account_links"
+    profile_is_global_riot_identity: bool = True
+    profile_contains_tenant_scope: bool = False
+    profile_contains_ownership_claim: bool = False
+    account_link_contains_tenant_scope: bool = True
+    account_link_contains_ownership_verification: bool = True
+
+    def as_dict(self) -> dict[str, str | bool]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class ManualPreviewPolicy:
     verification_level: str = "manual_preview"
     subject_label: str = "selected participant"
@@ -62,6 +82,22 @@ class ManualPreviewPolicy:
     paid_history_allowed: bool = False
     shareable_profile_allowed: bool = False
     vod_account_link_allowed: bool = False
+
+    def as_dict(self) -> dict[str, str | bool]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class UserMatchSubjectPolicy:
+    subject_label: str
+    verification_level: str
+    ownership_claim_allowed: bool
+    durable_features_allowed: bool
+    memory_promotion_allowed: bool
+    private_chat_allowed: bool
+    paid_history_allowed: bool
+    share_link_allowed: bool
+    later_layer_surfaces_enabled: bool = False
 
     def as_dict(self) -> dict[str, str | bool]:
         return asdict(self)
@@ -94,6 +130,34 @@ class ManualLookupPreview:
 
     def as_dict(self) -> dict[str, str | bool]:
         return asdict(self)
+
+
+def build_user_match_subject_policy(
+    verification_level: RiotVerificationLevel,
+) -> UserMatchSubjectPolicy:
+    if verification_level is RiotVerificationLevel.MANUAL_PREVIEW:
+        policy = ManualPreviewPolicy()
+        return UserMatchSubjectPolicy(
+            subject_label="selected_participant",
+            verification_level=verification_level.value,
+            ownership_claim_allowed=False,
+            durable_features_allowed=policy.durable_features_allowed,
+            memory_promotion_allowed=policy.memory_promotion_allowed,
+            private_chat_allowed=policy.private_chat_allowed,
+            paid_history_allowed=policy.paid_history_allowed,
+            share_link_allowed=policy.shareable_profile_allowed,
+        )
+
+    return UserMatchSubjectPolicy(
+        subject_label="verified_user",
+        verification_level=verification_level.value,
+        ownership_claim_allowed=True,
+        durable_features_allowed=True,
+        memory_promotion_allowed=True,
+        private_chat_allowed=True,
+        paid_history_allowed=True,
+        share_link_allowed=True,
+    )
 
 
 def build_manual_lookup_preview(
@@ -153,6 +217,11 @@ def l1_riot_readiness(settings: ApiSettings | None = None) -> dict[str, object]:
         "riot_api_key_exposed": False,
         "routes": riot_route_contract(),
         "manual_preview_policy": ManualPreviewPolicy().as_dict(),
+        "account_ownership_tables": RiotAccountOwnershipTables().as_dict(),
+        "user_match_subject_policies": {
+            verification_level.value: build_user_match_subject_policy(verification_level).as_dict()
+            for verification_level in RiotVerificationLevel
+        },
         "forbidden_manual_preview_surfaces": (
             "durable_mistake_memory",
             "private_coach_chat",
