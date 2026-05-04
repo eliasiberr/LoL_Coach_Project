@@ -154,9 +154,12 @@ def test_source_deletion_shell_disables_retrieval_synchronously__T_CC_SEC_034() 
             "source_object_id": "source-session-1",
             "deletion_request_id": "delete-1",
             "descendants": [
+                {"source_object_id": "snapshot-1", "object_kind": "raw_snapshot"},
+                {"source_object_id": "metric-1", "object_kind": "derived_metric"},
+                {"source_object_id": "evidence-1", "object_kind": "evidence_item"},
+                {"source_object_id": "claim-1", "object_kind": "coaching_claim"},
+                {"source_object_id": "finding-1", "object_kind": "coaching_finding"},
                 {"source_object_id": "report-1", "object_kind": "player_match_report"},
-                {"source_object_id": "vod-1", "object_kind": "vod_asset"},
-                {"source_object_id": "clip-1", "object_kind": "clip_asset"},
                 {"source_object_id": "chat-1", "object_kind": "chat_chunk"},
                 {"source_object_id": "memory-1", "object_kind": "memory_occurrence"},
                 {"source_object_id": "share-1", "object_kind": "share_link"},
@@ -168,11 +171,19 @@ def test_source_deletion_shell_disables_retrieval_synchronously__T_CC_SEC_034() 
     payload = response.json()
     assert payload["status"] == "accepted"  # nosec B101
     assert payload["retrieval_disablement"] == "synchronous"  # nosec B101
-    assert payload["disabled_count"] == 7  # nosec B101
+    assert payload["disabled_count"] == 10  # nosec B101
     assert payload["forbidden_surfaces_enabled"] == []  # nosec B101
-    assert {"vod_asset", "clip_asset", "chat_chunk", "memory_occurrence", "share_link"}.issubset(
-        set(payload["propagation_object_kinds"])
-    )  # nosec B101
+    assert {  # nosec B101
+        "raw_snapshot",
+        "derived_metric",
+        "evidence_item",
+        "coaching_claim",
+        "coaching_finding",
+        "player_match_report",
+        "chat_chunk",
+        "memory_occurrence",
+        "share_link",
+    }.issubset(set(payload["propagation_object_kinds"]))
     for affected_object in payload["affected_objects"]:
         if affected_object["retrieval_allowed"] is not False:
             raise AssertionError("deleted source descendants must immediately block retrieval")

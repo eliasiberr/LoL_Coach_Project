@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from app.tenant import TenantScope, assert_tenant_match
 
@@ -48,6 +48,11 @@ BLOCKED_LIFECYCLE_STATUSES = (
 )
 
 DELETION_PROPAGATION_OBJECT_KINDS = (
+    SourceObjectKind.RAW_SNAPSHOT,
+    SourceObjectKind.DERIVED_METRIC,
+    SourceObjectKind.EVIDENCE_ITEM,
+    SourceObjectKind.COACHING_CLAIM,
+    SourceObjectKind.COACHING_FINDING,
     SourceObjectKind.PLAYER_MATCH_REPORT,
     SourceObjectKind.VOD_ASSET,
     SourceObjectKind.CLIP_ASSET,
@@ -149,6 +154,35 @@ class SourceLineageEdge:
     child_source_object_id: str
 
 
+ReportFindingRenderState = Literal["renderable", "retracted"]
+
+
+@dataclass(frozen=True, slots=True)
+class ReportFindingRenderCandidate:
+    finding_id: str
+    finding_source_object_id: str
+    claim_source_object_ids: tuple[str, ...]
+    evidence_source_object_ids: tuple[str, ...]
+
+    def source_object_ids(self) -> tuple[str, ...]:
+        return (
+            self.finding_source_object_id,
+            *self.claim_source_object_ids,
+            *self.evidence_source_object_ids,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ReportFindingRenderDecision:
+    finding_id: str
+    render_state: ReportFindingRenderState
+    blocking_source_object_id: str | None = None
+    quality_check: dict[str, str | None] | None = None
+
+    def is_renderable(self) -> bool:
+        return self.render_state == "renderable"
+
+
 class SourceLifecycleRegistry:
     def __init__(self) -> None:
         self._objects: dict[str, SourceObjectRecord] = {}
@@ -245,6 +279,39 @@ class SourceLifecycleRegistry:
                         user_id=scope.user_id,
                     )
                 )
+
+    def evaluate_report_findings_for_render(
+        self,
+        scope: TenantScope,
+        candidates: Iterable[ReportFindingRenderCandidate],
+    ) -> list[ReportFindingRenderDecision]:
+        decisions: list[ReportFindingRenderDecision] = []
+
+        for candidate in candidates:
+            try:
+                self.assert_objects_renderable(
+                    scope,
+                    candidate.source_object_ids(),
+                    blocked_resource="report_evidence_spine",
+                )
+            except SourceLifecycleError as exc:
+                decisions.append(
+                    ReportFindingRenderDecision(
+                        finding_id=candidate.finding_id,
+                        render_state="retracted",
+                        blocking_source_object_id=exc.violation.source_object_id,
+                        quality_check=exc.violation.as_quality_check_row(check_id="T-L2-IT-016"),
+                    )
+                )
+            else:
+                decisions.append(
+                    ReportFindingRenderDecision(
+                        finding_id=candidate.finding_id,
+                        render_state="renderable",
+                    )
+                )
+
+        return decisions
 
     def _require_object(
         self,

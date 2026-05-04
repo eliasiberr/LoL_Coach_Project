@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 from app.source_lifecycle import (
     DELETION_PROPAGATION_OBJECT_KINDS,
+    ReportFindingRenderCandidate,
     SourceLifecycleError,
     SourceLifecycleRegistry,
     SourceLifecycleStatus,
@@ -96,6 +97,11 @@ class TestSourceLifecycleRegistry(unittest.TestCase):
         self.assertGreaterEqual(
             set(deletion_propagation_object_kind_values()),
             {
+                "raw_snapshot",
+                "derived_metric",
+                "evidence_item",
+                "coaching_claim",
+                "coaching_finding",
                 "player_match_report",
                 "vod_asset",
                 "clip_asset",
@@ -120,6 +126,83 @@ class TestSourceLifecycleRegistry(unittest.TestCase):
         violation = raised.exception.violation
         self.assertEqual(violation.error_code, "source_retrieval_disabled")
         self.assertEqual(violation.as_quality_check_row()["check_id"], "T-L0-CC-033")
+
+    def test_report_render_retracts_finding_when_claim_or_evidence_is_deleted__T_L2_IT_016(
+        self,
+    ) -> None:
+        registry = SourceLifecycleRegistry()
+        scope = require_tenant_scope("tenant-1", "user-1")
+        records = [
+            self._record("source", SourceObjectKind.SOURCE_SESSION),
+            self._record("snapshot", SourceObjectKind.RAW_SNAPSHOT),
+            self._record("metric", SourceObjectKind.DERIVED_METRIC),
+            self._record("evidence", SourceObjectKind.EVIDENCE_ITEM),
+            self._record("claim", SourceObjectKind.COACHING_CLAIM),
+            self._record("finding", SourceObjectKind.COACHING_FINDING),
+            self._record("report", SourceObjectKind.PLAYER_MATCH_REPORT),
+        ]
+        for record in records:
+            registry.add_object(record)
+        for parent, child in (
+            ("source", "snapshot"),
+            ("snapshot", "metric"),
+            ("metric", "evidence"),
+            ("evidence", "claim"),
+            ("claim", "finding"),
+            ("finding", "report"),
+        ):
+            registry.add_edge(SourceLineageEdge(parent, child))
+        registry.disable_source_for_deletion("source", deletion_request_id="delete-1")
+
+        decisions = registry.evaluate_report_findings_for_render(
+            scope,
+            [
+                ReportFindingRenderCandidate(
+                    finding_id="finding-1",
+                    finding_source_object_id="finding",
+                    claim_source_object_ids=("claim",),
+                    evidence_source_object_ids=("evidence",),
+                )
+            ],
+        )
+
+        self.assertEqual(len(decisions), 1)
+        decision = decisions[0]
+        self.assertFalse(decision.is_renderable())
+        self.assertEqual(decision.render_state, "retracted")
+        self.assertIn(decision.blocking_source_object_id, {"finding", "claim", "evidence"})
+        quality_check = decision.quality_check
+        if quality_check is None:
+            self.fail("retracted report findings must include a blocking quality check")
+        self.assertEqual(quality_check["check_id"], "T-L2-IT-016")
+        self.assertEqual(quality_check["status"], "blocked")
+
+    def test_report_render_keeps_finding_when_spine_sources_remain_retrievable(self) -> None:
+        registry = SourceLifecycleRegistry()
+        scope = require_tenant_scope("tenant-1", "user-1")
+        for record in (
+            self._record("evidence", SourceObjectKind.EVIDENCE_ITEM),
+            self._record("claim", SourceObjectKind.COACHING_CLAIM),
+            self._record("finding", SourceObjectKind.COACHING_FINDING),
+        ):
+            registry.add_object(record)
+
+        decisions = registry.evaluate_report_findings_for_render(
+            scope,
+            [
+                ReportFindingRenderCandidate(
+                    finding_id="finding-1",
+                    finding_source_object_id="finding",
+                    claim_source_object_ids=("claim",),
+                    evidence_source_object_ids=("evidence",),
+                )
+            ],
+        )
+
+        self.assertEqual(len(decisions), 1)
+        self.assertTrue(decisions[0].is_renderable())
+        self.assertEqual(decisions[0].render_state, "renderable")
+        self.assertIsNone(decisions[0].quality_check)
 
     def test_retrieval_filters_require_scope_and_deletion_gates(self) -> None:
         scope = require_tenant_scope("tenant-1", "user-1")
