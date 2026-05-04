@@ -10,6 +10,7 @@ from app.riot import (
     normalize_match_detail_subject_rows,
     normalized_row_id,
     pick_compact_eligible_matches,
+    select_candidate_review_windows,
 )
 
 
@@ -58,7 +59,11 @@ def match_detail_payload(
     }
 
 
-def timeline_payload(*, high_signal: bool = True) -> dict[str, object]:
+def timeline_payload(
+    *,
+    high_signal: bool = True,
+    first_item_purchase_timestamp_ms: int = 300_000,
+) -> dict[str, object]:
     subject_gold_at_15 = 6000 if high_signal else 6400
     enemy_gold_at_15 = 8500 if high_signal else 6200
     events: list[dict[str, object]] = []
@@ -99,7 +104,7 @@ def timeline_payload(*, high_signal: bool = True) -> dict[str, object]:
                     "events": [
                         {
                             "type": "ITEM_PURCHASED",
-                            "timestamp": 300_000,
+                            "timestamp": first_item_purchase_timestamp_ms,
                             "participantId": 1,
                             "itemId": 6672,
                         }
@@ -195,6 +200,7 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         self.assertIn("cs_phase", metric_types)
         self.assertIn("death_before_objective", metric_types)
         self.assertIn("item_timing", metric_types)
+        self.assertIn("objective_setup", metric_types)
         self.assertIn("objective_participation", metric_types)
         self.assertIn("unspent_gold_before_fight", metric_types)
         self.assertTrue(all(metric.tenant_id == "tenant-1" for metric in result.derived_metrics))
@@ -391,6 +397,7 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
 
         window_types = {window.window_type for window in result.review_windows}
         self.assertIn("death_before_objective", window_types)
+        self.assertIn("objective_setup", window_types)
         self.assertIn("farm_drop", window_types)
         self.assertIn("major_swing", window_types)
         self.assertTrue(all(window.status == "candidate" for window in result.review_windows))
@@ -398,3 +405,40 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         self.assertTrue(
             all(window.primary_evidence_item_id is not None for window in result.review_windows)
         )
+        self.assertEqual("death_before_objective", result.review_windows[0].window_type)
+        self.assertEqual("objective_setup", result.review_windows[1].window_type)
+        self.assertEqual(
+            tuple(result.review_windows),
+            select_candidate_review_windows(result.review_windows),
+        )
+
+    def test_selects_reset_candidate_review_windows__T_L1_UX_019(self) -> None:
+        normalized = normalize_match_detail_subject_rows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_detail_payload=match_detail_payload(),
+            platform_route=RiotPlatformRoute.NA1,
+            subject_puuid="subject-puuid",
+        )
+
+        result = derive_l1_metrics_and_review_windows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_row=normalized.match,
+            participants=normalized.participants,
+            user_match_subject=normalized.user_match_subject,
+            timeline_payload=timeline_payload(first_item_purchase_timestamp_ms=720_000),
+            source_object_id="timeline-source-1",
+        )
+
+        reset_windows = [
+            window for window in result.review_windows if window.window_type == "bad_reset"
+        ]
+        reset_metrics = [
+            metric for metric in result.derived_metrics if metric.metric_type == "reset_timing"
+        ]
+        self.assertEqual(1, len(reset_windows))
+        self.assertEqual(1, len(reset_metrics))
+        self.assertEqual("candidate", reset_windows[0].status)
+        self.assertIsNotNone(reset_windows[0].primary_evidence_item_id)
+        self.assertGreater(reset_windows[0].end_ms, reset_windows[0].start_ms)

@@ -1344,6 +1344,63 @@ def derive_l1_metrics_and_review_windows(
         if _event_string(event, "type") == "ELITE_MONSTER_KILL"
         and _event_string(event, "monsterType") in {"DRAGON", "BARON_NASHOR", "RIFTHERALD"}
     )
+    for objective_event in objective_events[:3]:
+        objective_timestamp = _required_int(objective_event, "timestamp")
+        objective_type = _event_string(objective_event, "monsterType") or "objective"
+        killer_id = _event_int(objective_event, "killerId")
+        participant_ids = (killer_id,) + _assisting_participant_ids(objective_event)
+        subject_involved = subject_participant_id in participant_ids
+        value = {
+            "objective_timestamp_ms": objective_timestamp,
+            "objective_type": objective_type,
+            "subject_involved": subject_involved,
+            "killer_id": killer_id,
+        }
+        metric = _derived_metric_row(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            match_row=match_row,
+            subject=user_match_subject,
+            metric_type="objective_setup",
+            window_start_ms=objective_timestamp,
+            window_end_ms=objective_timestamp,
+            value_json=value,
+        )
+        metrics.append(metric)
+        evidence = _evidence_item_row(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            match_row=match_row,
+            subject=user_match_subject,
+            source_object_id=source_object_id,
+            evidence_type="riot_timeline_event",
+            support_label="timeline_supported",
+            summary=f"Riot timeline records a {objective_type} event for setup review.",
+            payload={**value, "metric_id": metric.id, "metric_type": metric.metric_type},
+        )
+        evidence_items.append(evidence)
+        start_ms, end_ms = _clamped_window(
+            center_ms=objective_timestamp,
+            match_duration_ms=match_duration_ms,
+            before_ms=75_000,
+            after_ms=30_000,
+        )
+        review_windows.append(
+            _review_window_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                window_type="objective_setup",
+                start_ms=start_ms,
+                end_ms=end_ms,
+                primary_evidence_item_id=evidence.id,
+                selection_reason=(
+                    "A major objective timeline event marks a post-game setup review window."
+                ),
+            )
+        )
+
     for event in events:
         if _event_string(event, "type") != "CHAMPION_KILL":
             continue
@@ -1448,6 +1505,63 @@ def derive_l1_metrics_and_review_windows(
                 payload={**value, "metric_id": metric.id, "metric_type": metric.metric_type},
             )
         )
+        if timestamp >= 480_000:
+            evidence = evidence_items[-1]
+            start_ms, end_ms = _clamped_window(
+                center_ms=timestamp,
+                match_duration_ms=match_duration_ms,
+                before_ms=90_000,
+                after_ms=30_000,
+            )
+            reset_value = {
+                "first_item_purchase_timestamp_ms": timestamp,
+                "item_id": _event_int(first_item_event, "itemId"),
+                "reset_signal": "late_first_purchase",
+            }
+            reset_metric = _derived_metric_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                metric_type="reset_timing",
+                window_start_ms=start_ms,
+                window_end_ms=end_ms,
+                value_json=reset_value,
+            )
+            metrics.append(reset_metric)
+            reset_evidence = _evidence_item_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                match_row=match_row,
+                subject=user_match_subject,
+                source_object_id=source_object_id,
+                evidence_type="derived_metric_window",
+                support_label="stat_inferred",
+                summary="A late first item purchase marks a reset-timing review candidate.",
+                payload={
+                    **reset_value,
+                    "metric_id": reset_metric.id,
+                    "metric_type": reset_metric.metric_type,
+                    "source_metric_id": metric.id,
+                    "source_evidence_item_id": evidence.id,
+                },
+            )
+            evidence_items.append(reset_evidence)
+            review_windows.append(
+                _review_window_row(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    match_row=match_row,
+                    subject=user_match_subject,
+                    window_type="bad_reset",
+                    start_ms=start_ms,
+                    end_ms=end_ms,
+                    primary_evidence_item_id=reset_evidence.id,
+                    selection_reason=(
+                        "Late first item purchase timing marks a conservative reset candidate."
+                    ),
+                )
+            )
 
     if subject_team_id is not None:
         objective_participation_count = 0
@@ -1577,16 +1691,37 @@ def derive_l1_metrics_and_review_windows(
         status="derived",
         derived_metrics=tuple(metrics),
         evidence_items=tuple(evidence_items),
-        review_windows=tuple(review_windows),
+        review_windows=select_candidate_review_windows(review_windows),
     )
 
 
 REVIEW_WINDOW_SELECTION_WEIGHTS: dict[str, int] = {
     "death_before_objective": 100,
+    "objective_setup": 90,
     "major_swing": 85,
     "bad_reset": 70,
     "farm_drop": 55,
 }
+
+
+def select_candidate_review_windows(
+    review_windows: list[ReviewWindowRow] | tuple[ReviewWindowRow, ...],
+) -> tuple[ReviewWindowRow, ...]:
+    candidate_windows = (
+        window
+        for window in review_windows
+        if window.status == "candidate" and window.primary_evidence_item_id is not None
+    )
+    return tuple(
+        sorted(
+            candidate_windows,
+            key=lambda window: (
+                -REVIEW_WINDOW_SELECTION_WEIGHTS.get(window.window_type, 10),
+                window.start_ms,
+                window.id,
+            ),
+        )
+    )
 
 
 def pick_compact_eligible_matches(
@@ -1614,11 +1749,7 @@ def pick_compact_eligible_matches(
             rejected_match_ids.append(candidate.match.riot_match_id)
             continue
 
-        candidate_windows = tuple(
-            window
-            for window in candidate.derived_result.review_windows
-            if window.status == "candidate" and window.primary_evidence_item_id is not None
-        )
+        candidate_windows = select_candidate_review_windows(candidate.derived_result.review_windows)
         if not candidate_windows:
             rejected_match_ids.append(candidate.match.riot_match_id)
             continue

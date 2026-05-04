@@ -126,6 +126,15 @@ def test_derived_review_windows_endpoint_returns_l1_rows__T_L1_UX_019() -> None:
         raise AssertionError("derived review-window endpoint must return evidence item rows")
     if not payload["review_windows"]:
         raise AssertionError("derived review-window endpoint must return candidate review windows")
+    window_types = {window["window_type"] for window in payload["review_windows"]}
+    if "objective_setup" not in window_types:
+        raise AssertionError("derived review-window endpoint must expose objective setup windows")
+    if "death_before_objective" not in window_types:
+        raise AssertionError("derived review-window endpoint must expose death windows")
+    if payload["review_windows"][0]["window_type"] != "death_before_objective":
+        raise AssertionError(
+            "derived review-window endpoint must order candidate windows by priority"
+        )
     if payload["claims_generated"] is not False:
         raise AssertionError("L1 derivation must not generate coaching claims")
     if payload["report_generation_started"] is not False:
