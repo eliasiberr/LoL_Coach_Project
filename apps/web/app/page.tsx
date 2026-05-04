@@ -175,6 +175,11 @@ export default function Home() {
               <p>{coachCardReport.primaryImprovement}</p>
             </section>
           </article>
+
+          <section className="habit-panel" id="current-habit" aria-labelledby="habit-title">
+            <h2 id="habit-title">Current Habit</h2>
+            <ReviewAction className="habit-text">{coachCardReport.habit}</ReviewAction>
+          </section>
         </section>
 
         <section className="hero" aria-labelledby="page-title">
@@ -248,11 +253,6 @@ export default function Home() {
                 Public custom-match history stays hidden unless the relevant
                 player opts in under the required model.
               </ReviewAction>
-            </section>
-
-            <section className="habit-panel" id="current-habit" aria-labelledby="habit-title">
-              <h2 id="habit-title">Current Habit</h2>
-              <ReviewAction className="habit-text">{coachCardReport.habit}</ReviewAction>
             </section>
 
             <section className="evidence-panel" aria-labelledby="evidence-title">

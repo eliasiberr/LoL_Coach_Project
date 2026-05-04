@@ -90,12 +90,31 @@ test("T-L2-UX-084 T-L2-IT-024 T-L2-UX-901 habit CTA targets Current Habit shell"
   const habit = page.locator('[data-ui="primary-next-game-habit"]');
   const cta = page.locator('[data-ui="habit-commitment-cta"]');
   const currentHabit = page.locator("#current-habit");
+  const coachCard = page.locator('[data-ui="coach-card"]');
+  const secondary = page.getByRole("heading", {
+    name: "One painful match. One Coach Card. One habit."
+  });
 
   await expectStartsInViewport(habit, 720);
   await expect(cta).toHaveAttribute("href", "#current-habit");
+  await expect(currentHabit).toHaveCount(1);
   await expect(currentHabit).toContainText(
     "For the next 3 ranked games, before contesting dragon"
   );
+
+  const coachCardBox = await coachCard.boundingBox();
+  const currentHabitBox = await currentHabit.boundingBox();
+  const secondaryBox = await secondary.boundingBox();
+  expect(coachCardBox).not.toBeNull();
+  expect(currentHabitBox).not.toBeNull();
+  expect(secondaryBox).not.toBeNull();
+  expect(currentHabitBox?.y ?? 0).toBeGreaterThan(
+    (coachCardBox?.y ?? 0) + (coachCardBox?.height ?? 0)
+  );
+  expect((currentHabitBox?.y ?? 0) + (currentHabitBox?.height ?? 0)).toBeLessThan(
+    secondaryBox?.y ?? 0
+  );
+
   await cta.click();
   await expect(currentHabit).toBeInViewport();
 });

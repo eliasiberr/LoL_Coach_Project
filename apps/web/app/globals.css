@@ -103,6 +103,8 @@ select {
 }
 
 .report-first {
+  display: grid;
+  gap: 14px;
   margin-bottom: clamp(22px, 4vw, 52px);
 }
 
