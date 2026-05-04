@@ -776,6 +776,54 @@ class BasicStatTimelineAnalysisSignal:
 
 
 @dataclass(frozen=True, slots=True)
+class CsMinPhaseSegment:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    phase_key: str
+    phase_label: str
+    start_ms: int
+    end_ms: int
+    start_cs: int
+    end_cs: int
+    cs_gained: int
+    duration_minutes: float
+    cs_per_min: float
+    support_label: str
+    evidence_item_id: str
+    metric_ids: tuple[str, ...]
+    known: tuple[str, ...]
+    inferred: tuple[str, ...]
+    unknown: tuple[str, ...]
+    status: str = "tracked"
+    needs_vod_for_upgrade: bool = False
+    hidden_information_risk: bool = False
+    post_game_only: bool = True
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class CsMinPhaseTrackerResult:
+    status: str
+    tracker_level: str
+    phases: tuple[CsMinPhaseSegment, ...]
+    weakest_phase_id: str | None
+    post_game_only: bool = True
+    model_synthesis_started: bool = False
+    candidate_claims_generated: bool = False
+    coach_card_published: bool = False
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class BasicStatTimelineAnalysisResult:
     status: str
     analysis_level: str
@@ -1420,6 +1468,29 @@ def _participant_cs_at(
     return minions + jungle_minions
 
 
+def _participant_cs_checkpoints(
+    frames: list[Mapping[str, object]],
+    *,
+    participant_id: int,
+) -> tuple[Mapping[str, object], ...]:
+    checkpoints: list[tuple[int, int]] = []
+    seen_timestamps: set[int] = set()
+    for frame in frames:
+        timestamp_ms = _frame_timestamp_ms(frame)
+        if timestamp_ms in seen_timestamps:
+            continue
+        participant_frame = _participant_frame(frame, participant_id)
+        if participant_frame is None:
+            continue
+        minions = _required_int(participant_frame, "minionsKilled")
+        jungle_minions = _required_int(participant_frame, "jungleMinionsKilled")
+        checkpoints.append((timestamp_ms, minions + jungle_minions))
+        seen_timestamps.add(timestamp_ms)
+    return tuple(
+        {"timestamp_ms": timestamp_ms, "cs": cs} for timestamp_ms, cs in sorted(checkpoints)
+    )
+
+
 def _participant_total_gold_at(
     frames: list[Mapping[str, object]],
     *,
@@ -1637,18 +1708,30 @@ def derive_l1_metrics_and_review_windows(
     evidence_items: list[EvidenceItemRow] = []
     review_windows: list[ReviewWindowRow] = []
 
+    cs_checkpoints = _participant_cs_checkpoints(frames, participant_id=subject_participant_id)
+    cs_at_0 = _participant_cs_at(frames, participant_id=subject_participant_id, timestamp_ms=0)
     cs_at_10 = _participant_cs_at(
         frames, participant_id=subject_participant_id, timestamp_ms=600_000
     )
     cs_at_15 = _participant_cs_at(
         frames, participant_id=subject_participant_id, timestamp_ms=900_000
     )
+    cs_at_20 = _participant_cs_at(
+        frames, participant_id=subject_participant_id, timestamp_ms=1_200_000
+    )
+    cs_at_end = _participant_cs_at(
+        frames, participant_id=subject_participant_id, timestamp_ms=match_duration_ms
+    )
     if cs_at_10 is not None:
         cs_value: Mapping[str, object] = {
+            "cs_at_0": cs_at_0,
             "cs_at_10": cs_at_10,
             "cs_per_min_10": round(cs_at_10 / 10, 2),
             "cs_at_15": cs_at_15,
+            "cs_at_20": cs_at_20,
+            "cs_at_end": cs_at_end,
             "cs_delta_10_to_15": None if cs_at_15 is None else cs_at_15 - cs_at_10,
+            "cs_checkpoints": cs_checkpoints,
         }
         metric = _derived_metric_row(
             tenant_id=tenant_id,
@@ -2124,6 +2207,182 @@ def analyze_l2_basic_stat_timeline(
     )
 
 
+def track_l2_cs_min_phases(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+) -> CsMinPhaseTrackerResult:
+    _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+    evidence_by_metric_id = _evidence_by_metric_id(candidate.derived_result.evidence_items)
+    phases: list[CsMinPhaseSegment] = []
+
+    for metric in candidate.derived_result.derived_metrics:
+        if metric.metric_type != "cs_phase":
+            continue
+        evidence = evidence_by_metric_id.get(metric.id)
+        if (
+            evidence is None
+            or not evidence.retrieval_allowed
+            or evidence.source_deleted_at is not None
+        ):
+            continue
+        phases.extend(
+            _cs_min_phase_segments_from_metric(
+                metric=metric,
+                evidence=evidence,
+                match_duration_ms=max(candidate.match.game_duration_seconds * 1000, 1),
+            )
+        )
+
+    sorted_phases = tuple(
+        sorted(phases, key=lambda phase: (phase.start_ms, phase.end_ms, phase.id))
+    )
+    weakest_phase_id = None
+    if sorted_phases:
+        weakest_phase = min(
+            sorted_phases,
+            key=lambda phase: (phase.cs_per_min, -phase.duration_minutes, phase.start_ms),
+        )
+        weakest_phase_id = weakest_phase.id
+
+    return CsMinPhaseTrackerResult(
+        status="tracked",
+        tracker_level="timeline_stat_only",
+        phases=sorted_phases,
+        weakest_phase_id=weakest_phase_id,
+    )
+
+
+CS_MIN_PHASE_DEFINITIONS: tuple[tuple[str, str, int, int | None], ...] = (
+    ("lane_0_10", "Lane baseline", 0, 600_000),
+    ("post_lane_10_15", "Post-lane farm retention", 600_000, 900_000),
+    ("mid_game_15_20", "Mid-game farm retention", 900_000, 1_200_000),
+    ("late_game_20_end", "Late-game farm retention", 1_200_000, None),
+)
+
+
+def _cs_min_phase_segments_from_metric(
+    *,
+    metric: DerivedMetricRow,
+    evidence: EvidenceItemRow,
+    match_duration_ms: int,
+) -> tuple[CsMinPhaseSegment, ...]:
+    checkpoints = _cs_checkpoints_from_metric(metric)
+    if len(checkpoints) < 2:
+        return ()
+
+    segments: list[CsMinPhaseSegment] = []
+    for phase_key, phase_label, start_target_ms, end_target_ms in CS_MIN_PHASE_DEFINITIONS:
+        phase_end_target_ms = match_duration_ms if end_target_ms is None else end_target_ms
+        if phase_end_target_ms <= start_target_ms:
+            continue
+        start_checkpoint = _cs_checkpoint_at_or_before(
+            checkpoints,
+            timestamp_ms=start_target_ms,
+        )
+        end_checkpoint = _cs_checkpoint_at_or_before(
+            checkpoints,
+            timestamp_ms=phase_end_target_ms,
+        )
+        if start_checkpoint is None or end_checkpoint is None:
+            continue
+
+        start_ms, start_cs = start_checkpoint
+        end_ms, end_cs = end_checkpoint
+        if end_ms <= start_ms:
+            continue
+
+        cs_gained = end_cs - start_cs
+        duration_minutes = round((end_ms - start_ms) / 60_000, 2)
+        if duration_minutes <= 0:
+            continue
+        cs_per_min = round(cs_gained / duration_minutes, 2)
+        known = (
+            f"{phase_label} spans {start_ms}ms to {end_ms}ms.",
+            f"CS moved from {start_cs} to {end_cs}.",
+            f"cs_gained={cs_gained}",
+            f"cs_per_min={cs_per_min}",
+        )
+        inferred = _cs_min_phase_inferred(phase_key=phase_key, cs_per_min=cs_per_min)
+        unknown = (
+            "CS/min from Riot timeline frames cannot prove wave state, wave access, recall intent, "
+            "spacing, mechanics, camera awareness, comms, or matchup plan.",
+        )
+        segments.append(
+            CsMinPhaseSegment(
+                id=normalized_row_id("cs-min-phase-segment", metric.id, evidence.id, phase_key),
+                tenant_id=metric.tenant_id,
+                user_id=metric.user_id,
+                riot_match_id=metric.riot_match_id,
+                user_match_subject_id=metric.user_match_subject_id,
+                phase_key=phase_key,
+                phase_label=phase_label,
+                start_ms=start_ms,
+                end_ms=end_ms,
+                start_cs=start_cs,
+                end_cs=end_cs,
+                cs_gained=cs_gained,
+                duration_minutes=duration_minutes,
+                cs_per_min=cs_per_min,
+                support_label="stat_inferred",
+                evidence_item_id=evidence.id,
+                metric_ids=(metric.id,),
+                known=known,
+                inferred=inferred,
+                unknown=unknown,
+            )
+        )
+    return tuple(segments)
+
+
+def _cs_checkpoints_from_metric(metric: DerivedMetricRow) -> tuple[tuple[int, int], ...]:
+    raw_checkpoints = metric.value_json.get("cs_checkpoints")
+    if not isinstance(raw_checkpoints, (list, tuple)):
+        return ()
+
+    checkpoints: list[tuple[int, int]] = []
+    for raw_checkpoint in cast(list[object] | tuple[object, ...], raw_checkpoints):
+        if not isinstance(raw_checkpoint, Mapping):
+            continue
+        checkpoint = cast(Mapping[str, object], raw_checkpoint)
+        raw_timestamp = checkpoint.get("timestamp_ms")
+        raw_cs = checkpoint.get("cs")
+        if (
+            isinstance(raw_timestamp, bool)
+            or isinstance(raw_cs, bool)
+            or not isinstance(raw_timestamp, int)
+            or not isinstance(raw_cs, int)
+        ):
+            continue
+        checkpoints.append((raw_timestamp, raw_cs))
+    return tuple(sorted(set(checkpoints)))
+
+
+def _cs_checkpoint_at_or_before(
+    checkpoints: tuple[tuple[int, int], ...],
+    *,
+    timestamp_ms: int,
+) -> tuple[int, int] | None:
+    selected: tuple[int, int] | None = None
+    for checkpoint in checkpoints:
+        checkpoint_timestamp_ms, _checkpoint_cs = checkpoint
+        if checkpoint_timestamp_ms > timestamp_ms:
+            continue
+        selected = checkpoint
+    return selected
+
+
+def _cs_min_phase_inferred(*, phase_key: str, cs_per_min: float) -> tuple[str, ...]:
+    if phase_key == "lane_0_10" and cs_per_min >= 6.5:
+        return ("Lane farming baseline was stable enough to use as positive context.",)
+    if phase_key != "lane_0_10" and cs_per_min < 3.0:
+        return ("Farm retention dropped sharply in this phase.",)
+    if cs_per_min < 5.0:
+        return ("Farm rate was low enough to keep as reviewed-moment context.",)
+    return ("Farm rate stayed measurable as supporting context, not a standalone verdict.",)
+
+
 def _basic_stat_timeline_signal_from_metric(
     *,
     candidate: DerivedMatchCandidate,
@@ -2234,8 +2493,12 @@ def _basic_stat_timeline_known(
         known.append(f"Metric window spans {metric.window_start_ms}ms to {metric.window_end_ms}ms.")
 
     for key in (
+        "cs_at_0",
         "cs_at_10",
         "cs_at_15",
+        "cs_at_20",
+        "cs_at_end",
+        "cs_per_min_10",
         "cs_delta_10_to_15",
         "objective_type",
         "delta_ms",
