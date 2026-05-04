@@ -3485,6 +3485,11 @@ def synthesize_timeline_coach_card_report(
 
     primary_claims = tuple(claim for claim in claims if claim.claim_role == "primary_improvement")
     positive_claims = tuple(claim for claim in claims if claim.claim_role == "positive_behavior")
+    low_impact_claims = tuple(
+        claim
+        for claim in claims
+        if claim.claim_role not in {"primary_improvement", "positive_behavior"}
+    )
     publication_checks: list[TimelineCandidateClaimQualityCheck] = []
     if len(primary_claims) != 1:
         publication_checks.append(
@@ -3538,6 +3543,8 @@ def synthesize_timeline_coach_card_report(
             retry_actions=tuple(dict.fromkeys(retry_actions)),
             started_at=started_at,
         )
+    if low_impact_claims:
+        retry_actions.append("rerank_and_collapse_low_impact_findings")
 
     if model_report_payload is not None:
         model_fact_validation = validate_timeline_model_output_facts(
@@ -3801,6 +3808,18 @@ def validate_timeline_candidate_claims(
                 )
             )
 
+        if _contains_alternate_mmr_language(claim.claim_text):
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-022",
+                    error_code="candidate_claim_alternate_mmr_language",
+                    reason="Coach Cards cannot create alternate MMR or ELO replacement claims.",
+                )
+            )
+
         if _contains_generic_coaching_prose(claim.claim_text):
             checks.append(
                 _timeline_claim_quality_check(
@@ -4048,7 +4067,7 @@ def _timeline_quality_attempts(
             retry_action=first_action,
         )
     ]
-    if first_action != "none":
+    if first_action not in {"none", "prompt_schema_correction_required"}:
         attempts.append(
             TimelineCoachCardQualityAttempt(
                 id=normalized_row_id("timeline-coach-card-quality-attempt", tenant_id, user_id, 2),
@@ -4066,6 +4085,21 @@ def _timeline_quality_attempts(
 
 def _quality_retry_action(checks: tuple[TimelineCandidateClaimQualityCheck, ...]) -> str:
     if any(
+        check.source_deleted_at is not None
+        or check.error_code
+        in {
+            "candidate_claim_live_advice_language",
+            "timeline_candidate_hidden_information_risk",
+            "timeline_claim_hidden_information_text",
+            "candidate_claim_scope_mismatch",
+            "candidate_claim_evidence_scope_mismatch",
+            "candidate_claim_source_deleted",
+            "candidate_claim_alternate_mmr_language",
+        }
+        for check in checks
+    ):
+        return "prompt_schema_correction_required"
+    if any(
         check.error_code
         in {"candidate_claim_without_primary_evidence", "candidate_claim_evidence_disabled"}
         for check in checks
@@ -4073,6 +4107,8 @@ def _quality_retry_action(checks: tuple[TimelineCandidateClaimQualityCheck, ...]
         return "attach_missing_evidence_refs"
     if any(check.error_code == "positive_behavior_limited_data" for check in checks):
         return "search_same_match_positive"
+    if any(check.error_code == "candidate_claim_role_rank_mismatch" for check in checks):
+        return "regenerate_affected_module_with_role_rank_context"
     if any(check.error_code == "model_output_uncited_fact" for check in checks):
         return "revise_uncited_model_facts"
     return "none"
@@ -4828,6 +4864,18 @@ def _contains_live_advice_language(claim_text: str) -> bool:
         " ward here now ",
         " enemy jungler is here ",
         " rotate now ",
+    )
+    return any(fragment in lowered for fragment in forbidden_fragments)
+
+
+def _contains_alternate_mmr_language(claim_text: str) -> bool:
+    lowered = _normalized_claim_text(claim_text)
+    forbidden_fragments = (
+        " your true mmr ",
+        " hidden mmr ",
+        " elo replacement ",
+        " replacement elo ",
+        " deserved rank ",
     )
     return any(fragment in lowered for fragment in forbidden_fragments)
 
