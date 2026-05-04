@@ -119,6 +119,24 @@ test("T-L2-UX-084 T-L2-IT-024 T-L2-UX-901 habit CTA targets Current Habit shell"
   await expect(currentHabit).toBeInViewport();
 });
 
+test("T-L2-IT-024 T-L2-UX-010 Current Habit shell uses report-embedded habit", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const reportHabit = page.locator('[data-ui="primary-next-game-habit"] .habit-text');
+  const currentHabit = page.locator('[data-ui="current-habit-shell"]');
+
+  await expect(currentHabit).toHaveAttribute(
+    "data-habit-source",
+    "report_embedded_primary_habit"
+  );
+  await expect(currentHabit).toHaveAttribute("data-persistent-attempts", "not_started");
+  await expect(currentHabit).toHaveAttribute("data-habit-id", /report-habit-/);
+  await expect(currentHabit.locator(".habit-text")).toHaveText(await reportHabit.innerText());
+  await expect(page.getByText(/attempt 1|attempt 2|attempt 3/i)).toHaveCount(0);
+});
+
 test("T-L2-UX-090 keyboard order reaches Coach Card essentials before secondary shelves", async ({
   page
 }) => {

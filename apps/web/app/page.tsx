@@ -31,6 +31,7 @@ const flow = [
 const coachCardReport = {
   title: "Bot lane tempo break",
   timestamp: "18:42",
+  primaryHabitId: "report-habit-dragon-reset-sync",
   supportLabel: "timeline_supported",
   limitation: "Timeline data shows recalls, deaths, lane timing, and objective timing. Wave state, exact spacing, target selection, mechanics, camera awareness, and intent stay unclaimed until VOD or player-POV evidence exists.",
   verdict:
@@ -44,6 +45,12 @@ const coachCardReport = {
 };
 
 export default function Home() {
+  const currentHabit = {
+    id: coachCardReport.primaryHabitId,
+    source: "report_embedded_primary_habit",
+    persistentAttempts: "not_started",
+    text: coachCardReport.habit
+  };
   const evidenceItems = [
     {
       label: "timeline_supported",
@@ -176,9 +183,17 @@ export default function Home() {
             </section>
           </article>
 
-          <section className="habit-panel" id="current-habit" aria-labelledby="habit-title">
+          <section
+            aria-labelledby="habit-title"
+            className="habit-panel"
+            data-habit-id={currentHabit.id}
+            data-habit-source={currentHabit.source}
+            data-persistent-attempts={currentHabit.persistentAttempts}
+            data-ui="current-habit-shell"
+            id="current-habit"
+          >
             <h2 id="habit-title">Current Habit</h2>
-            <ReviewAction className="habit-text">{coachCardReport.habit}</ReviewAction>
+            <ReviewAction className="habit-text">{currentHabit.text}</ReviewAction>
           </section>
         </section>
 
