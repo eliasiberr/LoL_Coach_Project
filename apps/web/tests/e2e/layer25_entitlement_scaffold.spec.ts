@@ -49,6 +49,16 @@ test("T-L2.5-UT-014 T-L2.5-E2E-001 internal entitlement scaffold keeps the usefu
   await expect(pageShell).toHaveAttribute("data-review-unit-ledger", "not_started");
   await expect(pageShell).toHaveAttribute("data-review-unit-state", "private_beta_placeholder");
   await expect(pageShell).toHaveAttribute("data-provisional-review-units", "1");
+  await expect(pageShell).toHaveAttribute("data-missing-evidence-copy-state", "copy_only");
+  await expect(pageShell).toHaveAttribute(
+    "data-locked-section-preview-state",
+    "absent_until_layer_3_5"
+  );
+  await expect(pageShell).toHaveAttribute(
+    "data-public-packaging-state",
+    "deferred_until_real_states"
+  );
+  await expect(pageShell).toHaveAttribute("data-billing-placeholder-state", "not_started");
   await expect(pageShell).toHaveAttribute("data-visible-upgrade-prompt", "false");
 });
 
@@ -76,6 +86,34 @@ test("T-L2.5-UX-018 T-L2.5-UX-027 provisional review units stay private-beta pla
   await expect(
     page.getByText(/checkout|subscribe|payment|stripe|billing|pricing|buy VOD/i)
   ).toHaveCount(0);
+});
+
+test("T-L2.5-UX-016 T-L2.5-UX-026 missing-evidence copy is plain and state-backed", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const copy = page.locator('[data-ui="missing-evidence-copy"]');
+
+  await expect(copy).toBeVisible();
+  await expect(copy).toHaveAttribute("data-support-label", "limited_data");
+  await expect(copy).toHaveAttribute("data-missing-evidence-copy-state", "copy_only");
+  await expect(copy).toHaveAttribute(
+    "data-locked-section-preview-state",
+    "absent_until_layer_3_5"
+  );
+  await expect(copy).toHaveAttribute(
+    "data-public-packaging-state",
+    "deferred_until_real_states"
+  );
+  await expect(copy).toHaveAttribute("data-billing-placeholder-state", "not_started");
+  await expect(copy).toContainText("Timeline data alone cannot judge wave state");
+  await expect(copy).toContainText("spacing or target selection");
+  await expect(copy).toContainText("uploaded player-POV evidence");
+
+  for (const visibleCopy of forbiddenVisibleCopy) {
+    await expect(copy.getByText(visibleCopy)).toHaveCount(0);
+  }
 });
 
 test("T-L2.5-UX-019 visible upgrade prompts wait for a useful Coach Card and real VOD states", async ({
@@ -120,5 +158,25 @@ test("T-L2.5-UX-020 Layer 2.5b packaging stays absent until Layer 3.5 VOD proof 
 
   for (const selector of forbiddenFutureSurfaces) {
     await expect(page.locator(selector)).toHaveCount(0);
+  }
+});
+
+test("T-L2.5-UX-017 T-L2.5-SEC-001 T-L2.5-SEC-002 future package surfaces stay absent", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  await expect(page.locator('[data-ui="missing-evidence-copy"]')).toBeVisible();
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
+    "data-billing-placeholder-state",
+    "not_started"
+  );
+
+  for (const selector of forbiddenFutureSurfaces) {
+    await expect(page.locator(selector)).toHaveCount(0);
+  }
+
+  for (const copy of forbiddenVisibleCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
   }
 });

@@ -50,6 +50,10 @@ const entitlementScaffold = {
   coreDepth: "internal_only",
   vodDepth: "disabled_until_real_render_states",
   billingEnforcement: "not_started",
+  billingPlaceholderState: "not_started",
+  lockedSectionPreviewState: "absent_until_layer_3_5",
+  missingEvidenceCopyState: "copy_only",
+  publicPackagingState: "deferred_until_real_states",
   visibleUpgradePrompt: false,
   layer25bPackagingVisible: false,
   reviewUnitLedger: "not_started",
@@ -57,6 +61,12 @@ const entitlementScaffold = {
   reviewUnitRequired: 1,
   futureCreditMapping: "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
 } as const;
+
+const missingEvidenceCopy = [
+  "Timeline data alone cannot judge wave state. Treat it as an evidence gap until replay or uploaded VOD can show the wave.",
+  "Timeline data alone cannot confirm spacing or target selection. Keep those claims limited until visual evidence exists.",
+  "Camera awareness, screen attention, cursor-visible mechanics, original player POV UI, comms, and intent require uploaded player-POV evidence."
+] as const;
 
 export default function Home() {
   const currentHabit = {
@@ -72,7 +82,8 @@ export default function Home() {
     },
     {
       label: "limited_data",
-      description: "Wave state and spacing wait for replay or uploaded VOD."
+      description:
+        "Wave state, spacing, target selection, camera awareness, mechanics, and intent stay limited until the right visual evidence exists."
     }
   ];
   const privacyControls = [
@@ -132,11 +143,15 @@ export default function Home() {
         aria-label="Coach Card report page"
         className="main"
         data-billing-enforcement={entitlementScaffold.billingEnforcement}
+        data-billing-placeholder-state={entitlementScaffold.billingPlaceholderState}
         data-core-depth={entitlementScaffold.coreDepth}
         data-entitlement-surface={entitlementScaffold.surface}
         data-free-coach-card={entitlementScaffold.freeCoachCard}
         data-future-credit-mapping={entitlementScaffold.futureCreditMapping}
         data-layer25b-packaging-visible={String(entitlementScaffold.layer25bPackagingVisible)}
+        data-locked-section-preview-state={entitlementScaffold.lockedSectionPreviewState}
+        data-missing-evidence-copy-state={entitlementScaffold.missingEvidenceCopyState}
+        data-public-packaging-state={entitlementScaffold.publicPackagingState}
         data-provisional-review-units={String(entitlementScaffold.reviewUnitRequired)}
         data-review-unit-ledger={entitlementScaffold.reviewUnitLedger}
         data-review-unit-state={entitlementScaffold.reviewUnitState}
@@ -201,6 +216,22 @@ export default function Home() {
                 Open evidence drawer
               </a>
             </div>
+
+            <section
+              aria-labelledby="missing-evidence-title"
+              className="report-improvement"
+              data-billing-placeholder-state={entitlementScaffold.billingPlaceholderState}
+              data-locked-section-preview-state={entitlementScaffold.lockedSectionPreviewState}
+              data-missing-evidence-copy-state={entitlementScaffold.missingEvidenceCopyState}
+              data-public-packaging-state={entitlementScaffold.publicPackagingState}
+              data-support-label="limited_data"
+              data-ui="missing-evidence-copy"
+            >
+              <h2 id="missing-evidence-title">Evidence gaps</h2>
+              {missingEvidenceCopy.map((copy) => (
+                <p key={copy}>{copy}</p>
+              ))}
+            </section>
 
             <section
               aria-label="Primary improvement"

@@ -15,6 +15,21 @@ FeatureFlagState = Literal[
     "internal_only",
     "disabled_until_real_render_states",
 ]
+EvidenceGapKey = Literal[
+    "wave_state",
+    "spacing",
+    "target_selection",
+    "camera_awareness",
+    "mechanics",
+    "intent",
+]
+RequiredEvidenceSource = Literal["replay_or_uploaded_vod", "uploaded_player_pov_vod"]
+Layer25SurfaceState = Literal[
+    "copy_only",
+    "absent_until_layer_3_5",
+    "deferred_until_real_states",
+    "not_started",
+]
 UsageEventType = Literal[
     "free_coach_card_created",
     "core_habit_coach_report_created",
@@ -45,6 +60,28 @@ FEATURE_FLAG_KEYS: frozenset[str] = frozenset({"free_depth", "core_depth", "vod_
 FEATURE_FLAG_STATES: frozenset[str] = frozenset(
     {"available", "internal_only", "disabled_until_real_render_states"}
 )
+EVIDENCE_GAP_KEYS: frozenset[str] = frozenset(
+    {
+        "wave_state",
+        "spacing",
+        "target_selection",
+        "camera_awareness",
+        "mechanics",
+        "intent",
+    }
+)
+REQUIRED_EVIDENCE_SOURCES: frozenset[str] = frozenset(
+    {"replay_or_uploaded_vod", "uploaded_player_pov_vod"}
+)
+LAYER_2_5_SURFACE_STATES: frozenset[str] = frozenset(
+    {
+        "copy_only",
+        "absent_until_layer_3_5",
+        "deferred_until_real_states",
+        "not_started",
+    }
+)
+PLAYER_POV_ONLY_GAPS: frozenset[str] = frozenset({"camera_awareness", "mechanics", "intent"})
 
 LAYER_2_5_FEATURE_FLAGS: MappingProxyType[str, str] = MappingProxyType(
     {
@@ -155,6 +192,77 @@ class ProvisionalReviewUnitMessage:
             raise ValueError("real credits and paid enforcement wait until Layer 5")
 
 
+@dataclass(frozen=True, slots=True)
+class MissingEvidenceCopyPrimitive:
+    gap_key: EvidenceGapKey
+    player_copy: str
+    required_source: RequiredEvidenceSource
+    support_label: str = "limited_data"
+    visible_to_player: bool = True
+    locked_preview_visible: bool = False
+    public_upgrade_prompt_visible: bool = False
+    billing_placeholder_visible: bool = False
+
+    def __post_init__(self) -> None:
+        _require_allowed("gap_key", self.gap_key, EVIDENCE_GAP_KEYS)
+        _require_non_empty("player_copy", self.player_copy)
+        _require_allowed("required_source", self.required_source, REQUIRED_EVIDENCE_SOURCES)
+        if self.support_label != "limited_data":
+            raise ValueError("missing-evidence copy must use limited_data support")
+        if not self.visible_to_player:
+            raise ValueError("missing-evidence copy must be visible in Layer 2.5")
+        if (
+            self.locked_preview_visible
+            or self.public_upgrade_prompt_visible
+            or self.billing_placeholder_visible
+        ):
+            raise ValueError("future packaging surfaces wait until later layer proof")
+        if (
+            self.gap_key in PLAYER_POV_ONLY_GAPS
+            and self.required_source != "uploaded_player_pov_vod"
+        ):
+            raise ValueError("player-POV-only gaps cannot be satisfied by replay-world VOD")
+
+
+@dataclass(frozen=True, slots=True)
+class Layer25PublicPackagingGate:
+    missing_evidence_copy_state: Layer25SurfaceState = "copy_only"
+    locked_section_preview_state: Layer25SurfaceState = "absent_until_layer_3_5"
+    public_upgrade_prompt_state: Layer25SurfaceState = "deferred_until_real_states"
+    billing_placeholder_state: Layer25SurfaceState = "not_started"
+    layer35_packaging_visible: bool = False
+
+    def __post_init__(self) -> None:
+        _require_allowed(
+            "missing_evidence_copy_state",
+            self.missing_evidence_copy_state,
+            LAYER_2_5_SURFACE_STATES,
+        )
+        _require_allowed(
+            "locked_section_preview_state",
+            self.locked_section_preview_state,
+            LAYER_2_5_SURFACE_STATES,
+        )
+        _require_allowed(
+            "public_upgrade_prompt_state",
+            self.public_upgrade_prompt_state,
+            LAYER_2_5_SURFACE_STATES,
+        )
+        _require_allowed(
+            "billing_placeholder_state",
+            self.billing_placeholder_state,
+            LAYER_2_5_SURFACE_STATES,
+        )
+        if self.missing_evidence_copy_state != "copy_only":
+            raise ValueError("Layer 2.5 may expose only missing-evidence copy")
+        if self.locked_section_preview_state != "absent_until_layer_3_5":
+            raise ValueError("locked previews wait until Layer 3.5 packaging proof")
+        if self.public_upgrade_prompt_state != "deferred_until_real_states":
+            raise ValueError("public upgrade prompts wait for real missing-evidence states")
+        if self.billing_placeholder_state != "not_started" or self.layer35_packaging_visible:
+            raise ValueError("billing and Layer 3.5 packaging are not visible in Layer 2.5")
+
+
 def create_report_entitlement_snapshot(
     *,
     id: str,
@@ -211,6 +319,40 @@ def provisional_review_unit_message(required_units: int = 1) -> ProvisionalRevie
         ),
         future_credit_mapping="one_review_unit_can_map_to_one_future_selected_window_vod_credit",
     )
+
+
+def layer_2_5_missing_evidence_copy() -> tuple[MissingEvidenceCopyPrimitive, ...]:
+    return (
+        MissingEvidenceCopyPrimitive(
+            gap_key="wave_state",
+            player_copy=(
+                "Timeline data alone cannot judge wave state. Treat it as an "
+                "evidence gap until replay or uploaded VOD can show the wave."
+            ),
+            required_source="replay_or_uploaded_vod",
+        ),
+        MissingEvidenceCopyPrimitive(
+            gap_key="spacing",
+            player_copy=(
+                "Timeline data alone cannot confirm spacing or target selection. "
+                "Keep those claims limited until visual evidence exists."
+            ),
+            required_source="replay_or_uploaded_vod",
+        ),
+        MissingEvidenceCopyPrimitive(
+            gap_key="camera_awareness",
+            player_copy=(
+                "Camera awareness, screen attention, cursor-visible mechanics, "
+                "original player POV UI, comms, and intent require uploaded "
+                "player-POV evidence."
+            ),
+            required_source="uploaded_player_pov_vod",
+        ),
+    )
+
+
+def layer_2_5_public_packaging_gate() -> Layer25PublicPackagingGate:
+    return Layer25PublicPackagingGate()
 
 
 def record_usage_event(

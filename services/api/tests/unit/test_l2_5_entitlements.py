@@ -11,8 +11,11 @@ from sqlalchemy import create_engine, inspect
 
 from app.entitlements import (
     FUTURE_PAID_USAGE_EVENT_TYPES,
+    MissingEvidenceCopyPrimitive,
     create_report_entitlement_snapshot,
     layer_2_5_feature_flags,
+    layer_2_5_missing_evidence_copy,
+    layer_2_5_public_packaging_gate,
     provisional_review_unit_message,
     record_usage_event,
 )
@@ -86,6 +89,74 @@ class TestLayer25Entitlements(unittest.TestCase):
                 future_credit_mapping="future_mapping",
                 consumes_real_credit=True,
             )
+
+    def test_missing_evidence_copy_primitives_do_not_create_future_surfaces(
+        self,
+    ) -> None:
+        primitives = {
+            primitive.gap_key: primitive for primitive in layer_2_5_missing_evidence_copy()
+        }
+
+        self.assertEqual(
+            {
+                "camera_awareness",
+                "spacing",
+                "wave_state",
+            },
+            set(primitives),
+        )
+        self.assertIn(
+            "Timeline data alone cannot judge wave state",
+            primitives["wave_state"].player_copy,
+        )
+        self.assertIn("target selection", primitives["spacing"].player_copy)
+        self.assertEqual("limited_data", primitives["wave_state"].support_label)
+        self.assertTrue(all(primitive.visible_to_player for primitive in primitives.values()))
+        self.assertTrue(
+            all(not primitive.locked_preview_visible for primitive in primitives.values())
+        )
+        self.assertTrue(
+            all(not primitive.public_upgrade_prompt_visible for primitive in primitives.values())
+        )
+        self.assertTrue(
+            all(not primitive.billing_placeholder_visible for primitive in primitives.values())
+        )
+
+        player_pov_gap = primitives["camera_awareness"]
+        self.assertEqual("uploaded_player_pov_vod", player_pov_gap.required_source)
+        self.assertIn("player-POV evidence", player_pov_gap.player_copy)
+
+        with self.assertRaises(ValueError):
+            MissingEvidenceCopyPrimitive(
+                gap_key="camera_awareness",
+                player_copy="camera awareness from replay",
+                required_source="replay_or_uploaded_vod",
+            )
+
+        with self.assertRaises(ValueError):
+            MissingEvidenceCopyPrimitive(
+                gap_key="wave_state",
+                player_copy="hidden future preview",
+                required_source="replay_or_uploaded_vod",
+                locked_preview_visible=True,
+            )
+
+    def test_layer_2_5_public_packaging_gate_blocks_locked_billing_and_upgrade_surfaces(
+        self,
+    ) -> None:
+        gate = layer_2_5_public_packaging_gate()
+
+        self.assertEqual("copy_only", gate.missing_evidence_copy_state)
+        self.assertEqual("absent_until_layer_3_5", gate.locked_section_preview_state)
+        self.assertEqual("deferred_until_real_states", gate.public_upgrade_prompt_state)
+        self.assertEqual("not_started", gate.billing_placeholder_state)
+        self.assertFalse(gate.layer35_packaging_visible)
+
+        with self.assertRaises(ValueError):
+            type(gate)(locked_section_preview_state="copy_only")
+
+        with self.assertRaises(ValueError):
+            type(gate)(billing_placeholder_state="copy_only")
 
     def test_report_entitlement_snapshot_model__T_L2_5_UT_015_and_020(self) -> None:
         snapshot = create_report_entitlement_snapshot(
