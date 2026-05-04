@@ -749,6 +749,49 @@ class TimelineCandidateClaimGenerationResult:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class BasicStatTimelineAnalysisSignal:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    signal_type: str
+    support_label: str
+    priority_score: int
+    title: str
+    summary: str
+    evidence_item_id: str
+    review_window_id: str | None
+    metric_ids: tuple[str, ...]
+    known: tuple[str, ...]
+    inferred: tuple[str, ...]
+    unknown: tuple[str, ...]
+    needs_vod_for_upgrade: bool
+    hidden_information_risk: bool = False
+    post_game_only: bool = True
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class BasicStatTimelineAnalysisResult:
+    status: str
+    analysis_level: str
+    signals: tuple[BasicStatTimelineAnalysisSignal, ...]
+    top_signal_id: str | None
+    post_game_only: bool = True
+    model_synthesis_started: bool = False
+    candidate_claims_generated: bool = False
+    coach_card_published: bool = False
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 def build_user_match_subject_policy(
     verification_level: RiotVerificationLevel,
 ) -> UserMatchSubjectPolicy:
@@ -2031,6 +2074,199 @@ def select_candidate_review_windows(
             ),
         )
     )
+
+
+def analyze_l2_basic_stat_timeline(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+) -> BasicStatTimelineAnalysisResult:
+    _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+    evidence_by_metric_id = _evidence_by_metric_id(candidate.derived_result.evidence_items)
+    window_by_evidence_id = {
+        window.primary_evidence_item_id: window
+        for window in candidate.derived_result.review_windows
+        if window.primary_evidence_item_id is not None
+    }
+    signals: list[BasicStatTimelineAnalysisSignal] = []
+
+    for metric in candidate.derived_result.derived_metrics:
+        evidence = evidence_by_metric_id.get(metric.id)
+        if (
+            evidence is None
+            or not evidence.retrieval_allowed
+            or evidence.source_deleted_at is not None
+        ):
+            continue
+        review_window = window_by_evidence_id.get(evidence.id)
+        signal = _basic_stat_timeline_signal_from_metric(
+            candidate=candidate,
+            metric=metric,
+            evidence=evidence,
+            review_window=review_window,
+        )
+        if signal is not None:
+            signals.append(signal)
+
+    sorted_signals = tuple(
+        sorted(
+            signals,
+            key=lambda signal: (-signal.priority_score, signal.signal_type, signal.id),
+        )
+    )
+    top_signal_id = sorted_signals[0].id if sorted_signals else None
+    return BasicStatTimelineAnalysisResult(
+        status="analyzed",
+        analysis_level="timeline_only",
+        signals=sorted_signals,
+        top_signal_id=top_signal_id,
+    )
+
+
+def _basic_stat_timeline_signal_from_metric(
+    *,
+    candidate: DerivedMatchCandidate,
+    metric: DerivedMetricRow,
+    evidence: EvidenceItemRow,
+    review_window: ReviewWindowRow | None,
+) -> BasicStatTimelineAnalysisSignal | None:
+    signal_specs = {
+        "death_before_objective": (
+            95,
+            "Death before objective",
+            "A death happened shortly before a major objective timer.",
+            True,
+        ),
+        "objective_setup": (
+            82,
+            "Objective setup window",
+            "A major objective timeline event is available for setup review.",
+            True,
+        ),
+        "unspent_gold_before_fight": (
+            78,
+            "Large gold swing",
+            "Timeline frames show a large negative team-gold swing.",
+            True,
+        ),
+        "reset_timing": (
+            70,
+            "Reset timing candidate",
+            "Item purchase timing marks a conservative reset review candidate.",
+            True,
+        ),
+        "cs_phase": (
+            58,
+            "CS phase baseline",
+            "CS checkpoints provide a baseline farming read.",
+            False,
+        ),
+        "objective_participation": (
+            48,
+            "Objective participation baseline",
+            "Timeline objective events summarize subject participation.",
+            False,
+        ),
+        "item_timing": (
+            42,
+            "Item timing baseline",
+            "Timeline purchase events provide basic item timing context.",
+            False,
+        ),
+    }
+    spec = signal_specs.get(metric.metric_type)
+    if spec is None:
+        return None
+
+    priority_score, title, fallback_summary, needs_vod_for_upgrade = spec
+    support_label = (
+        "timeline_supported" if evidence.support_label == "timeline_supported" else "stat_inferred"
+    )
+    known = _basic_stat_timeline_known(metric=metric, evidence=evidence)
+    inferred = _basic_stat_timeline_inferred(metric=metric, fallback_summary=fallback_summary)
+    unknown = (
+        "Timeline/stat analysis cannot prove wave state, spacing, mechanics, target selection, "
+        "camera awareness, comms, or intent.",
+    )
+    if support_label == "stat_inferred":
+        priority_score = min(priority_score, 80)
+
+    return BasicStatTimelineAnalysisSignal(
+        id=normalized_row_id("basic-stat-timeline-signal", metric.id, evidence.id),
+        tenant_id=metric.tenant_id,
+        user_id=metric.user_id,
+        riot_match_id=metric.riot_match_id,
+        user_match_subject_id=metric.user_match_subject_id,
+        signal_type=metric.metric_type,
+        support_label=support_label,
+        priority_score=priority_score,
+        title=title,
+        summary=evidence.summary or fallback_summary,
+        evidence_item_id=evidence.id,
+        review_window_id=None if review_window is None else review_window.id,
+        metric_ids=(metric.id,),
+        known=known,
+        inferred=inferred,
+        unknown=unknown,
+        needs_vod_for_upgrade=needs_vod_for_upgrade,
+    )
+
+
+def _evidence_by_metric_id(
+    evidence_items: tuple[EvidenceItemRow, ...],
+) -> dict[str, EvidenceItemRow]:
+    evidence_by_metric: dict[str, EvidenceItemRow] = {}
+    for evidence in evidence_items:
+        metric_id = evidence.payload.get("metric_id")
+        if isinstance(metric_id, str):
+            evidence_by_metric[metric_id] = evidence
+    return evidence_by_metric
+
+
+def _basic_stat_timeline_known(
+    *,
+    metric: DerivedMetricRow,
+    evidence: EvidenceItemRow,
+) -> tuple[str, ...]:
+    known = [evidence.summary]
+    if metric.window_start_ms is not None and metric.window_end_ms is not None:
+        known.append(f"Metric window spans {metric.window_start_ms}ms to {metric.window_end_ms}ms.")
+
+    for key in (
+        "cs_at_10",
+        "cs_at_15",
+        "cs_delta_10_to_15",
+        "objective_type",
+        "delta_ms",
+        "objective_participation_count",
+        "tracked_objective_count",
+        "first_item_purchase_timestamp_ms",
+        "gold_swing",
+    ):
+        value = metric.value_json.get(key)
+        if value is not None:
+            known.append(f"{key}={value}")
+    return tuple(known)
+
+
+def _basic_stat_timeline_inferred(
+    *,
+    metric: DerivedMetricRow,
+    fallback_summary: str,
+) -> tuple[str, ...]:
+    if metric.metric_type == "death_before_objective":
+        return ("The timing is high priority because deaths near objectives often shape setup.",)
+    if metric.metric_type == "cs_phase":
+        cs_delta = metric.value_json.get("cs_delta_10_to_15")
+        if isinstance(cs_delta, int) and cs_delta < 10:
+            return ("Farm slowed sharply between 10 and 15 minutes.",)
+        return ("Farming stayed measurable enough to use as baseline context.",)
+    if metric.metric_type == "objective_participation":
+        count = metric.value_json.get("objective_participation_count")
+        if isinstance(count, int) and count > 0:
+            return ("The subject has at least one timeline-supported objective participation.",)
+    return (fallback_summary,)
 
 
 def generate_timeline_candidate_claims(
