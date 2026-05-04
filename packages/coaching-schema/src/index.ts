@@ -277,6 +277,26 @@ export const l0ForbiddenFutureProductionTables = [
   "local_log_windows"
 ] as const;
 
+export const l4ProductionSchemaObjects = [
+  "mistake_patterns",
+  "mistake_pattern_occurrences",
+  "practice_habits",
+  "habit_attempts",
+  "user_feedback_on_findings"
+] as const;
+
+export const l4SharedSchemaStubsOnly = ["chat_memory_citations"] as const;
+
+export const l4ForbiddenFutureProductionTables = [
+  "review_credit_ledger",
+  "billing_customers",
+  "subscriptions",
+  "coach_chat_threads",
+  "coach_chat_messages",
+  "native_capture_sessions",
+  "local_log_windows"
+] as const;
+
 export interface CitationShapeContract {
   kind: CitationShapeKind;
   required_fields: string[];
@@ -388,7 +408,7 @@ export const futureLayerSchemaStubs: readonly FutureLayerSchemaStub[] = [
   },
   {
     kind: "finding_feedback",
-    target_layer: "L2.5",
+    target_layer: "L4",
     schema_only: true,
     migration_allowed_in_l0: false,
     citation_shape: null,

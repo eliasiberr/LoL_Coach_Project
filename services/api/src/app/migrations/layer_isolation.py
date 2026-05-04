@@ -68,11 +68,11 @@ LAYER_SCHEMA_OBJECTS: Mapping[str, frozenset[str]] = {
     ),
     "L4": frozenset(
         {
-            "finding_feedback",
             "habit_attempts",
             "mistake_pattern_occurrences",
             "mistake_patterns",
             "practice_habits",
+            "user_feedback_on_findings",
         }
     ),
     "L5": frozenset(

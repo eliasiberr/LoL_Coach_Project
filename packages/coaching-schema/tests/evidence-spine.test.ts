@@ -16,6 +16,9 @@ import {
   futureLayerSchemaStubKinds,
   isEvidenceBackedMajorFinding,
   l0ForbiddenFutureProductionTables,
+  l4ForbiddenFutureProductionTables,
+  l4ProductionSchemaObjects,
+  l4SharedSchemaStubsOnly,
   publicationQualityGateStages,
   renderedVodEvidenceHasIntegrityForVodConfirmed,
   runPublicationQualityGateChain,
@@ -1028,6 +1031,23 @@ describe("T-L0-CT-027 future-layer schema stubs", () => {
       expect(contract.required_fields).toContain("user_id");
       expect(contract.required_fields).toContain("source_deleted_at");
     }
+  });
+
+  it("documents Layer 4 habit and memory production objects", () => {
+    expect(l4ProductionSchemaObjects).toEqual([
+      "mistake_patterns",
+      "mistake_pattern_occurrences",
+      "practice_habits",
+      "habit_attempts",
+      "user_feedback_on_findings"
+    ]);
+    expect(l4SharedSchemaStubsOnly).toEqual(["chat_memory_citations"]);
+    expect(l4ForbiddenFutureProductionTables).toContain("review_credit_ledger");
+    expect(l4ForbiddenFutureProductionTables).toContain("native_capture_sessions");
+    expect(l4ForbiddenFutureProductionTables).toContain("coach_chat_messages");
+    expect(
+      futureLayerSchemaStubs.find((stub) => stub.kind === "finding_feedback")?.target_layer
+    ).toBe("L4");
   });
 
   it("emits JSON Schema descriptors for shared stubs only", () => {

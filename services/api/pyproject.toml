@@ -42,6 +42,7 @@ markers = [
   "layer_1: Layer 1 Riot import, manual preview, and migration boundary gates",
   "layer_2: Layer 2 timeline-supported Coach Card and candidate claim gates",
   "layer_2_5: Layer 2.5 entitlement scaffolding and Current Habit shell",
+  "layer_4: Layer 4 habit attempts, mistake memory, and migration boundary gates",
   "layer_isolation: migration boundary tests for layer-owned schema surfaces",
   "migration_boundary: tests that block future-layer production surface leakage",
   "source_deletion: source lifecycle deletion and retrieval-disablement gates"

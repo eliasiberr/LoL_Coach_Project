@@ -94,6 +94,21 @@ class TestLayerIsolation(unittest.TestCase):
         self.assertIn("native_capture_sessions", forbidden)
         self.assertIn("full_game_vod_reviews", forbidden)
 
+    def test_l4_boundary_includes_habit_memory_and_excludes_paid_native_chat(self) -> None:
+        expected = expected_schema_objects_through("L4")
+        forbidden = forbidden_schema_objects_for_layer("L4")
+
+        self.assertIn("mistake_patterns", expected)
+        self.assertIn("mistake_pattern_occurrences", expected)
+        self.assertIn("practice_habits", expected)
+        self.assertIn("habit_attempts", expected)
+        self.assertIn("user_feedback_on_findings", expected)
+        self.assertNotIn("finding_feedback", expected)
+        self.assertIn("stripe_subscriptions", forbidden)
+        self.assertIn("vod_credit_ledger", forbidden)
+        self.assertIn("native_capture_sessions", forbidden)
+        self.assertIn("full_history_chat_messages", forbidden)
+
     def test_assert_layer_isolation_blocks_future_layer_leak(self) -> None:
         observed = expected_schema_objects_through("L1") | {"practice_habits"}
 
