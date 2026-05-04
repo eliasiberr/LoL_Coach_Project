@@ -824,6 +824,52 @@ class CsMinPhaseTrackerResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewedMomentContextNote:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    review_window_id: str
+    review_window_type: str
+    note_type: str
+    title: str
+    summary: str
+    support_label: str
+    evidence_item_id: str
+    known: tuple[str, ...]
+    inferred: tuple[str, ...]
+    unknown: tuple[str, ...]
+    directly_affects_reviewed_moment: bool = True
+    broad_module_enabled: bool = False
+    hidden_information_risk: bool = False
+    post_game_only: bool = True
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewedMomentContextNotesResult:
+    status: str
+    context_level: str
+    reviewed_moment_id: str | None
+    notes: tuple[ReviewedMomentContextNote, ...]
+    post_game_only: bool = True
+    model_synthesis_started: bool = False
+    candidate_claims_generated: bool = False
+    coach_card_published: bool = False
+    report_generation_started: bool = False
+    broad_build_module_enabled: bool = False
+    broad_rune_module_enabled: bool = False
+    broad_matchup_module_enabled: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class BasicStatTimelineAnalysisResult:
     status: str
     analysis_level: str
@@ -2381,6 +2427,299 @@ def _cs_min_phase_inferred(*, phase_key: str, cs_per_min: float) -> tuple[str, .
     if cs_per_min < 5.0:
         return ("Farm rate was low enough to keep as reviewed-moment context.",)
     return ("Farm rate stayed measurable as supporting context, not a standalone verdict.",)
+
+
+def generate_l2_reviewed_moment_context_notes(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+    match_detail_payload: Mapping[str, object],
+) -> ReviewedMomentContextNotesResult:
+    _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+    selected_windows = select_candidate_review_windows(candidate.derived_result.review_windows)
+    if not selected_windows:
+        return ReviewedMomentContextNotesResult(
+            status="no_reviewed_moment",
+            context_level="reviewed_moment_only",
+            reviewed_moment_id=None,
+            notes=(),
+        )
+
+    primary_window = selected_windows[0]
+    evidence_by_id = {evidence.id: evidence for evidence in candidate.derived_result.evidence_items}
+    primary_evidence = (
+        evidence_by_id.get(primary_window.primary_evidence_item_id)
+        if primary_window.primary_evidence_item_id is not None
+        else None
+    )
+    if (
+        primary_evidence is None
+        or not primary_evidence.retrieval_allowed
+        or primary_evidence.source_deleted_at is not None
+    ):
+        return ReviewedMomentContextNotesResult(
+            status="evidence_unavailable",
+            context_level="reviewed_moment_only",
+            reviewed_moment_id=primary_window.id,
+            notes=(),
+        )
+
+    subject_payload = _participant_payload_by_id(
+        match_detail_payload,
+        candidate.user_match_subject.participant_id,
+    )
+    matchup = _opposing_lane_matchup(candidate=candidate)
+    notes: list[ReviewedMomentContextNote] = []
+
+    build_note = _reviewed_moment_build_note(
+        review_window=primary_window,
+        evidence=primary_evidence,
+        subject_payload=subject_payload,
+    )
+    if build_note is not None:
+        notes.append(build_note)
+
+    rune_note = _reviewed_moment_rune_note(
+        review_window=primary_window,
+        evidence=primary_evidence,
+        subject_payload=subject_payload,
+    )
+    if rune_note is not None:
+        notes.append(rune_note)
+
+    if matchup is not None:
+        notes.append(
+            _reviewed_moment_matchup_note(
+                review_window=primary_window,
+                evidence=primary_evidence,
+                matchup=matchup,
+            )
+        )
+
+    return ReviewedMomentContextNotesResult(
+        status="notes_scoped",
+        context_level="reviewed_moment_only",
+        reviewed_moment_id=primary_window.id,
+        notes=tuple(notes),
+    )
+
+
+def _participant_payload_by_id(
+    match_detail_payload: Mapping[str, object],
+    participant_id: int,
+) -> Mapping[str, object]:
+    info = _required_mapping(match_detail_payload, "info")
+    raw_participants = _required_list(info, "participants")
+    for raw_participant in raw_participants:
+        if not isinstance(raw_participant, Mapping):
+            raise RiotApiError("Riot match detail participant must be an object")
+        participant = cast(Mapping[str, object], raw_participant)
+        if _required_int(participant, "participantId") == participant_id:
+            return participant
+    raise RiotApiError("Riot match detail payload missing selected participant")
+
+
+def _participant_item_ids(participant: Mapping[str, object]) -> tuple[int, ...]:
+    item_ids: list[int] = []
+    for item_key in ("item0", "item1", "item2", "item3", "item4", "item5", "item6"):
+        value = participant.get(item_key)
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            continue
+        item_ids.append(value)
+    return tuple(item_ids)
+
+
+def _participant_rune_summary(participant: Mapping[str, object]) -> Mapping[str, object] | None:
+    raw_perks = participant.get("perks")
+    if not isinstance(raw_perks, Mapping):
+        return None
+    perks = cast(Mapping[str, object], raw_perks)
+    raw_styles = perks.get("styles")
+    if not isinstance(raw_styles, list):
+        return None
+    styles = cast(list[object], raw_styles)
+    if not styles or not isinstance(styles[0], Mapping):
+        return None
+    primary_style = cast(Mapping[str, object], styles[0])
+    style_id = primary_style.get("style")
+    raw_selections = primary_style.get("selections")
+    if not isinstance(style_id, int) or isinstance(style_id, bool):
+        return None
+    if not isinstance(raw_selections, list) or not raw_selections:
+        return None
+    selections = cast(list[object], raw_selections)
+    first_selection = selections[0]
+    if not isinstance(first_selection, Mapping):
+        return None
+    selection = cast(Mapping[str, object], first_selection)
+    keystone_id = selection.get("perk")
+    if not isinstance(keystone_id, int) or isinstance(keystone_id, bool):
+        return None
+    return {"primary_style_id": style_id, "keystone_id": keystone_id}
+
+
+def _opposing_lane_matchup(
+    *,
+    candidate: DerivedMatchCandidate,
+) -> Mapping[str, object] | None:
+    subject = next(
+        (
+            participant
+            for participant in candidate.participants
+            if participant.participant_id == candidate.user_match_subject.participant_id
+        ),
+        None,
+    )
+    if subject is None:
+        return None
+    opposing_bottom = next(
+        (
+            participant
+            for participant in candidate.participants
+            if participant.team_id != subject.team_id
+            and participant.team_position == "BOTTOM"
+            and participant.champion_name
+        ),
+        None,
+    )
+    if opposing_bottom is None:
+        return None
+    return {
+        "subject_champion_name": subject.champion_name,
+        "opposing_champion_name": opposing_bottom.champion_name,
+        "subject_team_position": subject.team_position,
+        "opposing_team_position": opposing_bottom.team_position,
+    }
+
+
+def _reviewed_moment_build_note(
+    *,
+    review_window: ReviewWindowRow,
+    evidence: EvidenceItemRow,
+    subject_payload: Mapping[str, object],
+) -> ReviewedMomentContextNote | None:
+    item_ids = _participant_item_ids(subject_payload)
+    if not item_ids:
+        return None
+    known = (
+        f"Reviewed window type={review_window.window_type}.",
+        f"Subject item ids at match end={','.join(str(item_id) for item_id in item_ids)}.",
+    )
+    inferred = (
+        "Build context is included only as supporting context for the selected reviewed moment.",
+    )
+    unknown = (
+        "Match detail item ids do not prove purchase timing, "
+        "item availability at this exact moment, "
+        "shop intent, lane plan, or whether an alternate build was correct.",
+    )
+    return ReviewedMomentContextNote(
+        id=normalized_row_id("reviewed-moment-context-note", review_window.id, "build", item_ids),
+        tenant_id=evidence.tenant_id,
+        user_id=evidence.user_id,
+        riot_match_id=evidence.riot_match_id,
+        user_match_subject_id=evidence.user_match_subject_id,
+        review_window_id=review_window.id,
+        review_window_type=review_window.window_type,
+        note_type="build",
+        title="Build context for reviewed moment",
+        summary="Item ids are available as context for the selected reviewed moment only.",
+        support_label="stat_inferred",
+        evidence_item_id=evidence.id,
+        known=known,
+        inferred=inferred,
+        unknown=unknown,
+    )
+
+
+def _reviewed_moment_rune_note(
+    *,
+    review_window: ReviewWindowRow,
+    evidence: EvidenceItemRow,
+    subject_payload: Mapping[str, object],
+) -> ReviewedMomentContextNote | None:
+    rune_summary = _participant_rune_summary(subject_payload)
+    if rune_summary is None:
+        return None
+    known = (
+        f"Reviewed window type={review_window.window_type}.",
+        f"primary_style_id={rune_summary['primary_style_id']}",
+        f"keystone_id={rune_summary['keystone_id']}",
+    )
+    inferred = ("Rune context is available only as scoped setup context for the reviewed moment.",)
+    unknown = (
+        "Rune ids alone do not prove lane plan, teamfight role, player intent, matchup theory, "
+        "or whether another rune page would have changed the moment.",
+    )
+    return ReviewedMomentContextNote(
+        id=normalized_row_id(
+            "reviewed-moment-context-note", review_window.id, "rune", rune_summary
+        ),
+        tenant_id=evidence.tenant_id,
+        user_id=evidence.user_id,
+        riot_match_id=evidence.riot_match_id,
+        user_match_subject_id=evidence.user_match_subject_id,
+        review_window_id=review_window.id,
+        review_window_type=review_window.window_type,
+        note_type="rune",
+        title="Rune context for reviewed moment",
+        summary="Rune ids are available as setup context for the selected reviewed moment only.",
+        support_label="stat_inferred",
+        evidence_item_id=evidence.id,
+        known=known,
+        inferred=inferred,
+        unknown=unknown,
+    )
+
+
+def _reviewed_moment_matchup_note(
+    *,
+    review_window: ReviewWindowRow,
+    evidence: EvidenceItemRow,
+    matchup: Mapping[str, object],
+) -> ReviewedMomentContextNote:
+    subject_champion_name = str(matchup["subject_champion_name"])
+    opposing_champion_name = str(matchup["opposing_champion_name"])
+    known = (
+        f"Reviewed window type={review_window.window_type}.",
+        f"Subject ADC champion={subject_champion_name}.",
+        f"Opposing ADC champion={opposing_champion_name}.",
+    )
+    inferred = (
+        "Matchup context is present only to frame the selected reviewed moment, "
+        "not to score the lane.",
+    )
+    unknown = (
+        "Champion matchup names do not prove wave state, spacing, cooldown trading, "
+        "target selection, "
+        "mechanics, intent, or a complete matchup plan.",
+    )
+    return ReviewedMomentContextNote(
+        id=normalized_row_id(
+            "reviewed-moment-context-note",
+            review_window.id,
+            "matchup",
+            subject_champion_name,
+            opposing_champion_name,
+        ),
+        tenant_id=evidence.tenant_id,
+        user_id=evidence.user_id,
+        riot_match_id=evidence.riot_match_id,
+        user_match_subject_id=evidence.user_match_subject_id,
+        review_window_id=review_window.id,
+        review_window_type=review_window.window_type,
+        note_type="matchup",
+        title="Matchup context for reviewed moment",
+        summary=(
+            f"{subject_champion_name} vs {opposing_champion_name} is available as scoped context."
+        ),
+        support_label="stat_inferred",
+        evidence_item_id=evidence.id,
+        known=known,
+        inferred=inferred,
+        unknown=unknown,
+    )
 
 
 def _basic_stat_timeline_signal_from_metric(
