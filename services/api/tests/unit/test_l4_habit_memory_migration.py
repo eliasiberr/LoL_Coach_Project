@@ -24,6 +24,7 @@ MIGRATION_PATHS = (
     MIGRATION_DIR / "0002_l1_riot_read_path.py",
     MIGRATION_DIR / "0003_l2_report_core.py",
     MIGRATION_DIR / "0004_l2_5_entitlement_scaffold.py",
+    MIGRATION_DIR / "0006_l3a_replay_contract.py",
     MIGRATION_DIR / "0005_l4_habit_memory.py",
 )
 L4_MIGRATION_PATH = MIGRATION_PATHS[-1]

@@ -14,7 +14,8 @@ LAYER_ALEMBIC_TARGETS: dict[str, str] = {
     "L1": "0002_l1_riot_read_path",
     "L2": "0003_l2_report_core",
     "L2.5": "0004_l2_5_entitlement_scaffold",
-    "L4": "0005_l4_habit_memory",
+    "L3A": "0006_l3a_replay_contract",
+    "L4": "0007_l4_habit_memory",
 }
 
 
@@ -37,7 +38,10 @@ def upgrade_to_layer(layer: str) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Upgrade the API schema to a product layer.")
-    parser.add_argument("layer", help="Layer boundary to apply, such as L0, L1, L2, L2.5, or L4.")
+    parser.add_argument(
+        "layer",
+        help="Layer boundary to apply, such as L0, L1, L2, L2.5, L3A, or L4.",
+    )
     args = parser.parse_args(argv)
     upgrade_to_layer(args.layer)
     return 0

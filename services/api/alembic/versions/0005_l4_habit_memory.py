@@ -1,7 +1,7 @@
 """Create Layer 4 habit and mistake-memory tables.
 
-Revision ID: 0005_l4_habit_memory
-Revises: 0004_l2_5_entitlement_scaffold
+Revision ID: 0007_l4_habit_memory
+Revises: 0006_l3a_replay_contract
 Create Date: 2026-05-05 00:00:00+00:00
 """
 
@@ -12,8 +12,8 @@ from typing import Final
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0005_l4_habit_memory"
-down_revision: str | None = "0004_l2_5_entitlement_scaffold"
+revision: str = "0007_l4_habit_memory"
+down_revision: str | None = "0006_l3a_replay_contract"
 branch_labels: str | Sequence[str] | None = ("layer_4",)
 depends_on: str | Sequence[str] | None = None
 

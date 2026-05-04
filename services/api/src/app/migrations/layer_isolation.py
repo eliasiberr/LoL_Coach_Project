@@ -53,6 +53,8 @@ LAYER_SCHEMA_OBJECTS: Mapping[str, frozenset[str]] = {
     ),
     "L3A": frozenset(
         {
+            "replay_assets",
+            "replay_render_jobs",
             "vod_analysis_jobs",
             "vod_assets",
             "vod_segments",
@@ -62,8 +64,6 @@ LAYER_SCHEMA_OBJECTS: Mapping[str, frozenset[str]] = {
     "L3B": frozenset(
         {
             "render_worker_capabilities",
-            "replay_assets",
-            "replay_render_jobs",
         }
     ),
     "L4": frozenset(

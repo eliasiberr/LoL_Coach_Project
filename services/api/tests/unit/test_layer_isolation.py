@@ -83,6 +83,22 @@ class TestLayerIsolation(unittest.TestCase):
         self.assertIn("vod_credit_ledger", forbidden)
         self.assertIn("full_history_chat_messages", forbidden)
 
+    def test_l3a_boundary_includes_replay_contract_and_excludes_render_host_memory_billing(
+        self,
+    ) -> None:
+        expected = expected_schema_objects_through("L3A")
+        forbidden = forbidden_schema_objects_for_layer("L3A")
+
+        self.assertIn("replay_assets", expected)
+        self.assertIn("replay_render_jobs", expected)
+        self.assertIn("vod_assets", expected)
+        self.assertIn("vod_analysis_jobs", expected)
+        self.assertIn("vod_segments", expected)
+        self.assertIn("render_worker_capabilities", forbidden)
+        self.assertIn("practice_habits", forbidden)
+        self.assertIn("stripe_subscriptions", forbidden)
+        self.assertIn("native_capture_sessions", forbidden)
+
     def test_l5_boundary_allows_billing_but_never_future_live_or_native_surfaces(self) -> None:
         expected = expected_schema_objects_through("L5")
         forbidden = forbidden_schema_objects_for_layer("L5")
