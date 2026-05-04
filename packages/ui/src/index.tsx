@@ -86,6 +86,43 @@ export type EvidenceListItem = {
   description: ReactNode;
 };
 
+export type MatchDetailDrawerFact = {
+  label: string;
+  value: ReactNode;
+};
+
+export function MatchDetailDrawer({
+  title,
+  summary,
+  facts,
+  className
+}: {
+  title: string;
+  summary: string;
+  facts: MatchDetailDrawerFact[];
+  className?: string;
+}) {
+  return (
+    <details
+      aria-label="Supporting match detail drawer"
+      className={className}
+      data-ui="match-detail-drawer"
+      open
+    >
+      <summary>{title}</summary>
+      <p>{summary}</p>
+      <dl>
+        {facts.map((fact) => (
+          <div key={fact.label}>
+            <dt>{fact.label}</dt>
+            <dd>{fact.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 export function EvidenceList({
   items,
   className

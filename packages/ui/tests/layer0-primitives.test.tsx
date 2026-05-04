@@ -4,6 +4,7 @@ import {
   AuthPlaceholder,
   EvidenceList,
   LayerZeroPanel,
+  MatchDetailDrawer,
   PrivacyControlList,
   RiotDisclaimer,
   layerZeroUiPrimitiveNames
@@ -113,5 +114,28 @@ describe("T-L0-SEC-044 layer 0 UI primitives", () => {
     expect(riotDisclaimer).toContain("not endorsed by Riot Games");
     expect(riotDisclaimer).toContain("does not reflect Riot Games");
     expect(riotDisclaimer).not.toMatch(forbiddenSecretNames);
+  });
+});
+
+describe("T-L1-UX-018 supporting match detail drawer", () => {
+  it("renders selected-window match facts without broad future surfaces", () => {
+    const serialized = serializeElement(
+      MatchDetailDrawer({
+        title: "Match details for selected window",
+        summary: "Only the facts that explain the selected review window are shown.",
+        facts: [
+          { label: "Resolved Riot ID", value: "ArcBolt#NA1" },
+          { label: "PUUID status", value: "Resolved server-side for this import" },
+          { label: "Review window", value: "death_before_objective at 10:20" }
+        ]
+      })
+    );
+
+    expect(serialized).toContain("match-detail-drawer");
+    expect(serialized).toContain("Supporting match detail drawer");
+    expect(serialized).toContain("Resolved server-side for this import");
+    expect(serialized).toContain("death_before_objective");
+    expect(serialized).not.toMatch(forbiddenFutureSurfaces);
+    expect(serialized).not.toMatch(forbiddenSecretNames);
   });
 });

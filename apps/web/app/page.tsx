@@ -2,6 +2,7 @@ import { LayerZeroScope } from "@lol-coach/shared";
 import {
   AuthPlaceholder,
   EvidenceList,
+  MatchDetailDrawer,
   PrivacyControlList,
   ReviewAction,
   RiotDisclaimer,
@@ -53,6 +54,24 @@ export default function Home() {
       label: "Privacy settings",
       status: "available" as const,
       description: "Keeps coaching scoped to post-game reviewed evidence."
+    }
+  ];
+  const selectedMatchFacts = [
+    {
+      label: "Resolved Riot ID",
+      value: "ArcBolt#NA1"
+    },
+    {
+      label: "PUUID status",
+      value: "Resolved server-side for this import"
+    },
+    {
+      label: "Queue and role",
+      value: "Ranked Solo/Duo · Bottom · Jinx"
+    },
+    {
+      label: "Why these details are shown",
+      value: "They explain the death_before_objective window at 10:20-11:10."
     }
   ];
 
@@ -126,6 +145,13 @@ export default function Home() {
                   </p>
                 </div>
               </div>
+
+              <MatchDetailDrawer
+                className="match-detail-drawer"
+                facts={selectedMatchFacts}
+                summary="Only match facts that explain this selected review window are shown."
+                title="Match details for selected window"
+              />
             </article>
 
             <section className="privacy-panel" aria-labelledby="manual-preview-title">

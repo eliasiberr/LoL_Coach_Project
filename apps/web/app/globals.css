@@ -222,6 +222,52 @@ select {
   line-height: 1.55;
 }
 
+.match-detail-drawer {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8faf9;
+}
+
+.match-detail-drawer summary {
+  cursor: pointer;
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.match-detail-drawer p {
+  margin: 10px 0 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.match-detail-drawer dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.match-detail-drawer dl div {
+  display: grid;
+  grid-template-columns: minmax(118px, 0.42fr) 1fr;
+  gap: 10px;
+  align-items: start;
+}
+
+.match-detail-drawer dt {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.match-detail-drawer dd {
+  margin: 0;
+  color: #263a33;
+  line-height: 1.45;
+}
+
 .positive {
   color: var(--positive);
 }
@@ -304,7 +350,8 @@ select {
 @media (max-width: 860px) {
   .hero,
   .flow,
-  .coach-grid {
+  .coach-grid,
+  .match-detail-drawer dl div {
     grid-template-columns: 1fr;
   }
 

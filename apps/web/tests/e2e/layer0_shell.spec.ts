@@ -49,3 +49,24 @@ test("T-L1-CC-008 T-L1-CC-003 T-L1-UX-004 shows manual preview limits", async ({
   await expect(page.getByText(/Public custom-match history stays hidden/i)).toBeVisible();
   await expect(page.getByText(/Connect Riot account/i)).toHaveCount(0);
 });
+
+test("T-L1-UX-017 T-L1-UX-018 shows supporting match details for the selected window", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const drawer = page.getByLabel("Supporting match detail drawer");
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText("Match details for selected window");
+  await expect(drawer).toContainText("Resolved Riot ID");
+  await expect(drawer).toContainText("ArcBolt#NA1");
+  await expect(drawer).toContainText("PUUID status");
+  await expect(drawer).toContainText("Resolved server-side for this import");
+  await expect(drawer).toContainText("death_before_objective window");
+  await expect(page.locator('[data-ui="match-detail-drawer"]')).toHaveCount(1);
+  await expect(page.locator('[data-ui="selected-review-window"] [data-ui="match-detail-drawer"]')).toHaveCount(
+    1
+  );
+  await expect(drawer.getByText(/match history/i)).toHaveCount(0);
+  await expect(drawer.getByText(/live/i)).toHaveCount(0);
+});
