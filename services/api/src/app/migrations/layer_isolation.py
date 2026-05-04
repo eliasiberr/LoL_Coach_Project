@@ -28,9 +28,9 @@ LAYER_SCHEMA_OBJECTS: Mapping[str, frozenset[str]] = {
             "match_participants",
             "matches",
             "review_windows",
-            "riot_account_links",
             "riot_account_profiles",
             "riot_raw_snapshots",
+            "user_riot_account_links",
             "user_match_subjects",
         }
     ),

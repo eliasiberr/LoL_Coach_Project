@@ -40,7 +40,8 @@ class TestLayerIsolation(unittest.TestCase):
         forbidden = forbidden_schema_objects_for_layer("L1")
 
         self.assertIn("riot_account_profiles", expected)
-        self.assertIn("riot_account_links", expected)
+        self.assertIn("user_riot_account_links", expected)
+        self.assertNotIn("riot_account_links", expected)
         self.assertIn("manual_lookup_sessions", expected)
         self.assertIn("riot_raw_snapshots", expected)
         self.assertIn("match_participants", expected)

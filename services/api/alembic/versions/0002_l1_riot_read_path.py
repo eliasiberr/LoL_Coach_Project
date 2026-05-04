@@ -92,7 +92,7 @@ REVIEW_WINDOW_STATUSES: Final[tuple[str, ...]] = (
 
 L1_PRODUCTION_TABLES: Final[tuple[str, ...]] = (
     "riot_account_profiles",
-    "riot_account_links",
+    "user_riot_account_links",
     "manual_lookup_sessions",
     "matches",
     "riot_raw_snapshots",
@@ -162,7 +162,7 @@ def upgrade() -> None:
         ),
     )
     op.create_table(
-        "riot_account_links",
+        "user_riot_account_links",
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
@@ -179,9 +179,14 @@ def upgrade() -> None:
         _in_constraint(
             "verification_level",
             RIOT_VERIFICATION_LEVELS,
-            "ck_riot_account_links_verification_level",
+            "ck_user_riot_account_links_verification_level",
         ),
-        sa.UniqueConstraint("tenant_id", "user_id", "puuid", name="uq_riot_account_links_scope"),
+        sa.UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "puuid",
+            name="uq_user_riot_account_links_scope",
+        ),
     )
     op.create_table(
         "manual_lookup_sessions",
@@ -486,5 +491,5 @@ def downgrade() -> None:
     op.drop_table("riot_raw_snapshots")
     op.drop_table("matches")
     op.drop_table("manual_lookup_sessions")
-    op.drop_table("riot_account_links")
+    op.drop_table("user_riot_account_links")
     op.drop_table("riot_account_profiles")

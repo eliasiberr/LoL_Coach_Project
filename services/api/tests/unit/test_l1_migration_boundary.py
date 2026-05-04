@@ -44,6 +44,8 @@ class TestL1MigrationBoundary(unittest.TestCase):
             tables = set(inspect(connection).get_table_names())
 
             self.assertLessEqual(set(tuple_constant(l1_migration, "L1_PRODUCTION_TABLES")), tables)
+            self.assertIn("user_riot_account_links", tables)
+            self.assertNotIn("riot_account_links", tables)
             self.assertTrue(
                 set(tuple_constant(l1_migration, "L1_FORBIDDEN_FUTURE_TABLES")).isdisjoint(tables)
             )
@@ -106,7 +108,7 @@ class TestL1MigrationBoundary(unittest.TestCase):
                 column["name"] for column in inspector.get_columns("riot_account_profiles")
             }
             link_columns = {
-                column["name"] for column in inspector.get_columns("riot_account_links")
+                column["name"] for column in inspector.get_columns("user_riot_account_links")
             }
 
             self.assertTrue(
