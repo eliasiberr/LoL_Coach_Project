@@ -56,6 +56,37 @@ class TestL2BlockGenericUnsupportedClaims(unittest.TestCase):
             self.assertFalse(check.downstream_memory_allowed)
             self.assertFalse(check.downstream_chat_allowed)
 
+    def test_blocks_timeline_only_visual_pov_and_hidden_information_text(
+        self,
+    ) -> None:
+        valid_claim = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        ).candidate_claims[0]
+        invalid_claims: tuple[TimelineCandidateClaim, ...] = (
+            replace(valid_claim, claim_text="Your wave state and spacing were bad here."),
+            replace(valid_claim, claim_text="You missed this because of camera awareness."),
+            replace(valid_claim, claim_text="The enemy jungler pathing was hidden from you."),
+        )
+
+        validation = validate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            claims=invalid_claims,
+        )
+        error_codes = {check.error_code for check in validation.quality_checks}
+
+        self.assertFalse(validation.ok)
+        self.assertIn("timeline_claim_requires_visual_evidence", error_codes)
+        self.assertIn("timeline_claim_requires_player_pov", error_codes)
+        self.assertIn("timeline_claim_hidden_information_text", error_codes)
+        for check in validation.quality_checks:
+            self.assertTrue(check.blocking)
+            self.assertFalse(check.downstream_publication_allowed)
+            self.assertFalse(check.downstream_memory_allowed)
+            self.assertFalse(check.downstream_chat_allowed)
+
     def test_blocks_missing_positive_behavior_and_next_game_habit__T_L2_CC_021(
         self,
     ) -> None:

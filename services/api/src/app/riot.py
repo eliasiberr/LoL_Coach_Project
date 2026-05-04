@@ -3750,6 +3750,19 @@ def validate_timeline_candidate_claims(
                 )
             )
 
+        for unsupported_claim in _timeline_only_unsupported_claim_categories(claim.claim_text):
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id=unsupported_claim[0],
+                    gate_class="evidence_normalization",
+                    error_code=unsupported_claim[1],
+                    reason=unsupported_claim[2],
+                )
+            )
+
         if claim.source_deleted_at is not None:
             checks.append(
                 _timeline_claim_quality_check(
@@ -4808,9 +4821,7 @@ def _timeline_claim_quality_check(
 
 
 def _contains_live_advice_language(claim_text: str) -> bool:
-    lowered = f" {claim_text.lower()} "
-    for punctuation in (".", ",", "!", "?", ";", ":"):
-        lowered = lowered.replace(punctuation, " ")
+    lowered = _normalized_claim_text(claim_text)
     forbidden_fragments = (
         " go dragon now ",
         " fight now ",
@@ -4822,9 +4833,7 @@ def _contains_live_advice_language(claim_text: str) -> bool:
 
 
 def _contains_generic_coaching_prose(claim_text: str) -> bool:
-    lowered = f" {claim_text.lower()} "
-    for punctuation in (".", ",", "!", "?", ";", ":"):
-        lowered = lowered.replace(punctuation, " ")
+    lowered = _normalized_claim_text(claim_text)
     generic_fragments = (
         " play better ",
         " improve your positioning ",
@@ -4836,9 +4845,7 @@ def _contains_generic_coaching_prose(claim_text: str) -> bool:
 
 
 def _contains_role_or_rank_mismatch(claim_text: str) -> bool:
-    lowered = f" {claim_text.lower()} "
-    for punctuation in (".", ",", "!", "?", ";", ":"):
-        lowered = lowered.replace(punctuation, " ")
+    lowered = _normalized_claim_text(claim_text)
     mismatched_fragments = (
         " top laner ",
         " jungler ",
@@ -4849,6 +4856,99 @@ def _contains_role_or_rank_mismatch(claim_text: str) -> bool:
         " bronze player ",
     )
     return any(fragment in lowered for fragment in mismatched_fragments)
+
+
+def _timeline_only_unsupported_claim_categories(
+    claim_text: str,
+) -> tuple[tuple[str, str, str], ...]:
+    lowered = _normalized_claim_text(claim_text)
+    categories: list[tuple[str, str, str]] = []
+    if any(
+        fragment in lowered
+        for fragment in (
+            " wave state ",
+            " wave was ",
+            " minion wave ",
+            " lane state ",
+            " spacing ",
+            " exact position ",
+            " exact positioning ",
+            " mechanics ",
+            " mechanical execution ",
+            " target selection ",
+            " target choice ",
+            " cooldown trading ",
+            " cooldown trade ",
+        )
+    ):
+        categories.append(
+            (
+                "T-L2-IT-006",
+                "timeline_claim_requires_visual_evidence",
+                (
+                    "Timeline-only Coach Cards cannot assert wave state, spacing, exact "
+                    "positioning, mechanics, target selection, or cooldown trading."
+                ),
+            )
+        )
+    if any(
+        fragment in lowered
+        for fragment in (
+            " camera awareness ",
+            " map awareness ",
+            " screen attention ",
+            " cursor ",
+            " original ui ",
+            " comms ",
+            " voice comms ",
+            " player intent ",
+            " teammate intent ",
+            " enemy intent ",
+            " you intended ",
+            " you were looking ",
+            " you saw ",
+            " did not see ",
+            " didn't see ",
+        )
+    ):
+        categories.append(
+            (
+                "T-L2-UX-031",
+                "timeline_claim_requires_player_pov",
+                (
+                    "Camera, cursor, screen-attention, original UI, comms, and intent claims "
+                    "require uploaded player-POV evidence or a future camera-state source."
+                ),
+            )
+        )
+    if any(
+        fragment in lowered
+        for fragment in (
+            " hidden jungle pathing ",
+            " enemy jungle pathing ",
+            " enemy jungler pathing ",
+            " jungler was pathing ",
+            " fog of war ",
+            " unseen enemy ",
+            " hidden enemy ",
+            " enemy was hiding ",
+        )
+    ):
+        categories.append(
+            (
+                "T-L2-UX-082",
+                "timeline_claim_hidden_information_text",
+                "Timeline-only Coach Cards cannot assert hidden enemy information.",
+            )
+        )
+    return tuple(categories)
+
+
+def _normalized_claim_text(claim_text: str) -> str:
+    lowered = f" {claim_text.lower()} "
+    for punctuation in (".", ",", "!", "?", ";", ":", "(", ")", "[", "]", "{", "}", "'", '"'):
+        lowered = lowered.replace(punctuation, " ")
+    return lowered
 
 
 def pick_compact_eligible_matches(
