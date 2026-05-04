@@ -1,0 +1,97 @@
+import { expect, test } from "@playwright/test";
+
+const forbiddenVisibleCopy = [
+  /upgrade/i,
+  /pricing/i,
+  /paywall/i,
+  /stripe/i,
+  /billing/i,
+  /VOD credits/i
+];
+
+const forbiddenFutureSurfaces = [
+  '[data-ui="upgrade-prompt"]',
+  '[data-ui="locked-preview"]',
+  '[data-ui="locked-section-preview"]',
+  '[data-ui="billing-placeholder"]',
+  '[data-ui="review-unit-message"]',
+  '[data-ui="layer25b-packaging"]',
+  '[data-ui="layer35-packaging"]',
+  '[data-ui="vod-credit-ledger"]'
+];
+
+test("T-L2.5-UT-014 T-L2.5-E2E-001 internal entitlement scaffold keeps the useful Coach Card first", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const pageShell = page.locator('[data-ui="coach-card-page"]');
+  const coachCard = page.locator('[data-ui="coach-card"]');
+  const currentHabit = page.locator('[data-ui="current-habit-shell"]');
+
+  await expect(coachCard).toBeVisible();
+  await expect(coachCard).toContainText("Bot lane tempo break");
+  await expect(coachCard).toContainText("You stayed for one extra wave");
+  await expect(coachCard).toContainText("Positive behavior");
+  await expect(coachCard).toContainText("timeline_supported");
+  await expect(currentHabit).toBeVisible();
+
+  await expect(pageShell).toHaveAttribute(
+    "data-entitlement-surface",
+    "layer_2_5_internal_entitlement_scaffold"
+  );
+  await expect(pageShell).toHaveAttribute("data-free-coach-card", "available");
+  await expect(pageShell).toHaveAttribute("data-core-depth", "flagged_internal_only");
+  await expect(pageShell).toHaveAttribute(
+    "data-vod-depth",
+    "disabled_until_real_render_states"
+  );
+  await expect(pageShell).toHaveAttribute("data-billing-enforcement", "not_started");
+  await expect(pageShell).toHaveAttribute("data-review-unit-ledger", "not_started");
+  await expect(pageShell).toHaveAttribute("data-visible-upgrade-prompt", "false");
+});
+
+test("T-L2.5-UX-019 visible upgrade prompts wait for a useful Coach Card and real VOD states", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  await expect(page.locator('[data-ui="coach-card"]')).toBeVisible();
+  await expect(page.locator('[data-ui="primary-next-game-habit"]')).toBeVisible();
+  await expect(page.locator('[data-ui="positive-behavior"]')).toBeVisible();
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
+    "data-visible-upgrade-prompt",
+    "false"
+  );
+
+  for (const copy of forbiddenVisibleCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
+  }
+
+  for (const selector of forbiddenFutureSurfaces) {
+    await expect(page.locator(selector)).toHaveCount(0);
+  }
+});
+
+test("T-L2.5-UX-020 Layer 2.5b packaging stays absent until Layer 3.5 VOD proof exists", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const currentHabit = page.locator('[data-ui="current-habit-shell"]');
+
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
+    "data-layer25b-packaging-visible",
+    "false"
+  );
+  await expect(currentHabit).toHaveAttribute(
+    "data-habit-continuity",
+    "report_embedded_only_until_layer_4"
+  );
+  await expect(currentHabit).toHaveAttribute("data-persistent-attempts", "not_started");
+  await expect(page.getByText(/attempt 1|attempt 2|attempt 3/i)).toHaveCount(0);
+
+  for (const selector of forbiddenFutureSurfaces) {
+    await expect(page.locator(selector)).toHaveCount(0);
+  }
+});

@@ -44,6 +44,17 @@ const coachCardReport = {
     "Recall with your support when the next wave is already secured and your buy changes the next fight."
 };
 
+const entitlementScaffold = {
+  surface: "layer_2_5_internal_entitlement_scaffold",
+  freeCoachCard: "available",
+  coreDepth: "flagged_internal_only",
+  vodDepth: "disabled_until_real_render_states",
+  billingEnforcement: "not_started",
+  visibleUpgradePrompt: false,
+  layer25bPackagingVisible: false,
+  reviewUnitLedger: "not_started"
+} as const;
+
 export default function Home() {
   const currentHabit = {
     id: coachCardReport.primaryHabitId,
@@ -114,7 +125,19 @@ export default function Home() {
         <AuthPlaceholder className="auth-pill" />
       </header>
 
-      <main aria-label="Coach Card report page" className="main" data-ui="coach-card-page">
+      <main
+        aria-label="Coach Card report page"
+        className="main"
+        data-billing-enforcement={entitlementScaffold.billingEnforcement}
+        data-core-depth={entitlementScaffold.coreDepth}
+        data-entitlement-surface={entitlementScaffold.surface}
+        data-free-coach-card={entitlementScaffold.freeCoachCard}
+        data-layer25b-packaging-visible={String(entitlementScaffold.layer25bPackagingVisible)}
+        data-review-unit-ledger={entitlementScaffold.reviewUnitLedger}
+        data-ui="coach-card-page"
+        data-visible-upgrade-prompt={String(entitlementScaffold.visibleUpgradePrompt)}
+        data-vod-depth={entitlementScaffold.vodDepth}
+      >
         <section
           aria-labelledby="report-title"
           className="report-first"
@@ -187,6 +210,7 @@ export default function Home() {
             aria-labelledby="habit-title"
             className="habit-panel"
             data-habit-id={currentHabit.id}
+            data-habit-continuity="report_embedded_only_until_layer_4"
             data-habit-source={currentHabit.source}
             data-persistent-attempts={currentHabit.persistentAttempts}
             data-ui="current-habit-shell"
