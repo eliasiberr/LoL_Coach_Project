@@ -3,6 +3,7 @@ from collections.abc import Mapping
 
 from app.riot import (
     RiotApiError,
+    RiotJsonResponse,
     RiotPlatformRoute,
     RiotRegionalRoute,
     build_account_v1_riot_id_url,
@@ -25,6 +26,18 @@ class RecordingTransport:
         self.url: str | None = None
         self.headers: dict[str, str] = {}
         self.timeout_seconds: float | None = None
+
+    def get_json_response(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> RiotJsonResponse:
+        self.url = url
+        self.headers = dict(headers)
+        self.timeout_seconds = timeout_seconds
+        return RiotJsonResponse(status_code=200, headers={}, payload=self.payload)
 
     def get_json(
         self,

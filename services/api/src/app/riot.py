@@ -3,10 +3,11 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
 from http.client import HTTPException as HttpClientException
 from http.client import HTTPSConnection
 from typing import Protocol, cast
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from app.settings import ApiSettings
 
@@ -70,6 +71,14 @@ class RiotApiError(RuntimeError):
 
 
 class RiotAccountTransport(Protocol):
+    def get_json_response(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> "RiotJsonResponse": ...
+
     def get_json(
         self,
         *,
@@ -79,7 +88,52 @@ class RiotAccountTransport(Protocol):
     ) -> Mapping[str, object]: ...
 
 
+@dataclass(frozen=True, slots=True)
+class RiotJsonResponse:
+    status_code: int
+    headers: Mapping[str, str]
+    payload: object
+
+
 class UrllibRiotAccountTransport:
+    def get_json_response(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> RiotJsonResponse:
+        parsed_url = urlsplit(url)
+        if parsed_url.scheme != "https" or parsed_url.hostname is None:
+            raise RiotApiError("Riot API URL must use HTTPS")
+        if not parsed_url.hostname.endswith(".api.riotgames.com"):
+            raise RiotApiError("Riot API URL host is not allowed")
+
+        connection = HTTPSConnection(parsed_url.hostname, timeout=timeout_seconds)
+        path = parsed_url.path
+        if parsed_url.query:
+            path = f"{path}?{parsed_url.query}"
+        try:
+            connection.request("GET", path, headers=dict(headers))
+            response = connection.getresponse()
+            response_headers = {key.lower(): value for key, value in response.getheaders()}
+            raw_payload = response.read().decode("utf-8")
+        except (OSError, HttpClientException) as exc:
+            raise RiotApiError("Riot API lookup could not be completed") from exc
+        finally:
+            connection.close()
+
+        try:
+            payload: object = json.loads(raw_payload) if raw_payload else None
+        except json.JSONDecodeError as exc:
+            raise RiotApiError("Riot API lookup returned invalid JSON") from exc
+
+        return RiotJsonResponse(
+            status_code=response.status,
+            headers=response_headers,
+            payload=payload,
+        )
+
     def get_json(
         self,
         *,
@@ -87,29 +141,14 @@ class UrllibRiotAccountTransport:
         headers: Mapping[str, str],
         timeout_seconds: float,
     ) -> Mapping[str, object]:
-        parsed_url = urlsplit(url)
-        if parsed_url.scheme != "https" or parsed_url.hostname is None:
-            raise RiotApiError("Riot account lookup URL must use HTTPS")
-        if not parsed_url.hostname.endswith(".api.riotgames.com"):
-            raise RiotApiError("Riot account lookup URL host is not allowed")
-
-        connection = HTTPSConnection(parsed_url.hostname, timeout=timeout_seconds)
-        try:
-            connection.request("GET", parsed_url.path, headers=dict(headers))
-            response = connection.getresponse()
-            raw_payload = response.read().decode("utf-8")
-        except (OSError, HttpClientException) as exc:
-            raise RiotApiError("Riot account lookup could not be completed") from exc
-        finally:
-            connection.close()
-
-        if response.status >= 400:
-            raise RiotApiError("Riot account lookup failed", status_code=response.status)
-        try:
-            payload = json.loads(raw_payload)
-        except json.JSONDecodeError as exc:
-            raise RiotApiError("Riot account lookup returned invalid JSON") from exc
-
+        response = self.get_json_response(
+            url=url,
+            headers=headers,
+            timeout_seconds=timeout_seconds,
+        )
+        if response.status_code >= 400:
+            raise RiotApiError("Riot account lookup failed", status_code=response.status_code)
+        payload = response.payload
         if not isinstance(payload, dict):
             raise RiotApiError("Riot account lookup returned an invalid payload")
         return cast(Mapping[str, object], payload)
@@ -216,6 +255,29 @@ class PuuidResolution:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class MatchListImportResult:
+    status: str
+    puuid: str
+    platform_route: str
+    regional_route: str
+    match_v5_url: str
+    idempotency_key: str
+    imported_match_ids: tuple[str, ...]
+    duplicate_match_ids_suppressed: tuple[str, ...]
+    requested_count: int
+    start: int
+    retry_after_seconds: int | None
+    rate_limit_type: str | None
+    post_game_only: bool = True
+    durable_snapshots_written: bool = False
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 def build_user_match_subject_policy(
     verification_level: RiotVerificationLevel,
 ) -> UserMatchSubjectPolicy:
@@ -241,6 +303,158 @@ def build_user_match_subject_policy(
         private_chat_allowed=True,
         paid_history_allowed=True,
         share_link_allowed=True,
+    )
+
+
+def build_match_v5_match_ids_url(
+    *,
+    regional_route: RiotRegionalRoute,
+    puuid: str,
+    start: int = 0,
+    count: int = 20,
+    queue: int | None = 420,
+) -> str:
+    query: dict[str, int] = {"start": start, "count": count}
+    if queue is not None:
+        query["queue"] = queue
+    return (
+        f"https://{regional_route.value}.api.riotgames.com"
+        f"/lol/match/v5/matches/by-puuid/{quote(puuid.strip(), safe='')}/ids"
+        f"?{urlencode(query)}"
+    )
+
+
+def match_list_idempotency_key(
+    *,
+    tenant_id: str,
+    user_id: str,
+    puuid: str,
+    regional_route: RiotRegionalRoute,
+    start: int,
+    count: int,
+    queue: int | None,
+) -> str:
+    queue_value = "all" if queue is None else str(queue)
+    raw_key = "|".join(
+        (
+            "match-list",
+            tenant_id.strip(),
+            user_id.strip(),
+            puuid.strip(),
+            regional_route.value,
+            str(start),
+            str(count),
+            queue_value,
+        )
+    )
+    return sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def parse_retry_after_seconds(value: str | None) -> int:
+    if value is None:
+        return 1
+    try:
+        parsed_value = int(value.strip())
+    except ValueError:
+        return 1
+    return max(parsed_value, 1)
+
+
+def import_match_list(
+    *,
+    tenant_id: str,
+    user_id: str,
+    puuid: str,
+    platform_route: RiotPlatformRoute,
+    settings: ApiSettings | None = None,
+    transport: RiotAccountTransport | None = None,
+    start: int = 0,
+    count: int = 20,
+    queue: int | None = 420,
+    timeout_seconds: float = 5.0,
+) -> MatchListImportResult:
+    if start < 0:
+        raise RiotApiError("match list start must be non-negative", status_code=422)
+    if count < 1 or count > 100:
+        raise RiotApiError("match list count must be between 1 and 100", status_code=422)
+
+    resolved_settings = settings if settings is not None else ApiSettings()
+    riot_api_key = resolved_settings.riot_api_key
+    if riot_api_key is None or not riot_api_key.strip():
+        raise RiotApiError("Riot API key is not configured", status_code=503)
+
+    regional_route = REGIONAL_ROUTE_BY_PLATFORM[platform_route]
+    url = build_match_v5_match_ids_url(
+        regional_route=regional_route,
+        puuid=puuid,
+        start=start,
+        count=count,
+        queue=queue,
+    )
+    idempotency_key = match_list_idempotency_key(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        puuid=puuid,
+        regional_route=regional_route,
+        start=start,
+        count=count,
+        queue=queue,
+    )
+    resolved_transport = transport if transport is not None else UrllibRiotAccountTransport()
+    response = resolved_transport.get_json_response(
+        url=url,
+        headers={"X-Riot-Token": riot_api_key.strip()},
+        timeout_seconds=timeout_seconds,
+    )
+
+    if response.status_code == 429:
+        return MatchListImportResult(
+            status="rate_limited",
+            puuid=puuid,
+            platform_route=platform_route.value,
+            regional_route=regional_route.value,
+            match_v5_url=url,
+            idempotency_key=idempotency_key,
+            imported_match_ids=(),
+            duplicate_match_ids_suppressed=(),
+            requested_count=count,
+            start=start,
+            retry_after_seconds=parse_retry_after_seconds(response.headers.get("retry-after")),
+            rate_limit_type=response.headers.get("x-rate-limit-type"),
+        )
+    if response.status_code >= 400:
+        raise RiotApiError("Riot match list import failed", status_code=response.status_code)
+    raw_payload: object = response.payload
+    if not isinstance(raw_payload, list):
+        raise RiotApiError("Riot match list import returned an invalid payload")
+
+    payload_items = cast(list[object], raw_payload)
+    imported_match_ids: list[str] = []
+    duplicate_match_ids: list[str] = []
+    seen_match_ids: set[str] = set()
+    for match_id in payload_items:
+        if not isinstance(match_id, str) or not match_id.strip():
+            raise RiotApiError("Riot match list import returned an invalid match id")
+        normalized_match_id = match_id.strip()
+        if normalized_match_id in seen_match_ids:
+            duplicate_match_ids.append(normalized_match_id)
+            continue
+        seen_match_ids.add(normalized_match_id)
+        imported_match_ids.append(normalized_match_id)
+
+    return MatchListImportResult(
+        status="imported",
+        puuid=puuid,
+        platform_route=platform_route.value,
+        regional_route=regional_route.value,
+        match_v5_url=url,
+        idempotency_key=idempotency_key,
+        imported_match_ids=tuple(imported_match_ids),
+        duplicate_match_ids_suppressed=tuple(duplicate_match_ids),
+        requested_count=count,
+        start=start,
+        retry_after_seconds=None,
+        rate_limit_type=None,
     )
 
 

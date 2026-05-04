@@ -7,6 +7,7 @@ from app.riot import (
     RiotApiError,
     RiotPlatformRoute,
     build_manual_lookup_preview,
+    import_match_list,
     l1_riot_readiness,
     resolve_riot_id_to_puuid,
 )
@@ -49,6 +50,14 @@ class PuuidResolutionRequest(BaseModel):
     game_name: str = Field(min_length=1, max_length=80)
     tag_line: str = Field(min_length=1, max_length=32)
     platform_route: RiotPlatformRoute
+
+
+class MatchListImportRequest(BaseModel):
+    puuid: str = Field(min_length=1, max_length=128)
+    platform_route: RiotPlatformRoute
+    start: int = Field(default=0, ge=0)
+    count: int = Field(default=20, ge=1, le=100)
+    queue: int | None = Field(default=420)
 
 
 app = FastAPI(
@@ -136,6 +145,45 @@ def resolve_puuid(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **resolution.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/match-list-imports",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def create_match_list_import(
+    request: MatchListImportRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        import_result = import_match_list(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            puuid=request.puuid,
+            platform_route=request.platform_route,
+            start=request.start,
+            count=request.count,
+            queue=request.queue,
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "error_code": "riot_match_list_import_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "layer": "L1",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **import_result.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }
