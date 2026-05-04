@@ -239,6 +239,26 @@ class TestL2TimelineCandidateClaims(unittest.TestCase):
         self.assertIn("Timeline data cannot prove", primary_claim.unknown[0])
         self.assertEqual("draft", primary_claim.publication_status)
 
+    def test_positive_behavior_claim_section__T_L2_UT_344(self) -> None:
+        result = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        )
+        positive_claims = [
+            claim for claim in result.candidate_claims if claim.claim_role == "positive_behavior"
+        ]
+
+        self.assertEqual(1, len(positive_claims))
+        positive_claim = positive_claims[0]
+        self.assertIn("positive", positive_claim.claim_text.lower())
+        self.assertTrue(positive_claim.known)
+        self.assertTrue(positive_claim.inferred)
+        self.assertTrue(positive_claim.unknown)
+        self.assertTrue(positive_claim.evidence_refs)
+        self.assertIn(positive_claim.support_label, {"timeline_supported", "stat_inferred"})
+        self.assertEqual("draft", positive_claim.publication_status)
+
     def test_validation_blocks_unsupported_timeline_claims__T_L2_CC_028_T_L2_CC_031(
         self,
     ) -> None:
@@ -300,3 +320,29 @@ class TestL2TimelineCandidateClaims(unittest.TestCase):
         self.assertIn("candidate_claim_scope_mismatch", error_codes)
         self.assertIn("candidate_claim_source_deleted", error_codes)
         self.assertIn("candidate_claim_evidence_disabled", error_codes)
+
+    def test_source_eligibility_gate_blocks_downstream_surfaces__T_L2_CC_032(self) -> None:
+        valid_claim = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        ).candidate_claims[0]
+        disabled_ref = replace(valid_claim.evidence_refs[0], retrieval_allowed=False)
+        invalid_claim = replace(valid_claim, evidence_refs=(disabled_ref,))
+
+        validation = validate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            claims=(invalid_claim,),
+        )
+
+        self.assertFalse(validation.ok)
+        self.assertEqual(1, len(validation.quality_checks))
+        check = validation.quality_checks[0]
+        self.assertEqual("source_eligibility", check.gate_class)
+        self.assertEqual("blocked", check.status)
+        self.assertTrue(check.blocking)
+        self.assertEqual("candidate_claim_evidence_disabled", check.error_code)
+        self.assertFalse(check.downstream_publication_allowed)
+        self.assertFalse(check.downstream_memory_allowed)
+        self.assertFalse(check.downstream_chat_allowed)

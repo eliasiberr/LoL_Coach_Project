@@ -713,10 +713,14 @@ class TimelineCandidateClaimQualityCheck:
     tenant_id: str
     user_id: str
     check_id: str
+    gate_class: str
     status: str
     error_code: str | None
     reason: str
     blocking: bool
+    downstream_publication_allowed: bool
+    downstream_memory_allowed: bool
+    downstream_chat_allowed: bool
     claim_id: str | None = None
     evidence_item_id: str | None = None
     source_deleted_at: str | None = None
@@ -3296,6 +3300,7 @@ def validate_timeline_candidate_claims(
                     user_id=user_id,
                     claim_id=claim.id,
                     check_id="T-L2-CC-025",
+                    gate_class="source_eligibility",
                     error_code="candidate_claim_source_deleted",
                     reason="Deleted-source candidate claims are blocked synchronously.",
                     source_deleted_at=claim.source_deleted_at,
@@ -3347,6 +3352,7 @@ def validate_timeline_candidate_claims(
                         claim_id=claim.id,
                         evidence_item_id=evidence_ref.evidence_item_id,
                         check_id="T-L2-CC-025",
+                        gate_class="source_eligibility",
                         error_code="candidate_claim_evidence_disabled",
                         reason="Deleted or retrieval-disabled evidence cannot support claims.",
                         source_deleted_at=evidence_ref.source_deleted_at,
@@ -3587,6 +3593,7 @@ def _timeline_claim_quality_check(
     check_id: str,
     error_code: str,
     reason: str,
+    gate_class: str = "claim_schema",
     claim_id: str | None = None,
     evidence_item_id: str | None = None,
     source_deleted_at: str | None = None,
@@ -3604,10 +3611,14 @@ def _timeline_claim_quality_check(
         tenant_id=tenant_id,
         user_id=user_id,
         check_id=check_id,
+        gate_class=gate_class,
         status="blocked",
         error_code=error_code,
         reason=reason,
         blocking=True,
+        downstream_publication_allowed=False,
+        downstream_memory_allowed=False,
+        downstream_chat_allowed=False,
         claim_id=claim_id,
         evidence_item_id=evidence_item_id,
         source_deleted_at=source_deleted_at,
