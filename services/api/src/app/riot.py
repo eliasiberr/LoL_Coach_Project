@@ -154,9 +154,12 @@ L2_TIMELINE_CANDIDATE_CLAIM_GATE_IDS: tuple[str, ...] = (
     "T-L2-CT-012",
     "T-L2-UT-339",
     "T-L2-CT-009",
+    "T-L2-CT-010",
+    "T-L2-CT-011",
 )
 
 L2_TIMELINE_REPORT_SCHEMA_VERSION = "l2.timeline-coach-card.v1"
+L2_TIMELINE_REVIEW_WINDOW_SCHEMA_VERSION = "l2.review-window.v1"
 L2_TIMELINE_FINDING_SCHEMA_VERSION = "l2.coaching-finding.v1"
 L2_TIMELINE_EVIDENCE_SCHEMA_VERSION = "l2.evidence-ref.v1"
 L2_TIMELINE_QUALITY_CHECK_SCHEMA_VERSION = "l2.quality-check.v1"
@@ -570,13 +573,20 @@ class ReviewWindowRow:
     tenant_id: str
     user_id: str
     riot_match_id: str
+    match_id: str
     user_match_subject_id: str
+    schema_version: str
     window_type: str
     status: str
     start_ms: int
     end_ms: int
     primary_evidence_item_id: str | None
     selection_reason: str | None
+    support_label: str
+    evidence_scope: str
+    source_mode: str = "riot_timeline"
+    post_game_only: bool = True
+    future_surfaces_enabled: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -884,6 +894,7 @@ class PlayerMatchReportRow:
     input_digest: str
     supersedes_report_id: str | None
     reviewed_moment_id: str
+    review_window_id: str
     primary_finding_id: str
     finding_ids: tuple[str, ...]
     claim_ids: tuple[str, ...]
@@ -907,6 +918,17 @@ class TimelineReportSchemaValidationResult:
     errors: tuple[str, ...]
     report_schema_version: str | None
     reviewed_moment_schema_valid: bool
+    review_window_schema_valid: bool
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineReviewWindowSchemaValidationResult:
+    ok: bool
+    errors: tuple[str, ...]
+    review_window_schema_version: str | None
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -916,6 +938,7 @@ class TimelineReportSchemaValidationResult:
 class TimelineCoachCardSynthesisResult:
     status: str
     reviewed_moments: tuple[ReviewedMomentRow, ...]
+    review_windows: tuple[ReviewWindowRow, ...]
     coaching_findings: tuple[CoachingFindingRow, ...]
     coaching_claims: tuple[CoachingClaimRow, ...]
     claim_evidence_refs: tuple[ClaimEvidenceRefRow, ...]
@@ -1928,6 +1951,7 @@ def _review_window_row(
     end_ms: int,
     primary_evidence_item_id: str | None,
     selection_reason: str,
+    support_label: str,
 ) -> ReviewWindowRow:
     return ReviewWindowRow(
         id=normalized_row_id(
@@ -1941,13 +1965,17 @@ def _review_window_row(
         tenant_id=tenant_id,
         user_id=user_id,
         riot_match_id=match_row.riot_match_id,
+        match_id=match_row.riot_match_id,
         user_match_subject_id=subject.id,
+        schema_version=L2_TIMELINE_REVIEW_WINDOW_SCHEMA_VERSION,
         window_type=window_type,
         status="candidate",
         start_ms=start_ms,
         end_ms=end_ms,
         primary_evidence_item_id=primary_evidence_item_id,
         selection_reason=selection_reason,
+        support_label=support_label,
+        evidence_scope=L1EvidenceScope.RIOT_TIMELINE.value,
     )
 
 
@@ -2067,6 +2095,7 @@ def derive_l1_metrics_and_review_windows(
                     end_ms=min(900_000, match_duration_ms),
                     primary_evidence_item_id=evidence.id,
                     selection_reason="Low CS gain from 10 to 15 minutes marks a farm-drop window.",
+                    support_label=evidence.support_label,
                 )
             )
 
@@ -2130,6 +2159,7 @@ def derive_l1_metrics_and_review_windows(
                 selection_reason=(
                     "A major objective timeline event marks a post-game setup review window."
                 ),
+                support_label=evidence.support_label,
             )
         )
 
@@ -2197,6 +2227,7 @@ def derive_l1_metrics_and_review_windows(
                 end_ms=end_ms,
                 primary_evidence_item_id=evidence.id,
                 selection_reason="A death shortly before a major objective is citation-worthy.",
+                support_label=evidence.support_label,
             )
         )
 
@@ -2292,6 +2323,7 @@ def derive_l1_metrics_and_review_windows(
                     selection_reason=(
                         "Late first item purchase timing marks a conservative reset candidate."
                     ),
+                    support_label=reset_evidence.support_label,
                 )
             )
 
@@ -2413,6 +2445,7 @@ def derive_l1_metrics_and_review_windows(
                                 selection_reason=(
                                     "Large team-gold swing marks a major swing candidate."
                                 ),
+                                support_label=evidence.support_label,
                             )
                         )
                         break
@@ -3556,12 +3589,17 @@ def synthesize_timeline_coach_card_report(
         inferred=primary_claim.inferred + positive_claim.inferred,
         unknown=tuple(dict.fromkeys(primary_claim.unknown + positive_claim.unknown)),
     )
+    review_window = _timeline_review_window_for_claim(
+        candidate=candidate,
+        review_window_id=primary_claim.review_window_id,
+    )
     report = _timeline_player_match_report(
         candidate=candidate,
         finding=finding,
         primary_claim=primary_claim_row,
         positive_claim=positive_claim_row,
         claim_evidence_refs=tuple(claim_evidence_refs),
+        review_window=review_window,
     )
     return TimelineCoachCardSynthesisResult(
         status="coach_card_published",
@@ -3576,6 +3614,7 @@ def synthesize_timeline_coach_card_report(
                 ),
             ),
         ),
+        review_windows=(review_window,),
         coaching_findings=(finding,),
         coaching_claims=tuple(coaching_claims),
         claim_evidence_refs=tuple(claim_evidence_refs),
@@ -3783,6 +3822,7 @@ def _blocked_timeline_coach_card_result(
     return TimelineCoachCardSynthesisResult(
         status="coach_card_blocked",
         reviewed_moments=(),
+        review_windows=(),
         coaching_findings=(),
         coaching_claims=(),
         claim_evidence_refs=(),
@@ -3875,6 +3915,26 @@ def _claim_evidence_ref_row(
     )
 
 
+def _timeline_review_window_for_claim(
+    *,
+    candidate: DerivedMatchCandidate,
+    review_window_id: str | None,
+) -> ReviewWindowRow:
+    if review_window_id is None:
+        raise RiotApiError("timeline Coach Card primary claim is missing a review window")
+    review_window = next(
+        (
+            window
+            for window in candidate.derived_result.review_windows
+            if window.id == review_window_id
+        ),
+        None,
+    )
+    if review_window is None:
+        raise RiotApiError("timeline Coach Card primary claim references an unknown review window")
+    return review_window
+
+
 def _timeline_reviewed_moment(
     *,
     candidate: DerivedMatchCandidate,
@@ -3908,6 +3968,7 @@ def _timeline_player_match_report(
     primary_claim: CoachingClaimRow,
     positive_claim: CoachingClaimRow,
     claim_evidence_refs: tuple[ClaimEvidenceRefRow, ...],
+    review_window: ReviewWindowRow,
 ) -> PlayerMatchReportRow:
     input_digest = (
         candidate.derived_result.derived_metrics[0].input_digest
@@ -3941,6 +4002,8 @@ def _timeline_player_match_report(
         "supersedes_report_id": None,
         "analysis_level": "timeline_supported_coach_card",
         "reviewed_moment_id": reviewed_moment.id,
+        "review_window_id": review_window.id,
+        "review_window": review_window.as_dict(),
         "primary_finding_id": finding.id,
         "finding_ids": [finding.id],
         "claim_ids": list(finding.claim_ids),
@@ -3999,6 +4062,7 @@ def _timeline_player_match_report(
         input_digest=input_digest,
         supersedes_report_id=None,
         reviewed_moment_id=reviewed_moment.id,
+        review_window_id=review_window.id,
         primary_finding_id=finding.id,
         finding_ids=(finding.id,),
         claim_ids=finding.claim_ids,
@@ -4028,6 +4092,7 @@ def validate_timeline_report_schema(
         ("input_digest", report.input_digest),
         ("supersedes_report_id", report.supersedes_report_id),
         ("reviewed_moment_id", report.reviewed_moment_id),
+        ("review_window_id", report.review_window_id),
         ("primary_finding_id", report.primary_finding_id),
         ("finding_ids", list(report.finding_ids)),
         ("claim_ids", list(report.claim_ids)),
@@ -4093,6 +4158,19 @@ def validate_timeline_report_schema(
         reviewed_moment_schema_valid = not reviewed_moment_errors
         errors.extend(reviewed_moment_errors)
 
+    review_window = payload.get("review_window")
+    review_window_schema_valid = False
+    if not isinstance(review_window, Mapping):
+        errors.append("missing_review_window")
+    else:
+        review_window_mapping = cast(Mapping[str, object], review_window)
+        review_window_errors = _validate_review_window_mapping(
+            report=report,
+            review_window=review_window_mapping,
+        )
+        review_window_schema_valid = not review_window_errors
+        errors.extend(review_window_errors)
+
     if len(report.finding_ids) != 1:
         errors.append("l2_report_requires_one_primary_finding")
     if report.primary_finding_id not in report.finding_ids:
@@ -4107,6 +4185,7 @@ def validate_timeline_report_schema(
         errors=tuple(errors),
         report_schema_version=report_schema_version,
         reviewed_moment_schema_valid=reviewed_moment_schema_valid,
+        review_window_schema_valid=review_window_schema_valid,
     )
 
 
@@ -4124,6 +4203,23 @@ def validate_timeline_reviewed_moment_schema(
         errors=tuple(errors),
         report_schema_version=report.report_schema_version,
         reviewed_moment_schema_valid=not errors,
+        review_window_schema_valid=True,
+    )
+
+
+def validate_timeline_review_window_schema(
+    review_window: ReviewWindowRow,
+    *,
+    report: PlayerMatchReportRow,
+) -> TimelineReviewWindowSchemaValidationResult:
+    errors = _validate_review_window_mapping(
+        report=report,
+        review_window=review_window.as_dict(),
+    )
+    return TimelineReviewWindowSchemaValidationResult(
+        ok=not errors,
+        errors=tuple(errors),
+        review_window_schema_version=review_window.schema_version,
     )
 
 
@@ -4162,6 +4258,57 @@ def _validate_reviewed_moment_mapping(
         errors.append("reviewed_moment_not_post_game_only")
     if reviewed_moment.get("future_surfaces_enabled") not in ((), []):
         errors.append("reviewed_moment_future_surface_enabled")
+    return tuple(errors)
+
+
+def _validate_review_window_mapping(
+    *,
+    report: PlayerMatchReportRow,
+    review_window: Mapping[str, object],
+) -> tuple[str, ...]:
+    errors: list[str] = []
+    expected_values: tuple[tuple[str, object], ...] = (
+        ("id", report.review_window_id),
+        ("tenant_id", report.tenant_id),
+        ("user_id", report.user_id),
+        ("riot_match_id", report.riot_match_id),
+        ("match_id", report.riot_match_id),
+        ("user_match_subject_id", report.user_match_subject_id),
+        ("schema_version", L2_TIMELINE_REVIEW_WINDOW_SCHEMA_VERSION),
+        ("source_mode", "riot_timeline"),
+        ("evidence_scope", L1EvidenceScope.RIOT_TIMELINE.value),
+        ("status", "candidate"),
+    )
+    for key, expected in expected_values:
+        if review_window.get(key) != expected:
+            errors.append(f"review_window_{key}_mismatch")
+
+    window_type = review_window.get("window_type")
+    if not isinstance(window_type, str) or window_type not in REVIEW_WINDOW_SELECTION_WEIGHTS:
+        errors.append("review_window_invalid_window_type")
+    start_ms = review_window.get("start_ms")
+    end_ms = review_window.get("end_ms")
+    if not isinstance(start_ms, int) or start_ms < 0:
+        errors.append("review_window_invalid_start_ms")
+    if not isinstance(end_ms, int) or end_ms < 0:
+        errors.append("review_window_invalid_end_ms")
+    if isinstance(start_ms, int) and isinstance(end_ms, int) and end_ms <= start_ms:
+        errors.append("review_window_invalid_duration")
+    primary_evidence_item_id = review_window.get("primary_evidence_item_id")
+    if not isinstance(primary_evidence_item_id, str) or not primary_evidence_item_id.strip():
+        errors.append("review_window_missing_primary_evidence_item_id")
+    selection_reason = review_window.get("selection_reason")
+    if not isinstance(selection_reason, str) or not selection_reason.strip():
+        errors.append("review_window_missing_selection_reason")
+    support_label = review_window.get("support_label")
+    if support_label not in CANONICAL_SUPPORT_LABELS:
+        errors.append("review_window_invalid_support_label")
+    if support_label in LEGACY_SUPPORT_LABELS:
+        errors.append("review_window_legacy_support_label")
+    if review_window.get("post_game_only") is not True:
+        errors.append("review_window_not_post_game_only")
+    if review_window.get("future_surfaces_enabled") not in ((), []):
+        errors.append("review_window_future_surface_enabled")
     return tuple(errors)
 
 
