@@ -126,11 +126,21 @@ export default function Home() {
               <span className="timestamp">{coachCardReport.timestamp}</span>
             </div>
 
-            <p className="verdict" data-ui="coach-verdict">
+            <p
+              aria-label="Coach verdict"
+              className="verdict focusable-report-section"
+              data-ui="coach-verdict"
+              tabIndex={0}
+            >
               {coachCardReport.verdict}
             </p>
 
-            <div className="habit-callout" data-ui="primary-next-game-habit">
+            <div
+              aria-label="Primary next-game habit"
+              className="habit-callout focusable-report-section"
+              data-ui="primary-next-game-habit"
+              tabIndex={0}
+            >
               <SectionLabel className="eyebrow">Next-three-games habit</SectionLabel>
               <ReviewAction className="habit-text">{coachCardReport.habit}</ReviewAction>
               <a className="habit-cta" data-ui="habit-commitment-cta" href="#current-habit">
@@ -140,8 +150,9 @@ export default function Home() {
 
             <section
               aria-label="Evidence-backed positive behavior"
-              className="report-positive"
+              className="report-positive focusable-report-section"
               data-ui="positive-behavior"
+              tabIndex={0}
             >
               <h2>Positive behavior</h2>
               <p className="positive">{coachCardReport.positive}</p>
@@ -150,6 +161,9 @@ export default function Home() {
             <div className="support-strip" data-ui="support-and-limitations">
               <span className="label">Support: {coachCardReport.supportLabel}</span>
               <span>{coachCardReport.limitation}</span>
+              <a className="evidence-affordance" data-ui="evidence-affordance" href="#evidence-title">
+                Open evidence drawer
+              </a>
             </div>
 
             <section

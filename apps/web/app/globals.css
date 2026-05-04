@@ -150,6 +150,19 @@ select {
   text-decoration: none;
 }
 
+.evidence-affordance {
+  width: fit-content;
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.focusable-report-section:focus-visible,
+.habit-cta:focus-visible,
+.evidence-affordance:focus-visible {
+  outline: 3px solid #14b8a6;
+  outline-offset: 3px;
+}
+
 .report-positive,
 .report-improvement {
   display: grid;
@@ -173,7 +186,7 @@ select {
 
 .support-strip {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr auto;
   gap: 10px;
   align-items: flex-start;
   color: var(--muted);

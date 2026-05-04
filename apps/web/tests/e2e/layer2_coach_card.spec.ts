@@ -27,6 +27,10 @@ async function expectReportBeforeSecondaryMaterial(page: Page) {
   expect(reportBox?.y ?? 0).toBeLessThan(secondaryBox?.y ?? 0);
 }
 
+async function focusedDataUi(page: Page) {
+  return page.evaluate(() => document.activeElement?.getAttribute("data-ui"));
+}
+
 for (const viewport of [
   { width: 320, height: 720, testId: "T-L2-UX-086" },
   { width: 768, height: 720, testId: "T-L2-UX-087" },
@@ -94,6 +98,33 @@ test("T-L2-UX-084 T-L2-IT-024 T-L2-UX-901 habit CTA targets Current Habit shell"
   );
   await cta.click();
   await expect(currentHabit).toBeInViewport();
+});
+
+test("T-L2-UX-090 keyboard order reaches Coach Card essentials before secondary shelves", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  for (const expectedDataUi of [
+    "coach-verdict",
+    "primary-next-game-habit",
+    "habit-commitment-cta",
+    "positive-behavior",
+    "evidence-affordance"
+  ]) {
+    await page.keyboard.press("Tab");
+    expect(await focusedDataUi(page)).toBe(expectedDataUi);
+  }
+
+  const secondaryTop = await page
+    .getByRole("heading", {
+      name: "One painful match. One Coach Card. One habit."
+    })
+    .boundingBox();
+  const focusedTop = await page.locator('[data-ui="evidence-affordance"]').boundingBox();
+  expect(focusedTop).not.toBeNull();
+  expect(secondaryTop).not.toBeNull();
+  expect(focusedTop?.y ?? 0).toBeLessThan(secondaryTop?.y ?? 0);
 });
 
 test("T-L2-UX-900 warm report page paints Coach Card essentials within budget", async ({
