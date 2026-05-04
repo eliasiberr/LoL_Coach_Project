@@ -7,6 +7,7 @@ from app.riot import (
     RiotApiError,
     RiotPlatformRoute,
     build_manual_lookup_preview,
+    import_match_detail_and_timeline,
     import_match_list,
     l1_riot_readiness,
     resolve_riot_id_to_puuid,
@@ -58,6 +59,12 @@ class MatchListImportRequest(BaseModel):
     start: int = Field(default=0, ge=0)
     count: int = Field(default=20, ge=1, le=100)
     queue: int | None = Field(default=420)
+
+
+class MatchDetailTimelineImportRequest(BaseModel):
+    riot_match_id: str = Field(min_length=1, max_length=128)
+    platform_route: RiotPlatformRoute
+    source_session_id: str = Field(min_length=1, max_length=128)
 
 
 app = FastAPI(
@@ -174,6 +181,43 @@ def create_match_list_import(
             status_code=exc.status_code or status.HTTP_502_BAD_GATEWAY,
             detail={
                 "error_code": "riot_match_list_import_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "layer": "L1",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **import_result.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/match-detail-timeline-imports",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def create_match_detail_timeline_import(
+    request: MatchDetailTimelineImportRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        import_result = import_match_detail_and_timeline(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            source_session_id=request.source_session_id,
+            riot_match_id=request.riot_match_id,
+            platform_route=request.platform_route,
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "error_code": "riot_match_detail_timeline_import_failed",
                 "reason": str(exc),
                 "post_game_only": True,
             },

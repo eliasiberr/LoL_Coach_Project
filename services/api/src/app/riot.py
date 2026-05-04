@@ -44,6 +44,11 @@ class RiotVerificationLevel(StrEnum):
     APPROVED_VERIFIED = "approved_verified"
 
 
+class RiotRawSnapshotType(StrEnum):
+    MATCH_DETAIL = "match_detail"
+    MATCH_TIMELINE = "match_timeline"
+
+
 REGIONAL_ROUTE_BY_PLATFORM: dict[RiotPlatformRoute, RiotRegionalRoute] = {
     RiotPlatformRoute.BR1: RiotRegionalRoute.AMERICAS,
     RiotPlatformRoute.LA1: RiotRegionalRoute.AMERICAS,
@@ -278,6 +283,48 @@ class MatchListImportResult:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class RiotRawSnapshot:
+    id: str
+    tenant_id: str
+    user_id: str
+    source_session_id: str
+    riot_match_id: str
+    platform_route: str
+    regional_route: str
+    snapshot_type: str
+    payload: Mapping[str, object]
+    payload_sha256: str
+    idempotency_key: str
+    fetched_at: str
+    post_game_only: bool = True
+    retrieval_allowed: bool = True
+    model_context_allowed: bool = True
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class MatchDetailTimelineImportResult:
+    status: str
+    riot_match_id: str
+    platform_route: str
+    regional_route: str
+    source_session_id: str
+    match_detail_url: str
+    match_timeline_url: str
+    match_detail_snapshot: RiotRawSnapshot
+    match_timeline_snapshot: RiotRawSnapshot
+    post_game_only: bool = True
+    durable_snapshots_written: bool = True
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 def build_user_match_subject_policy(
     verification_level: RiotVerificationLevel,
 ) -> UserMatchSubjectPolicy:
@@ -324,6 +371,28 @@ def build_match_v5_match_ids_url(
     )
 
 
+def build_match_v5_match_detail_url(
+    *,
+    regional_route: RiotRegionalRoute,
+    riot_match_id: str,
+) -> str:
+    return (
+        f"https://{regional_route.value}.api.riotgames.com"
+        f"/lol/match/v5/matches/{quote(riot_match_id.strip(), safe='')}"
+    )
+
+
+def build_match_v5_match_timeline_url(
+    *,
+    regional_route: RiotRegionalRoute,
+    riot_match_id: str,
+) -> str:
+    return (
+        f"https://{regional_route.value}.api.riotgames.com"
+        f"/lol/match/v5/matches/{quote(riot_match_id.strip(), safe='')}/timeline"
+    )
+
+
 def match_list_idempotency_key(
     *,
     tenant_id: str,
@@ -348,6 +417,75 @@ def match_list_idempotency_key(
         )
     )
     return sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def raw_snapshot_payload_hash(payload: Mapping[str, object]) -> str:
+    canonical_payload = json.dumps(
+        payload,
+        ensure_ascii=True,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return sha256(canonical_payload.encode("utf-8")).hexdigest()
+
+
+def raw_snapshot_idempotency_key(
+    *,
+    tenant_id: str,
+    user_id: str,
+    source_session_id: str,
+    riot_match_id: str,
+    snapshot_type: RiotRawSnapshotType,
+) -> str:
+    raw_key = "|".join(
+        (
+            "riot-raw-snapshot",
+            tenant_id.strip(),
+            user_id.strip(),
+            source_session_id.strip(),
+            riot_match_id.strip(),
+            snapshot_type.value,
+        )
+    )
+    return sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def build_riot_raw_snapshot(
+    *,
+    tenant_id: str,
+    user_id: str,
+    source_session_id: str,
+    riot_match_id: str,
+    platform_route: RiotPlatformRoute,
+    regional_route: RiotRegionalRoute,
+    snapshot_type: RiotRawSnapshotType,
+    payload: Mapping[str, object],
+    fetched_at: datetime | None = None,
+) -> RiotRawSnapshot:
+    resolved_fetched_at = fetched_at if fetched_at is not None else datetime.now(UTC)
+    payload_sha256 = raw_snapshot_payload_hash(payload)
+    idempotency_key = raw_snapshot_idempotency_key(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        source_session_id=source_session_id,
+        riot_match_id=riot_match_id,
+        snapshot_type=snapshot_type,
+    )
+    snapshot_id = sha256("|".join((idempotency_key, payload_sha256)).encode("utf-8")).hexdigest()
+    return RiotRawSnapshot(
+        id=snapshot_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        source_session_id=source_session_id,
+        riot_match_id=riot_match_id,
+        platform_route=platform_route.value,
+        regional_route=regional_route.value,
+        snapshot_type=snapshot_type.value,
+        payload=payload,
+        payload_sha256=payload_sha256,
+        idempotency_key=idempotency_key,
+        fetched_at=resolved_fetched_at.isoformat(),
+    )
 
 
 def parse_retry_after_seconds(value: str | None) -> int:
@@ -455,6 +593,106 @@ def import_match_list(
         start=start,
         retry_after_seconds=None,
         rate_limit_type=None,
+    )
+
+
+def import_match_detail_and_timeline(
+    *,
+    tenant_id: str,
+    user_id: str,
+    source_session_id: str,
+    riot_match_id: str,
+    platform_route: RiotPlatformRoute,
+    settings: ApiSettings | None = None,
+    transport: RiotAccountTransport | None = None,
+    timeout_seconds: float = 5.0,
+    fetched_at: datetime | None = None,
+) -> MatchDetailTimelineImportResult:
+    if not source_session_id.strip():
+        raise RiotApiError("source session id is required", status_code=422)
+    if not riot_match_id.strip():
+        raise RiotApiError("Riot match id is required", status_code=422)
+
+    resolved_settings = settings if settings is not None else ApiSettings()
+    riot_api_key = resolved_settings.riot_api_key
+    if riot_api_key is None or not riot_api_key.strip():
+        raise RiotApiError("Riot API key is not configured", status_code=503)
+
+    regional_route = REGIONAL_ROUTE_BY_PLATFORM[platform_route]
+    match_detail_url = build_match_v5_match_detail_url(
+        regional_route=regional_route,
+        riot_match_id=riot_match_id,
+    )
+    match_timeline_url = build_match_v5_match_timeline_url(
+        regional_route=regional_route,
+        riot_match_id=riot_match_id,
+    )
+    resolved_transport = transport if transport is not None else UrllibRiotAccountTransport()
+    headers = {"X-Riot-Token": riot_api_key.strip()}
+    detail_response = resolved_transport.get_json_response(
+        url=match_detail_url,
+        headers=headers,
+        timeout_seconds=timeout_seconds,
+    )
+    if detail_response.status_code >= 400:
+        raise RiotApiError(
+            "Riot match detail import failed",
+            status_code=detail_response.status_code,
+        )
+    detail_payload_object: object = detail_response.payload
+    if not isinstance(detail_payload_object, Mapping):
+        raise RiotApiError("Riot match detail import returned an invalid payload")
+
+    timeline_response = resolved_transport.get_json_response(
+        url=match_timeline_url,
+        headers=headers,
+        timeout_seconds=timeout_seconds,
+    )
+    if timeline_response.status_code >= 400:
+        raise RiotApiError(
+            "Riot match timeline import failed",
+            status_code=timeline_response.status_code,
+        )
+    timeline_payload_object: object = timeline_response.payload
+    if not isinstance(timeline_payload_object, Mapping):
+        raise RiotApiError("Riot match timeline import returned an invalid payload")
+
+    detail_payload = cast(Mapping[str, object], detail_payload_object)
+    timeline_payload = cast(Mapping[str, object], timeline_payload_object)
+    resolved_fetched_at = fetched_at if fetched_at is not None else datetime.now(UTC)
+    detail_snapshot = build_riot_raw_snapshot(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        source_session_id=source_session_id,
+        riot_match_id=riot_match_id,
+        platform_route=platform_route,
+        regional_route=regional_route,
+        snapshot_type=RiotRawSnapshotType.MATCH_DETAIL,
+        payload=detail_payload,
+        fetched_at=resolved_fetched_at,
+    )
+    timeline_snapshot = build_riot_raw_snapshot(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        source_session_id=source_session_id,
+        riot_match_id=riot_match_id,
+        platform_route=platform_route,
+        regional_route=regional_route,
+        snapshot_type=RiotRawSnapshotType.MATCH_TIMELINE,
+        payload=timeline_payload,
+        fetched_at=resolved_fetched_at,
+    )
+
+    return MatchDetailTimelineImportResult(
+        status="snapshots_stored",
+        riot_match_id=riot_match_id,
+        platform_route=platform_route.value,
+        regional_route=regional_route.value,
+        source_session_id=source_session_id,
+        match_detail_url=match_detail_url,
+        match_timeline_url=match_timeline_url,
+        match_detail_snapshot=detail_snapshot,
+        match_timeline_snapshot=timeline_snapshot,
     )
 
 
