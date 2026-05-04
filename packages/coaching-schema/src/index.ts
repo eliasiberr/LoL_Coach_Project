@@ -123,12 +123,23 @@ export const evidenceSourceTypes = [
   "derived_metric",
   "report_section",
   "vod_segment",
+  "vod_observation",
   "local_log_window",
   "mistake_pattern",
   "knowledge"
 ] as const;
 
 export type EvidenceSourceType = (typeof evidenceSourceTypes)[number];
+
+export const vodConfirmedPrimaryEvidenceSourceTypes = [
+  "vod_segment",
+  "vod_observation"
+] as const;
+
+export type VodConfirmedPrimaryEvidenceSourceType =
+  (typeof vodConfirmedPrimaryEvidenceSourceTypes)[number];
+
+export const vodConfirmedMinimumAlignmentConfidence = 0.8;
 
 export const playerVisibilityScopes = [
   "player_visible",
@@ -884,6 +895,10 @@ export interface EvidenceSpineValidationResult {
   errors: QualityCheck[];
 }
 
+export interface VodConfirmedClaimEvidenceValidationResult extends EvidenceSpineValidationResult {
+  effective_support_label: SupportLabel;
+}
+
 export function validateEvidenceSpineFinding(finding: CoachingFinding): EvidenceSpineValidationResult {
   const errors: QualityCheck[] = [];
 
@@ -1495,12 +1510,175 @@ export function validateClaimEvidenceRef(
   return errors;
 }
 
+export function validateVodConfirmedClaimEvidence(
+  finding: CoachingFinding,
+  claim: CoachingClaim,
+  evidenceItems: readonly EvidenceItem[]
+): VodConfirmedClaimEvidenceValidationResult {
+  const errors: QualityCheck[] = [];
+
+  if (claim.support_label !== "vod_confirmed") {
+    return {
+      ok: true,
+      errors,
+      effective_support_label: claim.support_label
+    };
+  }
+
+  if (!finding.claims.some((findingClaim) => findingClaim.id === claim.id)) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L3B-UT-028",
+        error_code: "vod_confirmed_claim_not_on_finding",
+        reason: "vod_confirmed claims must be canonical coaching_claims under coaching_findings.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  const primaryEvidenceRefs = claim.evidence_refs.filter(
+    (evidenceRef) => evidenceRef.ref_role === "primary"
+  );
+  if (primaryEvidenceRefs.length === 0) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L0-SEC-023",
+        error_code: "vod_confirmed_without_primary_evidence",
+        reason: "vod_confirmed claims require at least one primary VOD evidence item.",
+        blocked_resource: "claim_evidence_refs"
+      })
+    );
+  }
+
+  for (const evidenceRef of primaryEvidenceRefs) {
+    const evidence = evidenceItems.find((item) => item.id === evidenceRef.evidence_item_id);
+
+    if (evidence === undefined) {
+      errors.push(
+        createQualityCheck(finding, {
+          claim_id: claim.id,
+          evidence_item_id: evidenceRef.evidence_item_id,
+          check_id: "T-L0-SEC-023",
+          error_code: "vod_confirmed_primary_evidence_missing",
+          reason: "vod_confirmed primary evidence refs must resolve to durable evidence items.",
+          blocked_resource: "evidence_items"
+        })
+      );
+      continue;
+    }
+
+    errors.push(...validateResolvedVodConfirmedEvidence(finding, claim, evidenceRef, evidence));
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    effective_support_label: errors.length === 0 ? "vod_confirmed" : "limited_data"
+  };
+}
+
+function validateResolvedVodConfirmedEvidence(
+  finding: CoachingFinding,
+  claim: CoachingClaim,
+  evidenceRef: ClaimEvidenceRef,
+  evidence: EvidenceItem
+): QualityCheck[] {
+  const errors: QualityCheck[] = [];
+
+  if (!vodConfirmedEvidenceItemHasAllowedSourceType(evidence)) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidence.id,
+        check_id: "T-L0-SEC-023",
+        error_code: "vod_confirmed_invalid_source_type",
+        reason: "vod_confirmed primary evidence must use vod_segment or vod_observation source types.",
+        blocked_resource: "evidence_items"
+      })
+    );
+  }
+
+  if (
+    evidence.source_deleted_at !== null ||
+    !evidence.retrieval_allowed ||
+    !evidence.model_context_allowed
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidence.id,
+        check_id: "T-L0-SEC-023",
+        error_code: "vod_confirmed_source_deleted",
+        reason: "vod_confirmed primary evidence must come from a non-deleted source.",
+        blocked_resource: "evidence_items"
+      })
+    );
+  }
+
+  if (!renderedVodEvidenceHasIntegrityForVodConfirmed(evidence)) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidence.id,
+        check_id: "T-L3B-IT-038",
+        error_code: "vod_confirmed_render_integrity_too_low",
+        reason:
+          "Rendered replay VOD needs checksum, visible clip, and sufficient alignment confidence before it can support vod_confirmed.",
+        blocked_resource: "evidence_items"
+      })
+    );
+  }
+
+  if (evidenceRef.compatibility.player_pov_required && !evidenceScopeHasPlayerPov(evidence.evidence_scope)) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidence.id,
+        check_id: "T-L3B-CC-900",
+        error_code: "replay_world_vod_not_player_pov",
+        reason:
+          "Replay-world VOD cannot uphold vod_confirmed for camera, cursor, screen-attention, original UI, comms, or intent claims.",
+        blocked_resource: "claim_evidence_refs"
+      })
+    );
+  }
+
+  return errors;
+}
+
 export function claimHasPrimaryEvidenceOrLimitedDataException(claim: CoachingClaim): boolean {
   if (claim.evidence_refs.some((ref) => ref.ref_role === "primary")) {
     return true;
   }
 
   return claim.support_label === "limited_data" && claim.claim_role === "limitation";
+}
+
+export function vodConfirmedEvidenceItemHasAllowedSourceType(
+  evidence: EvidenceItem
+): evidence is EvidenceItem & { source_type: VodConfirmedPrimaryEvidenceSourceType } {
+  return vodConfirmedPrimaryEvidenceSourceTypes.includes(
+    evidence.source_type as VodConfirmedPrimaryEvidenceSourceType
+  );
+}
+
+export function renderedVodEvidenceHasIntegrityForVodConfirmed(evidence: EvidenceItem): boolean {
+  if (
+    evidence.evidence_scope !== "replay_world_vod" &&
+    evidence.evidence_scope !== "replay_player_fog_vod"
+  ) {
+    return true;
+  }
+
+  return (
+    typeof evidence.metadata.render_asset_sha256 === "string" &&
+    evidence.metadata.render_asset_sha256.trim() !== "" &&
+    evidence.metadata.visible_clip === true &&
+    typeof evidence.metadata.render_alignment_confidence === "number" &&
+    evidence.metadata.render_alignment_confidence >= vodConfirmedMinimumAlignmentConfidence
+  );
 }
 
 function createQualityCheck(

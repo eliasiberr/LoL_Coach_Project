@@ -10,17 +10,21 @@ import {
   coachCardQualityGateTestIdRegistry,
   coachingSchemaJsonSchemas,
   citationShapeContracts,
+  evidenceSourceTypes,
   evidenceScopeHasPlayerPov,
   futureLayerSchemaStubs,
   futureLayerSchemaStubKinds,
   isEvidenceBackedMajorFinding,
   l0ForbiddenFutureProductionTables,
   publicationQualityGateStages,
+  renderedVodEvidenceHasIntegrityForVodConfirmed,
   runPublicationQualityGateChain,
   supportLabels,
   validateEvidenceSpineFinding,
   validateFirstCoachCardQualityGate,
-  validateReportEnvelope
+  validateVodConfirmedClaimEvidence,
+  validateReportEnvelope,
+  vodConfirmedPrimaryEvidenceSourceTypes
 } from "../src";
 
 const primaryTimelineRef: ClaimEvidenceRef = {
@@ -73,6 +77,51 @@ const primaryTimelineEvidence: EvidenceItem = {
   source_deleted_at: null,
   metadata: { riot_match_id: "NA1_123" }
 };
+
+function primaryVodRef(overrides: Partial<ClaimEvidenceRef> = {}): ClaimEvidenceRef {
+  return {
+    ...primaryTimelineRef,
+    id: "claim-evidence-ref-vod",
+    evidence_item_id: "evidence-vod",
+    evidence_item_source_object_id: "source-object-vod",
+    evidence_scope: "replay_world_vod",
+    support_label: "vod_confirmed",
+    compatibility: {
+      compatible: true,
+      support_label: "vod_confirmed",
+      evidence_scope: "replay_world_vod",
+      player_pov_required: false,
+      player_pov_available: false,
+      reason: "Replay-rendered VOD confirms visible world-state positioning.",
+      limitations: ["Does not confirm original player camera attention."]
+    },
+    ...overrides
+  };
+}
+
+function vodEvidence(overrides: Partial<EvidenceItem> = {}): EvidenceItem {
+  return {
+    ...primaryTimelineEvidence,
+    id: "evidence-vod",
+    source_object_id: "source-object-vod",
+    evidence_scope: "replay_world_vod",
+    source_type: "vod_segment",
+    citation_label: "Rendered dragon setup clip",
+    summary: "Rendered replay VOD shows the reviewed visible world-state moment.",
+    source_uri: "s3://private/rendered-assets/dragon-setup.webm",
+    source_hash: "sha256:rendered-clip",
+    player_visibility: "world_visible",
+    camera_perspective: "replay_world_vod",
+    video_time_start_ms: 0,
+    video_time_end_ms: 35000,
+    metadata: {
+      render_asset_sha256: "sha256:rendered-asset",
+      render_alignment_confidence: 0.94,
+      visible_clip: true
+    },
+    ...overrides
+  };
+}
 
 function claim(overrides: Partial<CoachingClaim> = {}): CoachingClaim {
   return {
@@ -671,6 +720,178 @@ describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
     expect(
       coachCardQualityGateTestIdRegistry.every((entry) => entry.replacement_id === null)
     ).toBe(true);
+  });
+});
+
+describe("T-L0-SEC-023/T-L3B-UT-028/T-L3B-UT-029/T-L3B-IT-038/T-L3B-CC-900 VOD evidence compatibility", () => {
+  it("registers VOD observation source types for vod_confirmed primary evidence", () => {
+    expect(evidenceSourceTypes).toContain("vod_observation");
+    expect(vodConfirmedPrimaryEvidenceSourceTypes).toEqual(["vod_segment", "vod_observation"]);
+    expect(coachingSchemaJsonSchemas.evidenceItem.properties.source_type.enum).toContain(
+      "vod_observation"
+    );
+  });
+
+  it("upholds vod_confirmed only for canonical claims under coaching findings", () => {
+    const vodClaim = claim({
+      support_label: "vod_confirmed",
+      evidence_refs: [primaryVodRef()]
+    });
+    const vodFinding = finding({
+      claims: [vodClaim],
+      overall_support_label: "vod_confirmed",
+      primary_claim_id: vodClaim.id
+    });
+
+    const result = validateVodConfirmedClaimEvidence(vodFinding, vodClaim, [vodEvidence()]);
+
+    expect(result.ok).toBe(true);
+    expect(result.effective_support_label).toBe("vod_confirmed");
+  });
+
+  it("blocks vod_confirmed without primary VOD evidence from a non-deleted source", () => {
+    const badSourceTypeClaim = claim({
+      support_label: "vod_confirmed",
+      evidence_refs: [
+        primaryVodRef({
+          evidence_item_id: "evidence-1",
+          evidence_item_source_object_id: "source-object-1"
+        })
+      ]
+    });
+    const deletedVodClaim = claim({
+      id: "claim-deleted-vod",
+      support_label: "vod_confirmed",
+      evidence_refs: [
+        primaryVodRef({
+          id: "claim-evidence-ref-deleted-vod",
+          claim_id: "claim-deleted-vod",
+          source_deleted_at: "2026-05-04T12:00:00Z"
+        })
+      ]
+    });
+    const vodFinding = finding({
+      claims: [badSourceTypeClaim, deletedVodClaim],
+      overall_support_label: "vod_confirmed",
+      primary_claim_id: badSourceTypeClaim.id
+    });
+
+    const badSourceTypeResult = validateVodConfirmedClaimEvidence(
+      vodFinding,
+      badSourceTypeClaim,
+      [primaryTimelineEvidence]
+    );
+    const deletedResult = validateVodConfirmedClaimEvidence(vodFinding, deletedVodClaim, [
+      vodEvidence({
+        source_deleted_at: "2026-05-04T12:00:00Z",
+        retrieval_allowed: false
+      })
+    ]);
+
+    expect(badSourceTypeResult.ok).toBe(false);
+    expect(badSourceTypeResult.errors.map((error) => error.error_code)).toContain(
+      "vod_confirmed_invalid_source_type"
+    );
+    expect(deletedResult.ok).toBe(false);
+    expect(deletedResult.errors.map((error) => error.error_code)).toContain(
+      "vod_confirmed_source_deleted"
+    );
+  });
+
+  it("requires rendered replay VOD integrity before creating vod_confirmed evidence", () => {
+    const vodClaim = claim({
+      support_label: "vod_confirmed",
+      evidence_refs: [primaryVodRef()]
+    });
+    const vodFinding = finding({
+      claims: [vodClaim],
+      overall_support_label: "vod_confirmed",
+      primary_claim_id: vodClaim.id
+    });
+    const lowAlignmentEvidence = vodEvidence({
+      metadata: {
+        render_asset_sha256: "sha256:rendered-asset",
+        render_alignment_confidence: 0.62,
+        visible_clip: true
+      }
+    });
+
+    const result = validateVodConfirmedClaimEvidence(vodFinding, vodClaim, [
+      lowAlignmentEvidence
+    ]);
+
+    expect(renderedVodEvidenceHasIntegrityForVodConfirmed(lowAlignmentEvidence)).toBe(false);
+    expect(result.ok).toBe(false);
+    expect(result.errors[0]?.check_id).toBe("T-L3B-IT-038");
+    expect(result.errors[0]?.error_code).toBe("vod_confirmed_render_integrity_too_low");
+  });
+
+  it("downgrades replay-world VOD for player-POV-only claims and upholds uploaded player POV", () => {
+    const cameraClaim = claim({
+      support_label: "vod_confirmed",
+      claim_text: "The player failed to move camera before the fight.",
+      evidence_refs: [
+        primaryVodRef({
+          compatibility: {
+            compatible: false,
+            support_label: "vod_confirmed",
+            evidence_scope: "replay_world_vod",
+            player_pov_required: true,
+            player_pov_available: false,
+            reason: "Camera-awareness claims require uploaded player POV.",
+            limitations: ["Replay-world VOD does not show original camera attention."]
+          }
+        })
+      ]
+    });
+    const cameraFinding = finding({
+      claims: [cameraClaim],
+      overall_support_label: "vod_confirmed",
+      primary_claim_id: cameraClaim.id
+    });
+    const playerPovClaim = claim({
+      id: "claim-player-pov",
+      support_label: "vod_confirmed",
+      evidence_refs: [
+        primaryVodRef({
+          claim_id: "claim-player-pov",
+          evidence_scope: "uploaded_player_pov_vod",
+          compatibility: {
+            compatible: true,
+            support_label: "vod_confirmed",
+            evidence_scope: "uploaded_player_pov_vod",
+            player_pov_required: true,
+            player_pov_available: true,
+            reason: "Uploaded player POV shows original camera movement.",
+            limitations: []
+          }
+        })
+      ]
+    });
+    const playerPovFinding = finding({
+      claims: [playerPovClaim],
+      overall_support_label: "vod_confirmed",
+      primary_claim_id: playerPovClaim.id
+    });
+
+    const replayWorldResult = validateVodConfirmedClaimEvidence(cameraFinding, cameraClaim, [
+      vodEvidence()
+    ]);
+    const playerPovResult = validateVodConfirmedClaimEvidence(playerPovFinding, playerPovClaim, [
+      vodEvidence({
+        evidence_scope: "uploaded_player_pov_vod",
+        player_visibility: "player_visible",
+        camera_perspective: "uploaded_player_pov_vod",
+        metadata: {}
+      })
+    ]);
+
+    expect(replayWorldResult.ok).toBe(false);
+    expect(replayWorldResult.effective_support_label).toBe("limited_data");
+    expect(replayWorldResult.errors[0]?.check_id).toBe("T-L3B-CC-900");
+    expect(replayWorldResult.errors[0]?.error_code).toBe("replay_world_vod_not_player_pov");
+    expect(playerPovResult.ok).toBe(true);
+    expect(playerPovResult.effective_support_label).toBe("vod_confirmed");
   });
 });
 
