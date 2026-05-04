@@ -713,8 +713,19 @@ def normalize_queue_scope(queue_id: int) -> MatchQueueScope:
 
 
 def normalized_row_id(*parts: object) -> str:
-    raw_key = "|".join(str(part).strip() for part in parts)
+    raw_key = "|".join(_stable_row_id_part(part) for part in parts)
     return sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def _stable_row_id_part(part: object) -> str:
+    if isinstance(part, (Mapping, list, tuple)):
+        return json.dumps(
+            part,
+            ensure_ascii=True,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    return str(part).strip()
 
 
 def normalize_match_row(
@@ -1222,18 +1233,17 @@ def derive_l1_metrics_and_review_windows(
             "cs_at_15": cs_at_15,
             "cs_delta_10_to_15": None if cs_at_15 is None else cs_at_15 - cs_at_10,
         }
-        metrics.append(
-            _derived_metric_row(
-                tenant_id=tenant_id,
-                user_id=user_id,
-                match_row=match_row,
-                subject=user_match_subject,
-                metric_type="cs_phase",
-                window_start_ms=0,
-                window_end_ms=600_000,
-                value_json=cs_value,
-            )
+        metric = _derived_metric_row(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            match_row=match_row,
+            subject=user_match_subject,
+            metric_type="cs_phase",
+            window_start_ms=0,
+            window_end_ms=600_000,
+            value_json=cs_value,
         )
+        metrics.append(metric)
         evidence_items.append(
             _evidence_item_row(
                 tenant_id=tenant_id,
@@ -1244,7 +1254,7 @@ def derive_l1_metrics_and_review_windows(
                 evidence_type="derived_metric_window",
                 support_label="stat_inferred",
                 summary=f"Subject had {cs_at_10} CS at 10 minutes.",
-                payload=cs_value,
+                payload={**cs_value, "metric_id": metric.id, "metric_type": metric.metric_type},
             )
         )
         if cs_at_15 is not None and cs_at_15 - cs_at_10 < 10:
@@ -1293,18 +1303,17 @@ def derive_l1_metrics_and_review_windows(
             "objective_type": objective_type,
             "delta_ms": objective_timestamp - death_timestamp,
         }
-        metrics.append(
-            _derived_metric_row(
-                tenant_id=tenant_id,
-                user_id=user_id,
-                match_row=match_row,
-                subject=user_match_subject,
-                metric_type="death_before_objective",
-                window_start_ms=death_timestamp,
-                window_end_ms=objective_timestamp,
-                value_json=value,
-            )
+        metric = _derived_metric_row(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            match_row=match_row,
+            subject=user_match_subject,
+            metric_type="death_before_objective",
+            window_start_ms=death_timestamp,
+            window_end_ms=objective_timestamp,
+            value_json=value,
         )
+        metrics.append(metric)
         evidence = _evidence_item_row(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -1316,7 +1325,7 @@ def derive_l1_metrics_and_review_windows(
             summary=(
                 f"Subject died {objective_timestamp - death_timestamp}ms before {objective_type}."
             ),
-            payload=value,
+            payload={**value, "metric_id": metric.id, "metric_type": metric.metric_type},
         )
         evidence_items.append(evidence)
         start_ms, end_ms = _clamped_window(
@@ -1350,18 +1359,17 @@ def derive_l1_metrics_and_review_windows(
             "first_item_purchase_timestamp_ms": timestamp,
             "item_id": _event_int(first_item_event, "itemId"),
         }
-        metrics.append(
-            _derived_metric_row(
-                tenant_id=tenant_id,
-                user_id=user_id,
-                match_row=match_row,
-                subject=user_match_subject,
-                metric_type="item_timing",
-                window_start_ms=timestamp,
-                window_end_ms=timestamp,
-                value_json=value,
-            )
+        metric = _derived_metric_row(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            match_row=match_row,
+            subject=user_match_subject,
+            metric_type="item_timing",
+            window_start_ms=timestamp,
+            window_end_ms=timestamp,
+            value_json=value,
         )
+        metrics.append(metric)
         evidence_items.append(
             _evidence_item_row(
                 tenant_id=tenant_id,
@@ -1372,7 +1380,7 @@ def derive_l1_metrics_and_review_windows(
                 evidence_type="riot_timeline_event",
                 support_label="timeline_supported",
                 summary="Subject item purchase timing is available from the Riot timeline.",
-                payload=value,
+                payload={**value, "metric_id": metric.id, "metric_type": metric.metric_type},
             )
         )
 
@@ -1387,16 +1395,32 @@ def derive_l1_metrics_and_review_windows(
             "objective_participation_count": objective_participation_count,
             "tracked_objective_count": len(objective_events),
         }
-        metrics.append(
-            _derived_metric_row(
+        metric = _derived_metric_row(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            match_row=match_row,
+            subject=user_match_subject,
+            metric_type="objective_participation",
+            window_start_ms=None,
+            window_end_ms=None,
+            value_json=objective_value,
+        )
+        metrics.append(metric)
+        evidence_items.append(
+            _evidence_item_row(
                 tenant_id=tenant_id,
                 user_id=user_id,
                 match_row=match_row,
                 subject=user_match_subject,
-                metric_type="objective_participation",
-                window_start_ms=None,
-                window_end_ms=None,
-                value_json=objective_value,
+                source_object_id=source_object_id,
+                evidence_type="derived_metric_window",
+                support_label="stat_inferred",
+                summary="Timeline objective events summarize subject objective participation.",
+                payload={
+                    **objective_value,
+                    "metric_id": metric.id,
+                    "metric_type": metric.metric_type,
+                },
             )
         )
 
@@ -1438,18 +1462,17 @@ def derive_l1_metrics_and_review_windows(
                             "start_ms": prior_timestamp,
                             "end_ms": timestamp,
                         }
-                        metrics.append(
-                            _derived_metric_row(
-                                tenant_id=tenant_id,
-                                user_id=user_id,
-                                match_row=match_row,
-                                subject=user_match_subject,
-                                metric_type="unspent_gold_before_fight",
-                                window_start_ms=prior_timestamp,
-                                window_end_ms=timestamp,
-                                value_json=value,
-                            )
+                        metric = _derived_metric_row(
+                            tenant_id=tenant_id,
+                            user_id=user_id,
+                            match_row=match_row,
+                            subject=user_match_subject,
+                            metric_type="unspent_gold_before_fight",
+                            window_start_ms=prior_timestamp,
+                            window_end_ms=timestamp,
+                            value_json=value,
                         )
+                        metrics.append(metric)
                         evidence = _evidence_item_row(
                             tenant_id=tenant_id,
                             user_id=user_id,
@@ -1459,7 +1482,11 @@ def derive_l1_metrics_and_review_windows(
                             evidence_type="derived_metric_window",
                             support_label="stat_inferred",
                             summary="Timeline gold frames show a large negative team-gold swing.",
-                            payload=value,
+                            payload={
+                                **value,
+                                "metric_id": metric.id,
+                                "metric_type": metric.metric_type,
+                            },
                         )
                         evidence_items.append(evidence)
                         review_windows.append(

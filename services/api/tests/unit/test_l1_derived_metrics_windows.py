@@ -4,6 +4,7 @@ from app.riot import (
     RiotPlatformRoute,
     derive_l1_metrics_and_review_windows,
     normalize_match_detail_subject_rows,
+    normalized_row_id,
 )
 
 
@@ -140,6 +141,44 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         self.assertFalse(result.claims_generated)
         self.assertFalse(result.report_generation_started)
         self.assertEqual((), result.future_surfaces_enabled)
+
+    def test_metric_evidence_payloads_cite_derived_metric_rows__T_L1_UT_075(self) -> None:
+        normalized = normalize_match_detail_subject_rows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_detail_payload=match_detail_payload(),
+            platform_route=RiotPlatformRoute.NA1,
+            subject_puuid="subject-puuid",
+        )
+
+        result = derive_l1_metrics_and_review_windows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_row=normalized.match,
+            participants=normalized.participants,
+            user_match_subject=normalized.user_match_subject,
+            timeline_payload=timeline_payload(),
+            source_object_id="timeline-source-1",
+        )
+
+        metric_ids_by_type = {metric.metric_type: metric.id for metric in result.derived_metrics}
+        evidence_payloads_by_metric_type = {
+            str(evidence.payload.get("metric_type")): evidence.payload
+            for evidence in result.evidence_items
+            if evidence.payload.get("metric_type") is not None
+        }
+        self.assertEqual(set(metric_ids_by_type), set(evidence_payloads_by_metric_type))
+        for metric_type, metric_id in metric_ids_by_type.items():
+            self.assertEqual(
+                metric_id,
+                evidence_payloads_by_metric_type[metric_type].get("metric_id"),
+            )
+
+    def test_citation_ids_are_stable_for_mapping_payload_order__T_L1_UT_075(self) -> None:
+        self.assertEqual(
+            normalized_row_id("evidence-item", {"b": 2, "a": 1}),
+            normalized_row_id("evidence-item", {"a": 1, "b": 2}),
+        )
 
     def test_evidence_items_use_canonical_support_labels__T_L1_UT_073(self) -> None:
         normalized = normalize_match_detail_subject_rows(
