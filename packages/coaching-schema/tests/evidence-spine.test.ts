@@ -15,6 +15,8 @@ import {
   futureLayerSchemaStubKinds,
   isEvidenceBackedMajorFinding,
   l0ForbiddenFutureProductionTables,
+  publicationQualityGateStages,
+  runPublicationQualityGateChain,
   supportLabels,
   validateEvidenceSpineFinding,
   validateFirstCoachCardQualityGate,
@@ -655,7 +657,13 @@ describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
   it("keeps quality-gate test IDs append-only for the skeleton contract", () => {
     const testIds = coachCardQualityGateTestIdRegistry.map((entry) => entry.test_id);
 
-    expect(testIds).toEqual(["T-L0-UT-151", "T-L2-UT-274", "T-CC-IT-012", "T-CC-CT-900"]);
+    expect(testIds).toEqual([
+      "T-L0-UT-151",
+      "T-L2-UT-274",
+      "T-CC-IT-012",
+      "T-CC-CT-900",
+      ...publicationQualityGateStages.map((stage) => stage.test_id)
+    ]);
     expect(new Set(testIds).size).toBe(testIds.length);
     expect(coachCardQualityGateTestIdRegistry.every((entry) => entry.status === "active")).toBe(
       true
@@ -663,6 +671,99 @@ describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
     expect(
       coachCardQualityGateTestIdRegistry.every((entry) => entry.replacement_id === null)
     ).toBe(true);
+  });
+});
+
+describe("T-L2-CC-032..046 deterministic publication validator chain", () => {
+  it("runs publication quality gates in deterministic spec order", () => {
+    const result = runPublicationQualityGateChain(report());
+
+    expect(result.ok).toBe(true);
+    expect(result.publication_allowed).toBe(true);
+    expect(result.memory_allowed).toBe(true);
+    expect(result.chat_allowed).toBe(true);
+    expect(result.decisions.map((decision) => decision.gate_id)).toEqual([
+      "source_eligibility",
+      "evidence_normalization",
+      "candidate_claim_generation",
+      "model_structured_output",
+      "claim_evidence_compatibility",
+      "timestamp_alignment",
+      "role_rank_fit",
+      "actionability",
+      "positive_evidence",
+      "prioritization",
+      "final_prose",
+      "publication",
+      "memory_eligibility",
+      "chat_retrieval",
+      "chat_answer"
+    ]);
+    expect(result.decisions.map((decision) => decision.check.check_id)).toEqual([
+      "T-L2-CC-032",
+      "T-L2-CC-033",
+      "T-L2-CC-034",
+      "T-L2-CC-035",
+      "T-L2-CC-036",
+      "T-L2-CC-037",
+      "T-L2-CC-038",
+      "T-L2-CC-039",
+      "T-L2-CC-040",
+      "T-L2-CC-041",
+      "T-L2-CC-042",
+      "T-L2-CC-043",
+      "T-L2-CC-044",
+      "T-L2-CC-045",
+      "T-L2-CC-046"
+    ]);
+  });
+
+  it("records exactly one blocking check for each isolated gate violation", () => {
+    for (const stage of publicationQualityGateStages) {
+      const result = runPublicationQualityGateChain(report(), {
+        [stage.gate_id]: {
+          status: "blocked",
+          error_code: `${stage.gate_id}_fixture`,
+          reason: `Injected ${stage.gate_id} violation.`
+        }
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.publication_allowed).toBe(false);
+      expect(result.memory_allowed).toBe(false);
+      expect(result.chat_allowed).toBe(false);
+      expect(result.blocking_checks).toHaveLength(1);
+      expect(result.blocking_checks[0]?.check_id).toBe(stage.test_id);
+      expect(result.blocking_checks[0]?.error_code).toBe(`${stage.gate_id}_fixture`);
+      expect(result.blocking_checks[0]?.blocked_resource).toBe(stage.blocked_resource);
+    }
+  });
+
+  it("promotes first Coach Card quality failures into the publication gate", () => {
+    const result = runPublicationQualityGateChain(
+      report({
+        reviewed_moment: {
+          ...report().reviewed_moment,
+          coach_verdict: ""
+        }
+      })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.blocking_checks).toHaveLength(1);
+    expect(result.blocking_checks[0]?.check_id).toBe("T-L2-CC-043");
+    expect(result.blocking_checks[0]?.error_code).toBe("coach_card_missing_verdict");
+    expect(result.blocking_checks[0]?.blocked_resource).toBe("reviewed_moments");
+  });
+
+  it("keeps L2 quality-gate TDD ids registered as active owners", () => {
+    const registeredIds = new Set(
+      coachCardQualityGateTestIdRegistry.map((entry) => entry.test_id)
+    );
+
+    for (const stage of publicationQualityGateStages) {
+      expect(registeredIds.has(stage.test_id)).toBe(true);
+    }
   });
 });
 
