@@ -4,7 +4,7 @@ test("T-L0-E2E-900 layer 0 web shell avoids future surfaces", async ({ page }) =
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: /one painful match/i })).toBeVisible();
-  await expect(page.getByText("Reviewed moment", { exact: true })).toBeVisible();
+  await expect(page.getByText("Selected review window", { exact: true })).toBeVisible();
   await expect(page.getByText("Current Habit", { exact: true })).toBeVisible();
   await expect(page.getByText("Evidence Drawer", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Controls" })).toBeVisible();
@@ -17,4 +17,19 @@ test("T-L0-E2E-900 layer 0 web shell avoids future surfaces", async ({ page }) =
   await expect(page.getByText(/dashboard/i)).toHaveCount(0);
   await expect(page.getByText(/native capture/i)).toHaveCount(0);
   await expect(page.getByText(/full-game vod/i)).toHaveCount(0);
+});
+
+test("T-L0-CC-029 T-CC-CC-002 T-L0-UX-054 shows Riot boilerplate and one review window", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  await expect(page.locator('[data-ui="selected-review-window"]')).toHaveCount(1);
+  await expect(page.getByLabel("Selected review window")).toBeVisible();
+  await expect(page.getByLabel("Riot legal disclaimer")).toContainText(
+    "not endorsed by Riot Games"
+  );
+  await expect(page.getByLabel("Riot legal disclaimer")).toContainText(
+    "does not reflect Riot Games"
+  );
 });

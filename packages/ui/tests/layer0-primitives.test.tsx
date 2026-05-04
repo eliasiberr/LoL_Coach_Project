@@ -109,7 +109,9 @@ describe("T-L0-SEC-044 layer 0 UI primitives", () => {
     expect(privacyControls).not.toMatch(forbiddenFutureSurfaces);
     expect(privacyControls).not.toMatch(forbiddenSecretNames);
     expect(riotDisclaimer).toContain("riot-disclaimer");
+    expect(riotDisclaimer).toContain("Riot legal disclaimer");
     expect(riotDisclaimer).toContain("not endorsed by Riot Games");
+    expect(riotDisclaimer).toContain("does not reflect Riot Games");
     expect(riotDisclaimer).not.toMatch(forbiddenSecretNames);
   });
 });

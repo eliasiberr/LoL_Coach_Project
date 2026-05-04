@@ -92,10 +92,14 @@ export default function Home() {
           </div>
 
           <div className="review-stack" aria-label="Coach Card shell">
-            <article className="coach-card">
+            <article
+              aria-label="Selected review window"
+              className="coach-card"
+              data-ui="selected-review-window"
+            >
               <div className="moment">
                 <div>
-                  <SectionLabel className="eyebrow">Reviewed moment</SectionLabel>
+                  <SectionLabel className="eyebrow">Selected review window</SectionLabel>
                   <h2>Bot lane tempo break</h2>
                 </div>
                 <span className="timestamp">18:42</span>

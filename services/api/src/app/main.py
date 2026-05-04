@@ -88,6 +88,8 @@ def privacy_surfaces() -> dict[str, object]:
             "AI LoL Coach is not endorsed by Riot Games and does not reflect Riot Games "
             "or anyone officially involved in League of Legends."
         ),
+        "riot_disclaimer_visible": True,
+        "mvp_product_surfaces": ["web_home", "privacy_controls", "report_export_shell"],
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }

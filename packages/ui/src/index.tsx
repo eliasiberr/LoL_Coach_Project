@@ -132,7 +132,11 @@ export function PrivacyControlList({
 
 export function RiotDisclaimer({ className }: { className?: string }) {
   return (
-    <p className={className} data-ui="riot-disclaimer">
+    <p
+      aria-label="Riot legal disclaimer"
+      className={className}
+      data-ui="riot-disclaimer"
+    >
       AI LoL Coach is not endorsed by Riot Games and does not reflect Riot
       Games or anyone officially involved in League of Legends.
     </p>

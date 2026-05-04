@@ -19,7 +19,7 @@ def test_health_returns_safe_status__T_L0_IT_901() -> None:
         raise AssertionError("health payload leaked Supabase service key name")
 
 
-def test_privacy_surfaces_return_l0_shells_and_disclaimer__T_L0_SEC_048_T_L0_CC_029() -> None:
+def test_privacy_surfaces_return_l0_shells_and_disclaimer__T_L0_CC_029_T_CC_CC_002() -> None:
     response = TestClient(app).get("/privacy/surfaces")
 
     assert response.status_code == 200  # nosec B101
@@ -27,6 +27,14 @@ def test_privacy_surfaces_return_l0_shells_and_disclaimer__T_L0_SEC_048_T_L0_CC_
     assert payload["layer"] == "L0"  # nosec B101
     assert payload["forbidden_surfaces_enabled"] == []  # nosec B101
     assert "not endorsed by Riot Games" in payload["riot_disclaimer"]  # nosec B101
+    assert "does not reflect Riot Games" in payload["riot_disclaimer"]  # nosec B101
+    if payload["riot_disclaimer_visible"] is not True:
+        raise AssertionError("Riot legal boilerplate must be visible in MVP product surfaces")
+    assert payload["mvp_product_surfaces"] == [  # nosec B101
+        "web_home",
+        "privacy_controls",
+        "report_export_shell",
+    ]
     assert {control["id"] for control in payload["controls"]} == {  # nosec B101
         "delete_reviewed_sources",
         "request_report_export",
