@@ -217,6 +217,103 @@ def test_eligible_match_picker_returns_compact_l1_picks__T_L1_UT_076() -> None:
         raise AssertionError("eligible match picker must report no secret exposure")
 
 
+def test_l1_vertical_import_smoke__T_L1_E2E_001_T_L1_UX_016() -> None:
+    client = TestClient(app)
+    scope_headers = {"x-tenant-id": "tenant-1", "x-user-id": "user-1"}
+
+    normalized_response = client.post(
+        "/riot/normalized-match-subjects",
+        headers=scope_headers,
+        json={
+            "match_detail_payload": match_detail_payload(match_id="NA1_vertical"),
+            "platform_route": "na1",
+            "subject_puuid": "subject-puuid",
+            "verification_level": "manual_preview",
+            "manual_lookup_session_id": "manual-vertical-1",
+        },
+    )
+    normalized_payload = normalized_response.json()
+
+    if normalized_response.status_code != 202:
+        raise AssertionError("L1 vertical smoke must normalize a scoped ranked ADC match")
+    if normalized_payload["match"]["queue_scope"] != "ranked_solo_duo":
+        raise AssertionError("L1 vertical smoke must preserve ranked queue scope")
+    if normalized_payload["user_match_subject"]["subject_scope"] != "manual_preview_target":
+        raise AssertionError("L1 vertical smoke must keep manual preview subject scope")
+    if normalized_payload["user_match_subject"]["durable_features_allowed"] is not False:
+        raise AssertionError("L1 vertical smoke must not unlock durable manual-preview features")
+    if normalized_payload["future_surfaces_enabled"] != []:
+        raise AssertionError("L1 vertical smoke normalization must not enable future surfaces")
+
+    derived_response = client.post(
+        "/riot/derived-review-windows",
+        headers=scope_headers,
+        json={
+            "match_detail_payload": match_detail_payload(match_id="NA1_vertical"),
+            "timeline_payload": timeline_payload(),
+            "platform_route": "na1",
+            "subject_puuid": "subject-puuid",
+            "verification_level": "manual_preview",
+            "manual_lookup_session_id": "manual-vertical-1",
+            "source_object_id": "timeline-source-vertical",
+        },
+    )
+    derived_payload = derived_response.json()
+
+    if derived_response.status_code != 202:
+        raise AssertionError("L1 vertical smoke must derive review windows")
+    window_types = {window["window_type"] for window in derived_payload["review_windows"]}
+    if "death_before_objective" not in window_types:
+        raise AssertionError("L1 vertical smoke must identify death-before-objective windows")
+    if "objective_setup" not in window_types:
+        raise AssertionError("L1 vertical smoke must identify objective setup windows")
+    if derived_payload["claims_generated"] is not False:
+        raise AssertionError("L1 vertical smoke must not generate claims during derivation")
+    if derived_payload["report_generation_started"] is not False:
+        raise AssertionError("L1 vertical smoke must not start report generation")
+    if derived_payload["future_surfaces_enabled"] != []:
+        raise AssertionError("L1 vertical smoke derivation must not enable future surfaces")
+
+    pick_response = client.post(
+        "/riot/eligible-match-picks",
+        headers=scope_headers,
+        json={
+            "limit": 1,
+            "candidates": [
+                {
+                    "match_detail_payload": match_detail_payload(match_id="NA1_vertical"),
+                    "timeline_payload": timeline_payload(),
+                    "platform_route": "na1",
+                    "subject_puuid": "subject-puuid",
+                    "verification_level": "manual_preview",
+                    "manual_lookup_session_id": "manual-vertical-1",
+                    "source_object_id": "timeline-source-vertical",
+                }
+            ],
+        },
+    )
+    pick_payload = pick_response.json()
+
+    if pick_response.status_code != 202:
+        raise AssertionError("L1 vertical smoke must pick compact eligible matches")
+    if len(pick_payload["eligible_matches"]) != 1:
+        raise AssertionError("L1 vertical smoke must return one eligible ranked ADC pick")
+    if pick_payload["eligible_matches"][0]["riot_match_id"] != "NA1_vertical":
+        raise AssertionError("L1 vertical smoke picked the wrong match")
+    if pick_payload["eligible_matches"][0]["primary_window_type"] != "death_before_objective":
+        raise AssertionError("L1 vertical smoke must carry the decisive reviewed window")
+    if pick_payload["filter_decisions"][0]["reason_code"] != "eligible_ranked_adc":
+        raise AssertionError("L1 vertical smoke must expose ranked ADC filter acceptance")
+    if pick_payload["claims_generated"] is not False:
+        raise AssertionError("L1 vertical smoke must not generate claims during picking")
+    if pick_payload["report_generation_started"] is not False:
+        raise AssertionError("L1 vertical smoke must not start report generation")
+    if pick_payload["future_surfaces_enabled"] != []:
+        raise AssertionError("L1 vertical smoke pick step must not enable future surfaces")
+    if pick_payload["secrets_exposed"] is not False:
+        raise AssertionError("L1 vertical smoke must report no secret exposure")
+
+
 def test_eligible_match_picker_rejects_non_adc_subject__T_L1_UT_077() -> None:
     response = TestClient(app).post(
         "/riot/eligible-match-picks",

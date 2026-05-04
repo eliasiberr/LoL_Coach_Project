@@ -8,6 +8,7 @@ from app.riot import (
     RiotPlatformRoute,
     RiotRegionalRoute,
     build_manual_lookup_preview,
+    l1_import_qa_gate,
     l1_riot_readiness,
 )
 from app.settings import ApiSettings
@@ -144,6 +145,70 @@ def test_l1_riot_readiness_endpoint_does_not_leak_secrets__T_L1_CC_006() -> None
         raise AssertionError("manual lookup readiness must be labeled as preview-only")
     if "RIOT_API_KEY" in response.text:
         raise AssertionError("readiness endpoint leaked Riot secret env var name")
+
+
+def test_l1_import_qa_gate_names_required_vertical_gates__T_L1_E2E_001() -> None:
+    payload = l1_import_qa_gate()
+    required_gate_ids = cast(tuple[str, ...], payload["required_gate_ids"])
+
+    expected_gate_ids = (
+        "T-L1-UX-016",
+        "T-L1-E2E-001",
+        "T-L1-CC-010",
+        "T-L1-CC-011",
+        "T-L1-CC-012",
+        "T-L1-CC-013",
+        "T-L1-CC-014",
+        "T-L1-CC-015",
+        "T-L1-CC-016",
+        "T-L1-CC-017",
+        "T-L1-CC-018",
+        "T-L1-CC-019",
+        "T-L1-UT-078",
+        "T-L1-PERF-001",
+        "T-L1-PERF-002",
+        "T-L1-PERF-003",
+    )
+
+    if payload["status"] != "ready_for_import_qa":
+        raise AssertionError("L1 import QA gate must expose readiness for QA")
+    if payload["post_game_only"] is not True:
+        raise AssertionError("L1 import QA gate must stay post-game only")
+    for gate_id in expected_gate_ids:
+        if gate_id not in required_gate_ids:
+            raise AssertionError(f"L1 import QA gate is missing {gate_id}")
+    hard_blocks = cast(dict[str, str], payload["hard_blocks"])
+    if hard_blocks["live_coaching"] != "blocked_before_model_or_report_generation":
+        raise AssertionError("L1 import QA must block live coaching before generation")
+    if hard_blocks["client_side_riot_keys"] != "backend_settings_only":
+        raise AssertionError("L1 import QA must keep Riot keys backend-only")
+    if hard_blocks["manual_preview_durable_features"] != "manual_preview_not_durable":
+        raise AssertionError("L1 import QA must block manual-preview durable features")
+    if hard_blocks["replay_world_player_pov"] != "replay_world_vod_not_player_pov":
+        raise AssertionError("L1 import QA must preserve replay-world/player-POV boundary")
+    if payload["claims_generated"] is not False:
+        raise AssertionError("L1 import QA must not generate coaching claims")
+    if payload["report_generation_started"] is not False:
+        raise AssertionError("L1 import QA must not start report generation")
+    if payload["future_surfaces_enabled"] != ():
+        raise AssertionError("L1 import QA must not enable future surfaces")
+
+
+def test_l1_riot_readiness_endpoint_exposes_import_qa_gate__T_L1_E2E_001() -> None:
+    response = TestClient(app).get("/riot/readiness")
+
+    if response.status_code != 200:
+        raise AssertionError("readiness endpoint must respond successfully")
+    payload = response.json()
+    import_qa_gate = payload["import_qa_gate"]
+    if import_qa_gate["status"] != "ready_for_import_qa":
+        raise AssertionError("readiness endpoint must expose L1 import QA status")
+    if "T-L1-E2E-001" not in import_qa_gate["required_gate_ids"]:
+        raise AssertionError("readiness import QA gate must include the vertical E2E gate")
+    if import_qa_gate["future_surfaces_enabled"] != []:
+        raise AssertionError("readiness import QA gate must not enable future surfaces")
+    if import_qa_gate["performance_contract"]["retry_after_header_respected"] is not True:
+        raise AssertionError("readiness import QA gate must expose Riot retry contract")
 
 
 def test_manual_lookup_preview_endpoint_requires_tenant_scope__T_L1_SEC_010() -> None:

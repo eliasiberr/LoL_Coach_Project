@@ -101,6 +101,26 @@ QUEUE_SCOPE_BY_QUEUE_ID: dict[int, MatchQueueScope] = {
     440: MatchQueueScope.RANKED_FLEX,
 }
 
+L1_COMPLIANCE_GATE_IDS: tuple[str, ...] = (
+    "T-L1-CC-010",
+    "T-L1-CC-011",
+    "T-L1-CC-012",
+    "T-L1-CC-013",
+    "T-L1-CC-014",
+    "T-L1-CC-015",
+    "T-L1-CC-016",
+    "T-L1-CC-017",
+    "T-L1-CC-018",
+    "T-L1-CC-019",
+    "T-L1-UT-078",
+)
+
+L1_PERFORMANCE_GATE_IDS: tuple[str, ...] = (
+    "T-L1-PERF-001",
+    "T-L1-PERF-002",
+    "T-L1-PERF-003",
+)
+
 
 class RiotApiError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
@@ -2442,5 +2462,47 @@ def l1_riot_readiness(settings: ApiSettings | None = None) -> dict[str, object]:
             ),
             "replay_world_player_pov_reason_code": "replay_world_vod_not_player_pov",
         },
+        "import_qa_gate": l1_import_qa_gate(),
+        "future_surfaces_enabled": (),
+    }
+
+
+def l1_import_qa_gate() -> dict[str, object]:
+    return {
+        "layer": "L1",
+        "status": "ready_for_import_qa",
+        "post_game_only": True,
+        "vertical_goal": "import ranked matches and identify ranked ADC review windows",
+        "required_gate_ids": (
+            "T-L1-UX-016",
+            "T-L1-E2E-001",
+            *L1_COMPLIANCE_GATE_IDS,
+            *L1_PERFORMANCE_GATE_IDS,
+        ),
+        "compliance_gate_ids": L1_COMPLIANCE_GATE_IDS,
+        "performance_gate_ids": L1_PERFORMANCE_GATE_IDS,
+        "hard_blocks": {
+            "live_coaching": "blocked_before_model_or_report_generation",
+            "client_side_riot_keys": "backend_settings_only",
+            "cross_tenant_candidates": "service_layer_403",
+            "deleted_source_retrieval": "source_lifecycle_synchronous_disablement",
+            "manual_preview_durable_features": "manual_preview_not_durable",
+            "active_match_generation": "active_match_lockout",
+            "unsupported_evidence_spine": "no_l1_claim_publication",
+            "legacy_support_labels": "canonical_labels_only",
+            "quality_gate_publication": "no_l1_publication_surface",
+            "replay_world_player_pov": "replay_world_vod_not_player_pov",
+        },
+        "performance_contract": {
+            "match_list_count_min": 1,
+            "match_list_count_max": 100,
+            "retry_after_header_respected": True,
+            "rate_limit_types_preserved": True,
+            "idempotency_scope": "tenant_user_puuid_route_start_count_queue",
+            "ranked_adc_filter_before_selection": True,
+            "candidate_selector_order": "deterministic_weighted",
+        },
+        "claims_generated": False,
+        "report_generation_started": False,
         "future_surfaces_enabled": (),
     }

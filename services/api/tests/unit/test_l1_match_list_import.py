@@ -176,3 +176,36 @@ class TestL1MatchListImport(unittest.TestCase):
             )
 
         self.assertIsNone(transport.url)
+
+    def test_match_list_import_rejects_unbounded_requests_before_http__T_L1_PERF_003(
+        self,
+    ) -> None:
+        transport = RecordingMatchListTransport(
+            RiotJsonResponse(status_code=200, headers={}, payload=[])
+        )
+
+        with self.assertRaises(RiotApiError):
+            import_match_list(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                puuid="puuid-1",
+                platform_route=RiotPlatformRoute.NA1,
+                settings=ApiSettings(riot_api_key=configured_marker()),
+                transport=transport,
+                count=101,
+            )
+
+        self.assertIsNone(transport.url)
+
+        with self.assertRaises(RiotApiError):
+            import_match_list(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                puuid="puuid-1",
+                platform_route=RiotPlatformRoute.NA1,
+                settings=ApiSettings(riot_api_key=configured_marker()),
+                transport=transport,
+                start=-1,
+            )
+
+        self.assertIsNone(transport.url)
