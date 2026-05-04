@@ -39,6 +39,27 @@ REPLAY_ASSET_TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     "deleted": frozenset(),
 }
 
+VOD_ASSET_TERMINAL_STATES: Final[frozenset[str]] = frozenset(
+    {"upload_expired", "invalid_file", "probe_failed", "deleted"}
+)
+
+VOD_ANALYSIS_JOB_TERMINAL_STATES: Final[frozenset[str]] = frozenset(
+    {
+        "completed_partial",
+        "limited_data",
+        "needs_more_context",
+        "failed_retryable",
+        "failed_final",
+        "cancel_requested",
+        "cancelled",
+        "source_deleted",
+    }
+)
+
+VOD_SEGMENT_TERMINAL_STATES: Final[frozenset[str]] = frozenset(
+    {"skipped_budget", "skipped_duplicate", "failed_retryable", "failed_final"}
+)
+
 
 @dataclass(frozen=True, slots=True)
 class ReplayAssetTransition:

@@ -58,7 +58,6 @@ LAYER_SCHEMA_OBJECTS: Mapping[str, frozenset[str]] = {
             "vod_analysis_jobs",
             "vod_assets",
             "vod_segments",
-            "vod_upload_sessions",
         }
     ),
     "L3B": frozenset(
