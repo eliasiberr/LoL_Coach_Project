@@ -10,6 +10,7 @@ from app.riot import (
     derive_l1_metrics_and_review_windows,
     generate_timeline_candidate_claims,
     normalize_match_detail_subject_rows,
+    select_candidate_review_windows,
     validate_timeline_candidate_claims,
 )
 
@@ -168,6 +169,51 @@ class TestL2TimelineCandidateClaims(unittest.TestCase):
         claim_roles = {claim.claim_role for claim in first_result.candidate_claims}
         self.assertIn("primary_improvement", claim_roles)
         self.assertIn("positive_behavior", claim_roles)
+
+    def test_candidate_claims_include_one_major_improvement__T_L2_UT_343(self) -> None:
+        result = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        )
+        primary_improvements = [
+            claim for claim in result.candidate_claims if claim.claim_role == "primary_improvement"
+        ]
+        secondary_primary_like_claims = [
+            claim
+            for claim in result.candidate_claims
+            if claim.claim_role != "primary_improvement"
+            and claim.claim_type in {claim.claim_type for claim in primary_improvements}
+        ]
+
+        self.assertEqual(1, len(primary_improvements))
+        self.assertEqual((), tuple(secondary_primary_like_claims))
+        self.assertIsNotNone(primary_improvements[0].repeatable_cue)
+        self.assertEqual("draft", primary_improvements[0].publication_status)
+        self.assertFalse(result.model_synthesis_started)
+        self.assertFalse(result.coach_card_published)
+        self.assertFalse(result.report_generation_started)
+
+    def test_primary_claim_references_selected_reviewed_moment__T_L2_CT_010(self) -> None:
+        candidate = derived_candidate()
+        selected_windows = select_candidate_review_windows(candidate.derived_result.review_windows)
+        result = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=candidate,
+        )
+        primary_claim = next(
+            claim for claim in result.candidate_claims if claim.claim_role == "primary_improvement"
+        )
+        selected_window = selected_windows[0]
+
+        self.assertEqual(selected_window.id, primary_claim.review_window_id)
+        self.assertEqual(candidate.match.riot_match_id, primary_claim.riot_match_id)
+        self.assertEqual(candidate.user_match_subject.id, primary_claim.user_match_subject_id)
+        self.assertEqual("candidate", selected_window.status)
+        self.assertIsNotNone(selected_window.primary_evidence_item_id)
+        self.assertLess(selected_window.start_ms, selected_window.end_ms)
+        self.assertTrue(selected_window.selection_reason)
 
     def test_candidate_claims_keep_evidence_spine_and_limits__T_L2_CT_012(self) -> None:
         result = generate_timeline_candidate_claims(
