@@ -4304,6 +4304,8 @@ def validate_timeline_report_schema(
             errors.append("data_receipt_input_digest_mismatch")
 
     coach_card = payload.get("coach_card")
+    coach_card_primary_habit: Mapping[str, object] | None = None
+    coach_card_primary_improvement: Mapping[str, object] | None = None
     if not isinstance(coach_card, Mapping):
         errors.append("missing_coach_card")
     else:
@@ -4311,13 +4313,30 @@ def validate_timeline_report_schema(
         for section in ("coach_verdict", "primary_improvement", "positive_behavior"):
             if section not in coach_card_mapping:
                 errors.append(f"missing_{section}")
+        primary_improvement = coach_card_mapping.get("primary_improvement")
+        if isinstance(primary_improvement, Mapping):
+            coach_card_primary_improvement = cast(Mapping[str, object], primary_improvement)
         primary_next_game_habit = coach_card_mapping.get("primary_next_game_habit")
         if not isinstance(primary_next_game_habit, Mapping):
             errors.append("missing_primary_next_game_habit")
         else:
-            habit_mapping = cast(Mapping[str, object], primary_next_game_habit)
-            if habit_mapping.get("source_claim_id") not in report.claim_ids:
-                errors.append("primary_habit_claim_mismatch")
+            coach_card_primary_habit = cast(Mapping[str, object], primary_next_game_habit)
+
+    report_primary_habit = payload.get("primary_next_game_habit")
+    if not isinstance(report_primary_habit, Mapping):
+        errors.append("missing_report_primary_next_game_habit")
+    else:
+        report_primary_habit_mapping = cast(Mapping[str, object], report_primary_habit)
+        errors.extend(
+            _validate_primary_next_game_habit_mapping(
+                report=report,
+                habit=report_primary_habit_mapping,
+                coach_card_primary_habit=coach_card_primary_habit,
+                coach_card_primary_improvement=coach_card_primary_improvement,
+            )
+        )
+    if payload.get("primary_next_game_habits") not in (None, (), []):
+        errors.append("multiple_primary_next_game_habits")
 
     reviewed_moment = payload.get("reviewed_moment")
     reviewed_moment_schema_valid = False
@@ -4395,6 +4414,41 @@ def validate_timeline_review_window_schema(
         errors=tuple(errors),
         review_window_schema_version=review_window.schema_version,
     )
+
+
+def _validate_primary_next_game_habit_mapping(
+    *,
+    report: PlayerMatchReportRow,
+    habit: Mapping[str, object],
+    coach_card_primary_habit: Mapping[str, object] | None,
+    coach_card_primary_improvement: Mapping[str, object] | None,
+) -> tuple[str, ...]:
+    errors: list[str] = []
+    habit_id = habit.get("id")
+    if not isinstance(habit_id, str) or not habit_id.strip():
+        errors.append("primary_habit_missing_id")
+    source_claim_id = habit.get("source_claim_id")
+    if source_claim_id not in report.claim_ids:
+        errors.append("primary_habit_claim_mismatch")
+    primary_claim_id = (
+        coach_card_primary_improvement.get("claim_id")
+        if coach_card_primary_improvement is not None
+        else None
+    )
+    if source_claim_id != primary_claim_id:
+        errors.append("primary_habit_not_tied_to_primary_improvement")
+    habit_text = habit.get("habit_text")
+    if not isinstance(habit_text, str) or not habit_text.strip():
+        errors.append("primary_habit_missing_text")
+    if habit.get("attempt_window_count") != 3:
+        errors.append("primary_habit_attempt_window_mismatch")
+    if habit.get("memory_written") is not False:
+        errors.append("primary_habit_memory_written")
+    if coach_card_primary_habit is None:
+        errors.append("coach_card_primary_habit_missing")
+    elif dict(coach_card_primary_habit) != dict(habit):
+        errors.append("primary_habit_payload_mismatch")
+    return tuple(errors)
 
 
 def _validate_reviewed_moment_mapping(
