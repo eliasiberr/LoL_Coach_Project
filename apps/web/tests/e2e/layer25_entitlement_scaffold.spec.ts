@@ -6,7 +6,7 @@ const forbiddenVisibleCopy = [
   /paywall/i,
   /stripe/i,
   /billing/i,
-  /VOD credits/i
+  /buy VOD credits/i
 ];
 
 const forbiddenFutureSurfaces = [
@@ -14,7 +14,6 @@ const forbiddenFutureSurfaces = [
   '[data-ui="locked-preview"]',
   '[data-ui="locked-section-preview"]',
   '[data-ui="billing-placeholder"]',
-  '[data-ui="review-unit-message"]',
   '[data-ui="layer25b-packaging"]',
   '[data-ui="layer35-packaging"]',
   '[data-ui="vod-credit-ledger"]'
@@ -41,14 +40,42 @@ test("T-L2.5-UT-014 T-L2.5-E2E-001 internal entitlement scaffold keeps the usefu
     "layer_2_5_internal_entitlement_scaffold"
   );
   await expect(pageShell).toHaveAttribute("data-free-coach-card", "available");
-  await expect(pageShell).toHaveAttribute("data-core-depth", "flagged_internal_only");
+  await expect(pageShell).toHaveAttribute("data-core-depth", "internal_only");
   await expect(pageShell).toHaveAttribute(
     "data-vod-depth",
     "disabled_until_real_render_states"
   );
   await expect(pageShell).toHaveAttribute("data-billing-enforcement", "not_started");
   await expect(pageShell).toHaveAttribute("data-review-unit-ledger", "not_started");
+  await expect(pageShell).toHaveAttribute("data-review-unit-state", "private_beta_placeholder");
+  await expect(pageShell).toHaveAttribute("data-provisional-review-units", "1");
   await expect(pageShell).toHaveAttribute("data-visible-upgrade-prompt", "false");
+});
+
+test("T-L2.5-UX-018 T-L2.5-UX-027 provisional review units stay private-beta placeholders", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const reviewUnitMessage = page.locator('[data-ui="provisional-review-unit-message"]');
+
+  await expect(reviewUnitMessage).toBeVisible();
+  await expect(reviewUnitMessage).toHaveAttribute("data-review-unit-state", "private_beta_placeholder");
+  await expect(reviewUnitMessage).toHaveAttribute("data-provisional-review-units", "1");
+  await expect(reviewUnitMessage).toHaveAttribute(
+    "data-review-unit-consumption",
+    "not_charged_or_consumed"
+  );
+  await expect(reviewUnitMessage).toHaveAttribute(
+    "data-future-credit-mapping",
+    "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
+  );
+  await expect(reviewUnitMessage).toContainText("Private beta review unit");
+  await expect(reviewUnitMessage).toContainText("not charged or consumed");
+
+  await expect(
+    page.getByText(/checkout|subscribe|payment|stripe|billing|pricing|buy VOD/i)
+  ).toHaveCount(0);
 });
 
 test("T-L2.5-UX-019 visible upgrade prompts wait for a useful Coach Card and real VOD states", async ({

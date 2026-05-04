@@ -56,6 +56,8 @@ test("T-L2.5-UX-015 T-L2.5-UX-023 Current Habit page carries the report-embedded
 
   await expect(pageShell).toBeVisible();
   await expect(pageShell).toHaveAttribute("data-pattern-memory", "not_started");
+  await expect(pageShell).toHaveAttribute("data-review-unit-state", "private_beta_placeholder");
+  await expect(pageShell).toHaveAttribute("data-provisional-review-units", "1");
   await expect(habitShell).toHaveAttribute(
     "data-habit-source",
     "report_embedded_primary_habit"
@@ -77,6 +79,13 @@ test("T-L2.5-UX-015 T-L2.5-UX-023 Current Habit page carries the report-embedded
   );
   await expect(page.locator('[data-ui="last-reviewed-coach-card"]')).toContainText(
     "Bot lane tempo break at 18:42"
+  );
+  await expect(page.locator('[data-ui="provisional-review-unit-message"]')).toContainText(
+    "not charged or consumed"
+  );
+  await expect(page.locator('[data-ui="provisional-review-unit-message"]')).toHaveAttribute(
+    "data-future-credit-mapping",
+    "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
   );
 
   for (const copy of forbiddenFutureCopy) {

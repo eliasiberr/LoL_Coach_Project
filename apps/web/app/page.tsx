@@ -47,12 +47,15 @@ const coachCardReport = {
 const entitlementScaffold = {
   surface: "layer_2_5_internal_entitlement_scaffold",
   freeCoachCard: "available",
-  coreDepth: "flagged_internal_only",
+  coreDepth: "internal_only",
   vodDepth: "disabled_until_real_render_states",
   billingEnforcement: "not_started",
   visibleUpgradePrompt: false,
   layer25bPackagingVisible: false,
-  reviewUnitLedger: "not_started"
+  reviewUnitLedger: "not_started",
+  reviewUnitState: "private_beta_placeholder",
+  reviewUnitRequired: 1,
+  futureCreditMapping: "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
 } as const;
 
 export default function Home() {
@@ -132,8 +135,11 @@ export default function Home() {
         data-core-depth={entitlementScaffold.coreDepth}
         data-entitlement-surface={entitlementScaffold.surface}
         data-free-coach-card={entitlementScaffold.freeCoachCard}
+        data-future-credit-mapping={entitlementScaffold.futureCreditMapping}
         data-layer25b-packaging-visible={String(entitlementScaffold.layer25bPackagingVisible)}
+        data-provisional-review-units={String(entitlementScaffold.reviewUnitRequired)}
         data-review-unit-ledger={entitlementScaffold.reviewUnitLedger}
+        data-review-unit-state={entitlementScaffold.reviewUnitState}
         data-ui="coach-card-page"
         data-visible-upgrade-prompt={String(entitlementScaffold.visibleUpgradePrompt)}
         data-vod-depth={entitlementScaffold.vodDepth}
@@ -221,6 +227,23 @@ export default function Home() {
             <a className="secondary-action" data-ui="current-habit-page-link" href="/current-habit">
               Open Current Habit
             </a>
+          </section>
+
+          <section
+            aria-labelledby="review-unit-title"
+            className="habit-panel"
+            data-future-credit-mapping={entitlementScaffold.futureCreditMapping}
+            data-provisional-review-units={String(entitlementScaffold.reviewUnitRequired)}
+            data-review-unit-consumption="not_charged_or_consumed"
+            data-review-unit-state={entitlementScaffold.reviewUnitState}
+            data-ui="provisional-review-unit-message"
+          >
+            <h2 id="review-unit-title">Private beta review unit</h2>
+            <p>
+              One provisional review unit is reserved as an internal placeholder
+              for future selected-window VOD review. It is not charged or consumed
+              by this timeline Coach Card.
+            </p>
           </section>
         </section>
 

@@ -14,6 +14,12 @@ const currentHabit = {
   positive: "You protected the slow push before leaving lane."
 };
 
+const provisionalReviewUnit = {
+  state: "private_beta_placeholder",
+  requiredUnits: 1,
+  futureCreditMapping: "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
+} as const;
+
 export default function CurrentHabitPage() {
   return (
     <div className="shell">
@@ -32,6 +38,8 @@ export default function CurrentHabitPage() {
         aria-label="Current Habit page"
         className="main current-habit-main"
         data-pattern-memory="not_started"
+        data-provisional-review-units={String(provisionalReviewUnit.requiredUnits)}
+        data-review-unit-state={provisionalReviewUnit.state}
         data-ui="current-habit-page"
       >
         <section className="current-habit-hero" data-ui="current-habit-answer">
@@ -86,6 +94,23 @@ export default function CurrentHabitPage() {
           <h2 id="last-review-title">{currentHabit.reviewedMoment}</h2>
           <p>{currentHabit.why}</p>
           <p className="positive">{currentHabit.positive}</p>
+        </section>
+
+        <section
+          aria-labelledby="review-unit-title"
+          className="habit-panel"
+          data-future-credit-mapping={provisionalReviewUnit.futureCreditMapping}
+          data-provisional-review-units={String(provisionalReviewUnit.requiredUnits)}
+          data-review-unit-consumption="not_charged_or_consumed"
+          data-review-unit-state={provisionalReviewUnit.state}
+          data-ui="provisional-review-unit-message"
+        >
+          <SectionLabel className="eyebrow">Private beta</SectionLabel>
+          <h2 id="review-unit-title">Review unit placeholder</h2>
+          <p>
+            One provisional review unit is tracked for future selected-window VOD review.
+            It is not charged or consumed by this timeline Coach Card.
+          </p>
         </section>
       </main>
     </div>

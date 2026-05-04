@@ -12,6 +12,8 @@ from sqlalchemy import create_engine, inspect
 from app.entitlements import (
     FUTURE_PAID_USAGE_EVENT_TYPES,
     create_report_entitlement_snapshot,
+    layer_2_5_feature_flags,
+    provisional_review_unit_message,
     record_usage_event,
 )
 
@@ -41,6 +43,50 @@ def tuple_constant(migration: MigrationNamespace, name: str) -> tuple[str, ...]:
 
 
 class TestLayer25Entitlements(unittest.TestCase):
+    def test_internal_feature_flags_for_free_core_and_vod_depth__T_L2_5_UT_017(
+        self,
+    ) -> None:
+        flags = {flag.key: flag for flag in layer_2_5_feature_flags()}
+
+        self.assertEqual(flags["free_depth"].state, "available")
+        self.assertTrue(flags["free_depth"].visible_to_player)
+        self.assertEqual(flags["core_depth"].state, "internal_only")
+        self.assertFalse(flags["core_depth"].visible_to_player)
+        self.assertEqual(flags["vod_depth"].state, "disabled_until_real_render_states")
+        self.assertFalse(flags["vod_depth"].visible_to_player)
+
+        with self.assertRaises(ValueError):
+            type(flags["vod_depth"])(
+                key="vod_depth",
+                state="available",
+                visible_to_player=False,
+                rationale="too early",
+            )
+
+    def test_provisional_review_unit_message_maps_to_future_credit_without_enforcement(
+        self,
+    ) -> None:
+        message = provisional_review_unit_message(required_units=1)
+
+        self.assertEqual(1, message.required_units)
+        self.assertEqual("private_beta_placeholder", message.state)
+        self.assertIn("not charged or consumed", message.user_message)
+        self.assertEqual(
+            "one_review_unit_can_map_to_one_future_selected_window_vod_credit",
+            message.future_credit_mapping,
+        )
+        self.assertFalse(message.consumes_real_credit)
+        self.assertFalse(message.paid_enforcement_active)
+
+        with self.assertRaises(ValueError):
+            type(message)(
+                required_units=1,
+                state="private_beta_placeholder",
+                user_message="invalid",
+                future_credit_mapping="future_mapping",
+                consumes_real_credit=True,
+            )
+
     def test_report_entitlement_snapshot_model__T_L2_5_UT_015_and_020(self) -> None:
         snapshot = create_report_entitlement_snapshot(
             id="snapshot-1",
