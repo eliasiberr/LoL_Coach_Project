@@ -3238,6 +3238,7 @@ def validate_timeline_candidate_claims(
                     user_id=user_id,
                     claim_id=claim.id,
                     check_id="T-L2-CC-029",
+                    gate_class="evidence_normalization",
                     error_code="invalid_support_label",
                     reason="Candidate claims must use canonical support labels.",
                 )
@@ -3250,6 +3251,7 @@ def validate_timeline_candidate_claims(
                     user_id=user_id,
                     claim_id=claim.id,
                     check_id="T-L2-CC-029",
+                    gate_class="evidence_normalization",
                     error_code="legacy_support_label",
                     reason="Legacy support labels are rejected before candidate persistence.",
                 )
@@ -3262,6 +3264,7 @@ def validate_timeline_candidate_claims(
                     user_id=user_id,
                     claim_id=claim.id,
                     check_id="T-L2-CC-031",
+                    gate_class="evidence_normalization",
                     error_code="timeline_claim_cannot_be_vod_confirmed",
                     reason="Timeline-only candidate claims cannot be labeled vod_confirmed.",
                 )
@@ -3274,6 +3277,7 @@ def validate_timeline_candidate_claims(
                     user_id=user_id,
                     claim_id=claim.id,
                     check_id="T-L2-CC-031",
+                    gate_class="evidence_normalization",
                     error_code="timeline_candidate_requires_vod",
                     reason="VOD-required claims must wait for compatible VOD evidence.",
                 )

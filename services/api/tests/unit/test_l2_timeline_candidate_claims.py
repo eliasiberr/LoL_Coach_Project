@@ -9,6 +9,7 @@ from app.riot import (
     TimelineCandidateClaim,
     derive_l1_metrics_and_review_windows,
     generate_timeline_candidate_claims,
+    l2_timeline_source_claim_compatibility_matrix,
     normalize_match_detail_subject_rows,
     select_candidate_review_windows,
     validate_timeline_candidate_claims,
@@ -239,6 +240,52 @@ class TestL2TimelineCandidateClaims(unittest.TestCase):
         self.assertIn("Timeline data cannot prove", primary_claim.unknown[0])
         self.assertEqual("draft", primary_claim.publication_status)
 
+    def test_timeline_source_claim_compatibility_matrix__T_L2_UT_342(self) -> None:
+        decisions = l2_timeline_source_claim_compatibility_matrix()
+        by_family = {decision.claim_family: decision for decision in decisions}
+
+        self.assertTrue(by_family["objective_timing"].compatible)
+        self.assertEqual(
+            "timeline_supported",
+            by_family["objective_timing"].requested_support_label,
+        )
+        self.assertTrue(by_family["adc_win_condition"].compatible)
+        self.assertEqual("knowledge_based", by_family["adc_win_condition"].requested_support_label)
+        self.assertFalse(by_family["wave_state"].compatible)
+        self.assertTrue(by_family["wave_state"].requires_vod)
+        self.assertEqual("limited_data", by_family["wave_state"].downgraded_support_label)
+        self.assertFalse(by_family["camera_awareness"].compatible)
+        self.assertTrue(by_family["camera_awareness"].requires_player_pov)
+        self.assertFalse(by_family["vod_confirmed_claim"].compatible)
+        self.assertEqual(
+            "timeline_supported",
+            by_family["vod_confirmed_claim"].downgraded_support_label,
+        )
+
+    def test_claim_level_support_and_confidence_labels__T_L2_UT_345(self) -> None:
+        result = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        )
+        allowed_labels = {
+            "timeline_supported",
+            "stat_inferred",
+            "knowledge_based",
+            "limited_data",
+            "vod_confirmed",
+            "local_log_supported",
+        }
+
+        self.assertTrue(result.candidate_claims)
+        for claim in result.candidate_claims:
+            self.assertIn(claim.support_label, allowed_labels)
+            self.assertGreaterEqual(claim.confidence, 0.0)
+            self.assertLessEqual(claim.confidence, 1.0)
+            self.assertTrue(claim.confidence_reason)
+            for evidence_ref in claim.evidence_refs:
+                self.assertIn(evidence_ref.support_label, allowed_labels)
+
     def test_positive_behavior_claim_section__T_L2_UT_344(self) -> None:
         result = generate_timeline_candidate_claims(
             tenant_id="tenant-1",
@@ -343,6 +390,33 @@ class TestL2TimelineCandidateClaims(unittest.TestCase):
         self.assertEqual("blocked", check.status)
         self.assertTrue(check.blocking)
         self.assertEqual("candidate_claim_evidence_disabled", check.error_code)
+        self.assertFalse(check.downstream_publication_allowed)
+        self.assertFalse(check.downstream_memory_allowed)
+        self.assertFalse(check.downstream_chat_allowed)
+
+    def test_evidence_normalization_gate_blocks_downstream_surfaces__T_L2_CC_033(
+        self,
+    ) -> None:
+        valid_claim = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        ).candidate_claims[0]
+        invalid_claim = replace(valid_claim, support_label="unsupported_label")
+
+        validation = validate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            claims=(invalid_claim,),
+        )
+
+        self.assertFalse(validation.ok)
+        self.assertEqual(1, len(validation.quality_checks))
+        check = validation.quality_checks[0]
+        self.assertEqual("evidence_normalization", check.gate_class)
+        self.assertEqual("blocked", check.status)
+        self.assertTrue(check.blocking)
+        self.assertEqual("invalid_support_label", check.error_code)
         self.assertFalse(check.downstream_publication_allowed)
         self.assertFalse(check.downstream_memory_allowed)
         self.assertFalse(check.downstream_chat_allowed)
