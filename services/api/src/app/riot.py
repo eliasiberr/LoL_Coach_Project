@@ -6,6 +6,7 @@ from enum import StrEnum
 from hashlib import sha256
 from http.client import HTTPException as HttpClientException
 from http.client import HTTPSConnection
+from time import perf_counter
 from typing import Protocol, cast
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -747,6 +748,140 @@ class TimelineCandidateClaimGenerationResult:
     model_synthesis_started: bool = False
     coach_card_published: bool = False
     report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimEvidenceRefRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    finding_id: str
+    claim_id: str
+    evidence_item_id: str
+    evidence_item_source_object_id: str | None
+    ref_role: str
+    evidence_scope: str
+    support_label: str
+    retrieval_allowed: bool
+    source_deleted_at: str | None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class CoachingClaimRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    finding_id: str
+    source_candidate_claim_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    review_window_id: str
+    claim_role: str
+    claim_type: str
+    claim_text: str
+    support_label: str
+    confidence: float
+    confidence_reason: str
+    known: tuple[str, ...]
+    inferred: tuple[str, ...]
+    unknown: tuple[str, ...]
+    evidence_ref_ids: tuple[str, ...]
+    data_limitations: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class CoachingFindingRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    review_window_id: str
+    finding_type: str
+    title: str
+    summary: str
+    primary_claim_id: str
+    positive_claim_id: str
+    claim_ids: tuple[str, ...]
+    claim_evidence_ref_ids: tuple[str, ...]
+    support_label: str
+    confidence: float
+    known: tuple[str, ...]
+    inferred: tuple[str, ...]
+    unknown: tuple[str, ...]
+    source_deleted_at: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineCoachCardQualityAttempt:
+    id: str
+    tenant_id: str
+    user_id: str
+    attempt_number: int
+    gate_class: str
+    status: str
+    quality_check_ids: tuple[str, ...]
+    retry_action: str
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerMatchReportRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    primary_finding_id: str
+    finding_ids: tuple[str, ...]
+    claim_ids: tuple[str, ...]
+    claim_evidence_ref_ids: tuple[str, ...]
+    quality_check_ids: tuple[str, ...]
+    report_payload: Mapping[str, object]
+    publication_status: str
+    quality_status: str
+    generator_version: str
+    memory_written: bool = False
+    chat_enabled: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineCoachCardSynthesisResult:
+    status: str
+    coaching_findings: tuple[CoachingFindingRow, ...]
+    coaching_claims: tuple[CoachingClaimRow, ...]
+    claim_evidence_refs: tuple[ClaimEvidenceRefRow, ...]
+    player_match_report: PlayerMatchReportRow | None
+    quality_checks: tuple[TimelineCandidateClaimQualityCheck, ...]
+    quality_attempts: tuple[TimelineCoachCardQualityAttempt, ...]
+    positive_behavior_status: str
+    retry_actions: tuple[str, ...]
+    generation_latency_ms: float
+    post_game_only: bool = True
+    model_synthesis_started: bool = False
+    coach_card_published: bool = False
+    report_generation_started: bool = True
+    memory_written: bool = False
+    chat_enabled: bool = False
     future_surfaces_enabled: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
@@ -3211,6 +3346,189 @@ def generate_timeline_candidate_claims(
     )
 
 
+def synthesize_timeline_coach_card_report(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+    candidate_claims: tuple[TimelineCandidateClaim, ...] | None = None,
+) -> TimelineCoachCardSynthesisResult:
+    started_at = perf_counter()
+    _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+    retry_actions: list[str] = []
+    claims = candidate_claims
+    if claims is None:
+        generated_result = generate_timeline_candidate_claims(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            candidate=candidate,
+        )
+        claims = generated_result.candidate_claims
+        if generated_result.quality_checks:
+            return _blocked_timeline_coach_card_result(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                checks=generated_result.quality_checks,
+                positive_behavior_status="not_evaluated",
+                retry_actions=tuple(retry_actions),
+                started_at=started_at,
+            )
+    else:
+        retry_claims, retry_action = _timeline_claims_with_positive_retry(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            candidate=candidate,
+            candidate_claims=claims,
+        )
+        claims = retry_claims
+        if retry_action is not None:
+            retry_actions.append(retry_action)
+
+    validation = validate_timeline_candidate_claims(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        claims=claims,
+    )
+    if not validation.ok:
+        retry_actions.append(_quality_retry_action(validation.quality_checks))
+        return _blocked_timeline_coach_card_result(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            checks=validation.quality_checks,
+            positive_behavior_status="not_evaluated",
+            retry_actions=tuple(retry_actions),
+            started_at=started_at,
+        )
+
+    primary_claims = tuple(claim for claim in claims if claim.claim_role == "primary_improvement")
+    positive_claims = tuple(claim for claim in claims if claim.claim_role == "positive_behavior")
+    publication_checks: list[TimelineCandidateClaimQualityCheck] = []
+    if len(primary_claims) != 1:
+        publication_checks.append(
+            _timeline_claim_quality_check(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                check_id="T-L2-IT-905",
+                gate_class="publication_constraints",
+                error_code="coach_card_requires_one_major_improvement",
+                reason="Timeline Coach Cards must publish exactly one major improvement.",
+            )
+        )
+    if not positive_claims:
+        publication_checks.append(
+            _timeline_claim_quality_check(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                check_id="T-L2-IT-901",
+                gate_class="positive_evidence",
+                error_code="positive_behavior_limited_data",
+                reason=(
+                    "No evidenced same-match positive behavior was available; the card stays "
+                    "limited_data rather than inventing praise."
+                ),
+            )
+        )
+    if publication_checks:
+        if not positive_claims:
+            retry_actions.append("search_same_match_positive")
+        return _blocked_timeline_coach_card_result(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            checks=tuple(publication_checks),
+            positive_behavior_status="limited_data" if not positive_claims else "blocked",
+            retry_actions=tuple(dict.fromkeys(retry_actions)),
+            started_at=started_at,
+        )
+
+    primary_claim = primary_claims[0]
+    positive_claim = positive_claims[0]
+    finding_id = normalized_row_id(
+        "coaching-finding",
+        candidate.user_match_subject.id,
+        primary_claim.id,
+        positive_claim.id,
+    )
+    coaching_claims: list[CoachingClaimRow] = []
+    claim_evidence_refs: list[ClaimEvidenceRefRow] = []
+    for claim in (primary_claim, positive_claim):
+        claim_row_id = normalized_row_id("coaching-claim", finding_id, claim.id)
+        evidence_ref_rows = tuple(
+            _claim_evidence_ref_row(
+                finding_id=finding_id,
+                claim_id=claim_row_id,
+                evidence_ref=evidence_ref,
+            )
+            for evidence_ref in claim.evidence_refs
+        )
+        claim_evidence_refs.extend(evidence_ref_rows)
+        coaching_claims.append(
+            CoachingClaimRow(
+                id=claim_row_id,
+                tenant_id=claim.tenant_id,
+                user_id=claim.user_id,
+                finding_id=finding_id,
+                source_candidate_claim_id=claim.id,
+                riot_match_id=claim.riot_match_id,
+                user_match_subject_id=claim.user_match_subject_id,
+                review_window_id=claim.review_window_id,
+                claim_role=claim.claim_role,
+                claim_type=claim.claim_type,
+                claim_text=claim.claim_text,
+                support_label=claim.support_label,
+                confidence=claim.confidence,
+                confidence_reason=claim.confidence_reason,
+                known=claim.known,
+                inferred=claim.inferred,
+                unknown=claim.unknown,
+                evidence_ref_ids=tuple(ref.id for ref in evidence_ref_rows),
+                data_limitations=claim.data_limitations,
+            )
+        )
+
+    primary_claim_row = coaching_claims[0]
+    positive_claim_row = coaching_claims[1]
+    finding = CoachingFindingRow(
+        id=finding_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        riot_match_id=primary_claim.riot_match_id,
+        user_match_subject_id=primary_claim.user_match_subject_id,
+        review_window_id=primary_claim.review_window_id,
+        finding_type="timeline_coach_card",
+        title="Reviewed Moment Coach Card",
+        summary=primary_claim.claim_text,
+        primary_claim_id=primary_claim_row.id,
+        positive_claim_id=positive_claim_row.id,
+        claim_ids=tuple(claim.id for claim in coaching_claims),
+        claim_evidence_ref_ids=tuple(ref.id for ref in claim_evidence_refs),
+        support_label=primary_claim.support_label,
+        confidence=min(primary_claim.confidence, positive_claim.confidence),
+        known=primary_claim.known + positive_claim.known,
+        inferred=primary_claim.inferred + positive_claim.inferred,
+        unknown=tuple(dict.fromkeys(primary_claim.unknown + positive_claim.unknown)),
+    )
+    report = _timeline_player_match_report(
+        candidate=candidate,
+        finding=finding,
+        primary_claim=primary_claim_row,
+        positive_claim=positive_claim_row,
+        claim_evidence_refs=tuple(claim_evidence_refs),
+    )
+    return TimelineCoachCardSynthesisResult(
+        status="coach_card_published",
+        coaching_findings=(finding,),
+        coaching_claims=tuple(coaching_claims),
+        claim_evidence_refs=tuple(claim_evidence_refs),
+        player_match_report=report,
+        quality_checks=(),
+        quality_attempts=(),
+        positive_behavior_status="evidenced",
+        retry_actions=tuple(dict.fromkeys(retry_actions)),
+        generation_latency_ms=_elapsed_ms(started_at),
+        coach_card_published=True,
+    )
+
+
 def validate_timeline_candidate_claims(
     *,
     tenant_id: str,
@@ -3364,6 +3682,232 @@ def validate_timeline_candidate_claims(
                 )
 
     return TimelineCandidateClaimValidationResult(ok=not checks, quality_checks=tuple(checks))
+
+
+def _timeline_claims_with_positive_retry(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+    candidate_claims: tuple[TimelineCandidateClaim, ...],
+) -> tuple[tuple[TimelineCandidateClaim, ...], str | None]:
+    if any(claim.claim_role == "positive_behavior" for claim in candidate_claims):
+        return candidate_claims, None
+    generated_result = generate_timeline_candidate_claims(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        candidate=candidate,
+    )
+    positive_claim = next(
+        (
+            claim
+            for claim in generated_result.candidate_claims
+            if claim.claim_role == "positive_behavior"
+        ),
+        None,
+    )
+    if positive_claim is None:
+        return candidate_claims, "search_same_match_positive"
+    return candidate_claims + (positive_claim,), "search_same_match_positive"
+
+
+def _blocked_timeline_coach_card_result(
+    *,
+    tenant_id: str,
+    user_id: str,
+    checks: tuple[TimelineCandidateClaimQualityCheck, ...],
+    positive_behavior_status: str,
+    retry_actions: tuple[str, ...],
+    started_at: float,
+) -> TimelineCoachCardSynthesisResult:
+    return TimelineCoachCardSynthesisResult(
+        status="coach_card_blocked",
+        coaching_findings=(),
+        coaching_claims=(),
+        claim_evidence_refs=(),
+        player_match_report=None,
+        quality_checks=checks,
+        quality_attempts=_timeline_quality_attempts(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            checks=checks,
+            retry_actions=retry_actions,
+        ),
+        positive_behavior_status=positive_behavior_status,
+        retry_actions=tuple(dict.fromkeys(retry_actions)),
+        generation_latency_ms=_elapsed_ms(started_at),
+        coach_card_published=False,
+    )
+
+
+def _timeline_quality_attempts(
+    *,
+    tenant_id: str,
+    user_id: str,
+    checks: tuple[TimelineCandidateClaimQualityCheck, ...],
+    retry_actions: tuple[str, ...],
+) -> tuple[TimelineCoachCardQualityAttempt, ...]:
+    quality_check_ids = tuple(check.id for check in checks)
+    first_gate = checks[0].gate_class if checks else "unknown"
+    first_action = retry_actions[0] if retry_actions else "none"
+    attempts = [
+        TimelineCoachCardQualityAttempt(
+            id=normalized_row_id("timeline-coach-card-quality-attempt", tenant_id, user_id, 1),
+            tenant_id=tenant_id,
+            user_id=user_id,
+            attempt_number=1,
+            gate_class=first_gate,
+            status="blocked",
+            quality_check_ids=quality_check_ids,
+            retry_action=first_action,
+        )
+    ]
+    if first_action != "none":
+        attempts.append(
+            TimelineCoachCardQualityAttempt(
+                id=normalized_row_id("timeline-coach-card-quality-attempt", tenant_id, user_id, 2),
+                tenant_id=tenant_id,
+                user_id=user_id,
+                attempt_number=2,
+                gate_class=first_gate,
+                status="blocked_after_retry",
+                quality_check_ids=quality_check_ids,
+                retry_action=first_action,
+            )
+        )
+    return tuple(attempts)
+
+
+def _quality_retry_action(checks: tuple[TimelineCandidateClaimQualityCheck, ...]) -> str:
+    if any(
+        check.error_code
+        in {"candidate_claim_without_primary_evidence", "candidate_claim_evidence_disabled"}
+        for check in checks
+    ):
+        return "attach_missing_evidence_refs"
+    if any(check.error_code == "positive_behavior_limited_data" for check in checks):
+        return "search_same_match_positive"
+    return "none"
+
+
+def _claim_evidence_ref_row(
+    *,
+    finding_id: str,
+    claim_id: str,
+    evidence_ref: TimelineCandidateClaimEvidenceRef,
+) -> ClaimEvidenceRefRow:
+    return ClaimEvidenceRefRow(
+        id=normalized_row_id(
+            "claim-evidence-ref", finding_id, claim_id, evidence_ref.evidence_item_id
+        ),
+        tenant_id=evidence_ref.tenant_id,
+        user_id=evidence_ref.user_id,
+        finding_id=finding_id,
+        claim_id=claim_id,
+        evidence_item_id=evidence_ref.evidence_item_id,
+        evidence_item_source_object_id=evidence_ref.evidence_item_source_object_id,
+        ref_role=evidence_ref.ref_role,
+        evidence_scope=evidence_ref.evidence_scope,
+        support_label=evidence_ref.support_label,
+        retrieval_allowed=evidence_ref.retrieval_allowed,
+        source_deleted_at=evidence_ref.source_deleted_at,
+    )
+
+
+def _timeline_player_match_report(
+    *,
+    candidate: DerivedMatchCandidate,
+    finding: CoachingFindingRow,
+    primary_claim: CoachingClaimRow,
+    positive_claim: CoachingClaimRow,
+    claim_evidence_refs: tuple[ClaimEvidenceRefRow, ...],
+) -> PlayerMatchReportRow:
+    habit = {
+        "id": normalized_row_id("primary-next-game-habit", finding.id, primary_claim.id),
+        "source_claim_id": primary_claim.id,
+        "habit_text": (
+            "Before the next comparable objective timer, choose reset/fight timing that "
+            "keeps you available."
+        ),
+        "attempt_window_count": 3,
+        "memory_written": False,
+    }
+    payload: dict[str, object] = {
+        "report_schema_version": "l2.timeline-coach-card.v1",
+        "finding_schema_version": "l2.coaching-finding.v1",
+        "evidence_schema_version": "l2.evidence-ref.v1",
+        "generator_version": "timeline-coach-card-deterministic.v1",
+        "primary_finding_id": finding.id,
+        "finding_ids": [finding.id],
+        "claim_ids": list(finding.claim_ids),
+        "claim_evidence_ref_ids": list(finding.claim_evidence_ref_ids),
+        "reviewed_moment": {
+            "review_window_id": finding.review_window_id,
+            "riot_match_id": finding.riot_match_id,
+            "source": "riot_timeline",
+        },
+        "coach_card": {
+            "coach_verdict": primary_claim.claim_text,
+            "primary_improvement": {
+                "finding_id": finding.id,
+                "claim_id": primary_claim.id,
+                "support_label": primary_claim.support_label,
+                "confidence": primary_claim.confidence,
+                "evidence_ref_ids": list(primary_claim.evidence_ref_ids),
+            },
+            "positive_behavior": {
+                "finding_id": finding.id,
+                "claim_id": positive_claim.id,
+                "support_label": positive_claim.support_label,
+                "confidence": positive_claim.confidence,
+                "evidence_ref_ids": list(positive_claim.evidence_ref_ids),
+            },
+            "primary_next_game_habit": habit,
+            "known": list(finding.known),
+            "inferred": list(finding.inferred),
+            "unknown": list(finding.unknown),
+        },
+        "data_receipt": {
+            "evidence_used": [ref.evidence_item_id for ref in claim_evidence_refs],
+            "evidence_missing": ["uploaded_player_pov_vod"],
+            "limitations": list(finding.unknown),
+            "source_object_ids": sorted(
+                {
+                    ref.evidence_item_source_object_id
+                    for ref in claim_evidence_refs
+                    if ref.evidence_item_source_object_id is not None
+                }
+            ),
+            "input_digest": candidate.derived_result.derived_metrics[0].input_digest
+            if candidate.derived_result.derived_metrics
+            else "",
+        },
+        "primary_next_game_habit": habit,
+        "positive_behavior_status": "evidenced",
+        "quality_status": "passed",
+        "publication_status": "published",
+        "future_surfaces_enabled": [],
+    }
+    return PlayerMatchReportRow(
+        id=normalized_row_id("player-match-report", candidate.user_match_subject.id, finding.id),
+        tenant_id=finding.tenant_id,
+        user_id=finding.user_id,
+        riot_match_id=finding.riot_match_id,
+        user_match_subject_id=finding.user_match_subject_id,
+        primary_finding_id=finding.id,
+        finding_ids=(finding.id,),
+        claim_ids=finding.claim_ids,
+        claim_evidence_ref_ids=finding.claim_evidence_ref_ids,
+        quality_check_ids=(),
+        report_payload=payload,
+        publication_status="published",
+        quality_status="passed",
+        generator_version="timeline-coach-card-deterministic.v1",
+    )
+
+
+def _elapsed_ms(started_at: float) -> float:
+    return round((perf_counter() - started_at) * 1000, 3)
 
 
 def _timeline_primary_improvement_claim(
