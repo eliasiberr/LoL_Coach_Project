@@ -67,6 +67,22 @@ class TestLayerIsolation(unittest.TestCase):
         self.assertIn("practice_habits", forbidden)
         self.assertIn("full_history_chat_messages", forbidden)
 
+    def test_l2_5_boundary_includes_entitlements_and_excludes_future_paid_surfaces(
+        self,
+    ) -> None:
+        expected = expected_schema_objects_through("L2.5")
+        forbidden = forbidden_schema_objects_for_layer("L2.5")
+
+        self.assertIn("subscription_entitlements", expected)
+        self.assertIn("usage_events", expected)
+        self.assertIn("report_entitlement_snapshots", expected)
+        self.assertIn("vod_assets", forbidden)
+        self.assertIn("replay_render_jobs", forbidden)
+        self.assertIn("practice_habits", forbidden)
+        self.assertIn("stripe_subscriptions", forbidden)
+        self.assertIn("vod_credit_ledger", forbidden)
+        self.assertIn("full_history_chat_messages", forbidden)
+
     def test_l5_boundary_allows_billing_but_never_future_live_or_native_surfaces(self) -> None:
         expected = expected_schema_objects_through("L5")
         forbidden = forbidden_schema_objects_for_layer("L5")
