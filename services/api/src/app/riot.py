@@ -1,5 +1,5 @@
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -3434,6 +3434,7 @@ def synthesize_timeline_coach_card_report(
     user_id: str,
     candidate: DerivedMatchCandidate,
     candidate_claims: tuple[TimelineCandidateClaim, ...] | None = None,
+    model_report_payload: Mapping[str, object] | None = None,
 ) -> TimelineCoachCardSynthesisResult:
     started_at = perf_counter()
     _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
@@ -3537,6 +3538,25 @@ def synthesize_timeline_coach_card_report(
             retry_actions=tuple(dict.fromkeys(retry_actions)),
             started_at=started_at,
         )
+
+    if model_report_payload is not None:
+        model_fact_validation = validate_timeline_model_output_facts(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            candidate=candidate,
+            claims=claims,
+            model_output=model_report_payload,
+        )
+        if not model_fact_validation.ok:
+            retry_actions.append(_quality_retry_action(model_fact_validation.quality_checks))
+            return _blocked_timeline_coach_card_result(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                checks=model_fact_validation.quality_checks,
+                positive_behavior_status="not_evaluated",
+                retry_actions=tuple(retry_actions),
+                started_at=started_at,
+            )
 
     primary_claim = primary_claims[0]
     positive_claim = positive_claims[0]
@@ -3828,6 +3848,113 @@ def validate_timeline_candidate_claims(
     return TimelineCandidateClaimValidationResult(ok=not checks, quality_checks=tuple(checks))
 
 
+def validate_timeline_model_output_facts(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+    claims: tuple[TimelineCandidateClaim, ...],
+    model_output: Mapping[str, object],
+) -> TimelineCandidateClaimValidationResult:
+    _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+    authorized_text = _timeline_authorized_fact_text(candidate=candidate, claims=claims)
+    authorized_terms = _timeline_fact_terms(authorized_text)
+    output_terms = _timeline_fact_terms(_flatten_model_output_text(model_output))
+    uncited_terms = tuple(sorted(term for term in output_terms if term not in authorized_terms))
+    if not uncited_terms:
+        return TimelineCandidateClaimValidationResult(ok=True, quality_checks=())
+
+    reason = (
+        "Model output introduced uncited facts not present in candidate claims or evidence items: "
+        f"{', '.join(uncited_terms)}."
+    )
+    check = _timeline_claim_quality_check(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        check_id="T-L2-UT-350",
+        gate_class="model_structured_output",
+        error_code="model_output_uncited_fact",
+        reason=reason,
+    )
+    return TimelineCandidateClaimValidationResult(ok=False, quality_checks=(check,))
+
+
+def _timeline_authorized_fact_text(
+    *,
+    candidate: DerivedMatchCandidate,
+    claims: tuple[TimelineCandidateClaim, ...],
+) -> str:
+    text_parts: list[str] = []
+    for claim in claims:
+        text_parts.extend(
+            (
+                claim.claim_text,
+                claim.confidence_reason,
+                *claim.known,
+                *claim.inferred,
+                *claim.unknown,
+                *claim.data_limitations,
+            )
+        )
+    for evidence_item in candidate.derived_result.evidence_items:
+        text_parts.append(evidence_item.summary)
+        text_parts.append(_flatten_model_output_text(evidence_item.payload))
+    for participant in candidate.participants:
+        text_parts.extend((participant.champion_name, participant.team_position))
+    return " ".join(text_parts)
+
+
+def _flatten_model_output_text(value: object) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        mapping = cast(Mapping[object, object], value)
+        return " ".join(_flatten_model_output_text(item) for item in mapping.values())
+    if isinstance(value, Sequence):
+        sequence = cast(Sequence[object], value)
+        return " ".join(_flatten_model_output_text(item) for item in sequence)
+    if isinstance(value, (int, float, bool)):
+        return str(value)
+    return ""
+
+
+def _timeline_fact_terms(text: str) -> set[str]:
+    lowered = f" {text.lower()} "
+    for punctuation in (".", ",", "!", "?", ";", ":", "(", ")", "[", "]", "{", "}", "'", '"'):
+        lowered = lowered.replace(punctuation, " ")
+    fact_terms = (
+        "baron",
+        "dragon",
+        "elder",
+        "herald",
+        "rift herald",
+        "turret",
+        "tower",
+        "inhibitor",
+        "flash",
+        "heal",
+        "cleanse",
+        "exhaust",
+        "ghost",
+        "teleport",
+        "ward",
+        "vision",
+        "wave",
+        "freeze",
+        "slow push",
+        "crash",
+        "mechanics",
+        "spacing",
+        "camera",
+        "cursor",
+        "jungler",
+        "gank",
+        "roam",
+        "flank",
+    )
+    return {term for term in fact_terms if f" {term} " in lowered}
+
+
 def _timeline_claims_with_positive_retry(
     *,
     tenant_id: str,
@@ -3933,6 +4060,8 @@ def _quality_retry_action(checks: tuple[TimelineCandidateClaimQualityCheck, ...]
         return "attach_missing_evidence_refs"
     if any(check.error_code == "positive_behavior_limited_data" for check in checks):
         return "search_same_match_positive"
+    if any(check.error_code == "model_output_uncited_fact" for check in checks):
+        return "revise_uncited_model_facts"
     return "none"
 
 
