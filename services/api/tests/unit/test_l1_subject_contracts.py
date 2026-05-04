@@ -2,8 +2,11 @@ import unittest
 from typing import cast
 
 from app.riot import (
+    L1EvidenceScope,
+    ManualPreviewDurableFeatureSurface,
     RiotVerificationLevel,
     build_user_match_subject_policy,
+    evaluate_l1_evidence_scope_boundary,
     l1_riot_readiness,
 )
 
@@ -63,3 +66,46 @@ class TestL1SubjectContracts(unittest.TestCase):
         self.assertFalse(subject_policies["manual_preview"]["memory_promotion_allowed"])
         self.assertEqual("verified_user", subject_policies["approved_verified"]["subject_label"])
         self.assertEqual((), readiness["future_surfaces_enabled"])
+
+    def test_l1_readiness_exposes_manual_preview_gate__T_L1_UT_078(self) -> None:
+        readiness = l1_riot_readiness()
+
+        gate = cast(
+            dict[str, object],
+            readiness["manual_preview_durable_feature_gate"],
+        )
+        blocked_surfaces = cast(tuple[str, ...], gate["blocked_surfaces"])
+
+        self.assertIn(
+            ManualPreviewDurableFeatureSurface.MISTAKE_PATTERN_OCCURRENCE.value,
+            blocked_surfaces,
+        )
+        self.assertIn(ManualPreviewDurableFeatureSurface.COACH_CHAT_THREAD.value, blocked_surfaces)
+        self.assertIn(ManualPreviewDurableFeatureSurface.SHARE_LINK.value, blocked_surfaces)
+        self.assertIn(
+            ManualPreviewDurableFeatureSurface.PAID_ACCOUNT_HISTORY.value, blocked_surfaces
+        )
+        self.assertIn(
+            ManualPreviewDurableFeatureSurface.ACCOUNT_OWNERSHIP_CLAIM.value,
+            blocked_surfaces,
+        )
+        self.assertEqual("manual_preview_not_durable", gate["reason_code"])
+        self.assertIs(gate["no_durable_row_written"], True)
+
+    def test_l1_blocks_replay_world_vod_as_player_pov__T_L1_CC_019(self) -> None:
+        replay_world_decision = evaluate_l1_evidence_scope_boundary(
+            evidence_scope=L1EvidenceScope.REPLAY_WORLD_VOD,
+            claim_requires_player_pov=True,
+        )
+        timeline_decision = evaluate_l1_evidence_scope_boundary(
+            evidence_scope=L1EvidenceScope.RIOT_TIMELINE,
+            claim_requires_player_pov=False,
+        )
+
+        self.assertFalse(replay_world_decision.allowed)
+        self.assertEqual("replay_world_vod_not_player_pov", replay_world_decision.reason_code)
+        self.assertEqual("limited_data", replay_world_decision.support_label_downgrade)
+        self.assertTrue(replay_world_decision.post_game_only)
+        self.assertEqual((), replay_world_decision.future_surfaces_enabled)
+        self.assertTrue(timeline_decision.allowed)
+        self.assertEqual("l1_riot_evidence_scope_allowed", timeline_decision.reason_code)

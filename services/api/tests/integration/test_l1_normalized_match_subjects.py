@@ -78,6 +78,12 @@ def test_normalized_match_subject_endpoint_returns_manual_preview_rows__T_L1_UT_
         raise AssertionError("manual lookup subjects must not unlock durable features")
     if subject["memory_allowed"] is not False or subject["private_chat_allowed"] is not False:
         raise AssertionError("manual lookup subjects must not unlock memory or private chat")
+    if subject["ownership_claim_allowed"] is not False:
+        raise AssertionError("manual lookup subjects must not unlock ownership claims")
+    if subject["paid_history_allowed"] is not False:
+        raise AssertionError("manual lookup subjects must not unlock paid account history")
+    if subject["share_profile_allowed"] is not False:
+        raise AssertionError("manual lookup subjects must not unlock shareable profiles")
     if payload["report_generation_started"] is not False:
         raise AssertionError("normalization must not start report generation")
     if payload["future_surfaces_enabled"] != []:

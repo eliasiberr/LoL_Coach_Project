@@ -60,6 +60,22 @@ class UserMatchSubjectScope(StrEnum):
     SAMPLE = "sample"
 
 
+class ManualPreviewDurableFeatureSurface(StrEnum):
+    MISTAKE_PATTERN_OCCURRENCE = "mistake_pattern_occurrences"
+    COACH_CHAT_THREAD = "coach_chat_threads"
+    SHARE_LINK = "share_links"
+    PAID_ACCOUNT_HISTORY = "paid_account_history"
+    ACCOUNT_OWNERSHIP_CLAIM = "account_ownership_claim"
+    VOD_ACCOUNT_LINK = "vod_account_link"
+
+
+class L1EvidenceScope(StrEnum):
+    RIOT_TIMELINE = "riot_timeline"
+    RIOT_MATCH_DETAIL = "riot_match_detail"
+    REPLAY_WORLD_VOD = "replay_world_vod"
+    UPLOADED_PLAYER_POV_VOD = "uploaded_player_pov_vod"
+
+
 REGIONAL_ROUTE_BY_PLATFORM: dict[RiotPlatformRoute, RiotRegionalRoute] = {
     RiotPlatformRoute.BR1: RiotRegionalRoute.AMERICAS,
     RiotPlatformRoute.LA1: RiotRegionalRoute.AMERICAS,
@@ -248,6 +264,37 @@ class ManualLookupPreview:
     )
 
     def as_dict(self) -> dict[str, str | bool]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class ManualPreviewDurableFeatureGateDecision:
+    user_match_subject_id: str
+    verification_level: str
+    requested_surface: str
+    allowed: bool
+    reason_code: str
+    reason: str
+    no_durable_row_written: bool = True
+    post_game_only: bool = True
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class L1EvidenceScopeBoundaryDecision:
+    evidence_scope: str
+    claim_requires_player_pov: bool
+    allowed: bool
+    reason_code: str
+    reason: str
+    support_label_downgrade: str | None
+    post_game_only: bool = True
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
         return asdict(self)
 
 
@@ -579,6 +626,120 @@ def build_user_match_subject_policy(
         private_chat_allowed=True,
         paid_history_allowed=True,
         share_link_allowed=True,
+    )
+
+
+def evaluate_manual_preview_durable_feature_gate(
+    *,
+    user_match_subject: NormalizedUserMatchSubjectRow,
+    requested_surface: ManualPreviewDurableFeatureSurface,
+) -> ManualPreviewDurableFeatureGateDecision:
+    if user_match_subject.verification_level == RiotVerificationLevel.MANUAL_PREVIEW.value:
+        return ManualPreviewDurableFeatureGateDecision(
+            user_match_subject_id=user_match_subject.id,
+            verification_level=user_match_subject.verification_level,
+            requested_surface=requested_surface.value,
+            allowed=False,
+            reason_code="manual_preview_not_durable",
+            reason=(
+                "Manual-preview subjects cannot create durable memory, private chat, "
+                "share links, paid history, VOD account links, or ownership claims."
+            ),
+        )
+
+    allowed_by_surface = {
+        ManualPreviewDurableFeatureSurface.MISTAKE_PATTERN_OCCURRENCE: (
+            user_match_subject.durable_features_allowed and user_match_subject.memory_allowed
+        ),
+        ManualPreviewDurableFeatureSurface.COACH_CHAT_THREAD: (
+            user_match_subject.durable_features_allowed and user_match_subject.private_chat_allowed
+        ),
+        ManualPreviewDurableFeatureSurface.SHARE_LINK: (
+            user_match_subject.durable_features_allowed and user_match_subject.share_profile_allowed
+        ),
+        ManualPreviewDurableFeatureSurface.PAID_ACCOUNT_HISTORY: (
+            user_match_subject.durable_features_allowed
+            and user_match_subject.paid_history_allowed
+            and user_match_subject.ownership_verified
+        ),
+        ManualPreviewDurableFeatureSurface.ACCOUNT_OWNERSHIP_CLAIM: (
+            user_match_subject.ownership_claim_allowed and user_match_subject.ownership_verified
+        ),
+        ManualPreviewDurableFeatureSurface.VOD_ACCOUNT_LINK: (
+            user_match_subject.durable_features_allowed and user_match_subject.ownership_verified
+        ),
+    }
+    allowed = allowed_by_surface[requested_surface]
+    if not allowed:
+        return ManualPreviewDurableFeatureGateDecision(
+            user_match_subject_id=user_match_subject.id,
+            verification_level=user_match_subject.verification_level,
+            requested_surface=requested_surface.value,
+            allowed=False,
+            reason_code="subject_not_eligible_for_durable_surface",
+            reason="The user match subject is not eligible for the requested durable surface.",
+        )
+
+    return ManualPreviewDurableFeatureGateDecision(
+        user_match_subject_id=user_match_subject.id,
+        verification_level=user_match_subject.verification_level,
+        requested_surface=requested_surface.value,
+        allowed=True,
+        reason_code="subject_durable_surface_allowed",
+        reason="The verified user match subject carries the required durable-surface flags.",
+        no_durable_row_written=False,
+    )
+
+
+def assert_manual_preview_durable_feature_blocked(
+    *,
+    user_match_subject: NormalizedUserMatchSubjectRow,
+    requested_surface: ManualPreviewDurableFeatureSurface,
+) -> ManualPreviewDurableFeatureGateDecision:
+    decision = evaluate_manual_preview_durable_feature_gate(
+        user_match_subject=user_match_subject,
+        requested_surface=requested_surface,
+    )
+    if not decision.allowed:
+        raise RiotApiError(decision.reason, status_code=403)
+    return decision
+
+
+def evaluate_l1_evidence_scope_boundary(
+    *,
+    evidence_scope: L1EvidenceScope,
+    claim_requires_player_pov: bool,
+) -> L1EvidenceScopeBoundaryDecision:
+    if evidence_scope is L1EvidenceScope.REPLAY_WORLD_VOD and claim_requires_player_pov:
+        return L1EvidenceScopeBoundaryDecision(
+            evidence_scope=evidence_scope.value,
+            claim_requires_player_pov=claim_requires_player_pov,
+            allowed=False,
+            reason_code="replay_world_vod_not_player_pov",
+            reason="Replay-rendered world VOD cannot support player-POV-only claims.",
+            support_label_downgrade="limited_data",
+        )
+
+    if evidence_scope in {
+        L1EvidenceScope.REPLAY_WORLD_VOD,
+        L1EvidenceScope.UPLOADED_PLAYER_POV_VOD,
+    }:
+        return L1EvidenceScopeBoundaryDecision(
+            evidence_scope=evidence_scope.value,
+            claim_requires_player_pov=claim_requires_player_pov,
+            allowed=False,
+            reason_code="vod_evidence_not_available_in_l1",
+            reason="Layer 1 is Riot timeline/import only and cannot attach VOD evidence.",
+            support_label_downgrade="limited_data",
+        )
+
+    return L1EvidenceScopeBoundaryDecision(
+        evidence_scope=evidence_scope.value,
+        claim_requires_player_pov=claim_requires_player_pov,
+        allowed=True,
+        reason_code="l1_riot_evidence_scope_allowed",
+        reason="Layer 1 may use Riot match-detail and timeline evidence only.",
+        support_label_downgrade=None,
     )
 
 
@@ -2263,5 +2424,23 @@ def l1_riot_readiness(settings: ApiSettings | None = None) -> dict[str, object]:
             "vod_to_account_ownership",
             "shareable_long_term_profile",
         ),
+        "manual_preview_durable_feature_gate": {
+            "blocked_surfaces": tuple(
+                surface.value for surface in ManualPreviewDurableFeatureSurface
+            ),
+            "reason_code": "manual_preview_not_durable",
+            "no_durable_row_written": True,
+        },
+        "l1_evidence_scope_boundary": {
+            "allowed_scopes": (
+                L1EvidenceScope.RIOT_MATCH_DETAIL.value,
+                L1EvidenceScope.RIOT_TIMELINE.value,
+            ),
+            "blocked_scopes": (
+                L1EvidenceScope.REPLAY_WORLD_VOD.value,
+                L1EvidenceScope.UPLOADED_PLAYER_POV_VOD.value,
+            ),
+            "replay_world_player_pov_reason_code": "replay_world_vod_not_player_pov",
+        },
         "future_surfaces_enabled": (),
     }

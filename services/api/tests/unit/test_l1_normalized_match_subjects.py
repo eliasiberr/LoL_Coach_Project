@@ -4,11 +4,14 @@ from datetime import UTC, datetime
 from typing import cast
 
 from app.riot import (
+    ManualPreviewDurableFeatureSurface,
     MatchQueueScope,
     RiotApiError,
     RiotPlatformRoute,
     RiotVerificationLevel,
     UserMatchSubjectScope,
+    assert_manual_preview_durable_feature_blocked,
+    evaluate_manual_preview_durable_feature_gate,
     normalize_match_detail_subject_rows,
     normalize_queue_scope,
 )
@@ -124,6 +127,39 @@ class TestL1NormalizedMatchSubjects(unittest.TestCase):
         self.assertFalse(subject.share_profile_allowed)
         self.assertIsNotNone(subject.retention_expires_at)
 
+    def test_manual_preview_durable_feature_gate_rejects_private_surfaces__T_L1_UT_078(
+        self,
+    ) -> None:
+        result = normalize_match_detail_subject_rows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_detail_payload=ranked_match_payload(),
+            platform_route=RiotPlatformRoute.NA1,
+            subject_puuid="subject-puuid",
+            verification_level=RiotVerificationLevel.MANUAL_PREVIEW,
+            manual_lookup_session_id="manual-1",
+            requested_at=datetime(2026, 5, 4, 12, 0, tzinfo=UTC),
+        )
+        subject = result.user_match_subject
+
+        for surface in ManualPreviewDurableFeatureSurface:
+            decision = evaluate_manual_preview_durable_feature_gate(
+                user_match_subject=subject,
+                requested_surface=surface,
+            )
+            self.assertFalse(decision.allowed)
+            self.assertEqual("manual_preview_not_durable", decision.reason_code)
+            self.assertTrue(decision.no_durable_row_written)
+            self.assertTrue(decision.post_game_only)
+            self.assertEqual((), decision.future_surfaces_enabled)
+
+        with self.assertRaises(RiotApiError) as exc:
+            assert_manual_preview_durable_feature_blocked(
+                user_match_subject=subject,
+                requested_surface=ManualPreviewDurableFeatureSurface.COACH_CHAT_THREAD,
+            )
+        self.assertEqual(403, exc.exception.status_code)
+
     def test_verified_subject_keeps_account_link_and_durable_flags__T_L1_SEC_011(
         self,
     ) -> None:
@@ -150,6 +186,13 @@ class TestL1NormalizedMatchSubjects(unittest.TestCase):
         self.assertTrue(subject.paid_history_allowed)
         self.assertTrue(subject.share_profile_allowed)
         self.assertIsNone(subject.retention_expires_at)
+
+        decision = evaluate_manual_preview_durable_feature_gate(
+            user_match_subject=subject,
+            requested_surface=ManualPreviewDurableFeatureSurface.ACCOUNT_OWNERSHIP_CLAIM,
+        )
+        self.assertTrue(decision.allowed)
+        self.assertEqual("subject_durable_surface_allowed", decision.reason_code)
 
     def test_subject_puuid_must_exist_in_match_detail__T_L1_UT_074(self) -> None:
         with self.assertRaises(RiotApiError):
