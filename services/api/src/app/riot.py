@@ -489,6 +489,50 @@ class DerivedMetricsReviewWindowsResult:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class DerivedMatchCandidate:
+    match: NormalizedMatchRow
+    participants: tuple[NormalizedMatchParticipantRow, ...]
+    user_match_subject: NormalizedUserMatchSubjectRow
+    derived_result: DerivedMetricsReviewWindowsResult
+
+
+@dataclass(frozen=True, slots=True)
+class CompactEligibleMatchPick:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    champion_name: str
+    queue_scope: str
+    ended_at: str | None
+    primary_window_type: str
+    primary_window_start_ms: int
+    primary_window_end_ms: int
+    primary_evidence_item_id: str | None
+    candidate_window_count: int
+    selection_score: int
+    selection_reason: str
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class CompactEligibleMatchPickerResult:
+    status: str
+    eligible_matches: tuple[CompactEligibleMatchPick, ...]
+    rejected_match_ids: tuple[str, ...]
+    post_game_only: bool = True
+    claims_generated: bool = False
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 def build_user_match_subject_policy(
     verification_level: RiotVerificationLevel,
 ) -> UserMatchSubjectPolicy:
@@ -1514,6 +1558,155 @@ def derive_l1_metrics_and_review_windows(
         evidence_items=tuple(evidence_items),
         review_windows=tuple(review_windows),
     )
+
+
+REVIEW_WINDOW_SELECTION_WEIGHTS: dict[str, int] = {
+    "death_before_objective": 100,
+    "major_swing": 85,
+    "bad_reset": 70,
+    "farm_drop": 55,
+}
+
+
+def pick_compact_eligible_matches(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidates: tuple[DerivedMatchCandidate, ...],
+    limit: int = 3,
+) -> CompactEligibleMatchPickerResult:
+    if limit < 1:
+        raise RiotApiError("eligible match picker limit must be positive", status_code=422)
+
+    picks: list[CompactEligibleMatchPick] = []
+    rejected_match_ids: list[str] = []
+
+    for candidate in candidates:
+        _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+        if not _is_ranked_bottom_candidate(candidate):
+            rejected_match_ids.append(candidate.match.riot_match_id)
+            continue
+
+        candidate_windows = tuple(
+            window
+            for window in candidate.derived_result.review_windows
+            if window.status == "candidate" and window.primary_evidence_item_id is not None
+        )
+        if not candidate_windows:
+            rejected_match_ids.append(candidate.match.riot_match_id)
+            continue
+
+        primary_window = sorted(
+            candidate_windows,
+            key=lambda window: (
+                -REVIEW_WINDOW_SELECTION_WEIGHTS.get(window.window_type, 10),
+                window.start_ms,
+                window.id,
+            ),
+        )[0]
+        subject_participant = _subject_participant(
+            candidate.participants,
+            candidate.user_match_subject.participant_id,
+        )
+        selection_score = REVIEW_WINDOW_SELECTION_WEIGHTS.get(primary_window.window_type, 10) + min(
+            len(candidate_windows), 3
+        )
+        picks.append(
+            CompactEligibleMatchPick(
+                id=normalized_row_id(
+                    "eligible-match-pick",
+                    candidate.user_match_subject.id,
+                    primary_window.id,
+                    selection_score,
+                ),
+                tenant_id=tenant_id,
+                user_id=user_id,
+                riot_match_id=candidate.match.riot_match_id,
+                user_match_subject_id=candidate.user_match_subject.id,
+                champion_name=subject_participant.champion_name,
+                queue_scope=candidate.match.queue_scope,
+                ended_at=candidate.match.ended_at,
+                primary_window_type=primary_window.window_type,
+                primary_window_start_ms=primary_window.start_ms,
+                primary_window_end_ms=primary_window.end_ms,
+                primary_evidence_item_id=primary_window.primary_evidence_item_id,
+                candidate_window_count=len(candidate_windows),
+                selection_score=selection_score,
+                selection_reason=(
+                    f"{primary_window.window_type} is the highest-signal L1 review window "
+                    "for this ranked bottom-lane match."
+                ),
+            )
+        )
+
+    sorted_picks = tuple(
+        sorted(
+            picks,
+            key=lambda pick: (
+                -pick.selection_score,
+                -(pick.primary_window_start_ms),
+                pick.riot_match_id,
+            ),
+        )[:limit]
+    )
+    return CompactEligibleMatchPickerResult(
+        status="picked",
+        eligible_matches=sorted_picks,
+        rejected_match_ids=tuple(rejected_match_ids),
+    )
+
+
+def _assert_candidate_scope(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+) -> None:
+    subject = candidate.user_match_subject
+    if subject.tenant_id != tenant_id or subject.user_id != user_id:
+        raise RiotApiError("eligible match candidate crossed tenant scope", status_code=403)
+
+    scoped_rows = (
+        *candidate.derived_result.derived_metrics,
+        *candidate.derived_result.evidence_items,
+        *candidate.derived_result.review_windows,
+    )
+    if any(row.tenant_id != tenant_id or row.user_id != user_id for row in scoped_rows):
+        raise RiotApiError("eligible match candidate crossed tenant scope", status_code=403)
+
+
+def _is_ranked_bottom_candidate(candidate: DerivedMatchCandidate) -> bool:
+    if candidate.match.queue_scope not in {
+        MatchQueueScope.RANKED_SOLO_DUO.value,
+        MatchQueueScope.RANKED_FLEX.value,
+    }:
+        return False
+
+    subject_participant = _subject_participant(
+        candidate.participants,
+        candidate.user_match_subject.participant_id,
+    )
+    return (
+        subject_participant.team_position == "BOTTOM"
+        or subject_participant.individual_position == "BOTTOM"
+    )
+
+
+def _subject_participant(
+    participants: tuple[NormalizedMatchParticipantRow, ...],
+    participant_id: int,
+) -> NormalizedMatchParticipantRow:
+    subject_participant = next(
+        (
+            participant
+            for participant in participants
+            if participant.participant_id == participant_id
+        ),
+        None,
+    )
+    if subject_participant is None:
+        raise RiotApiError("eligible match candidate is missing the subject participant")
+    return subject_participant
 
 
 def parse_retry_after_seconds(value: str | None) -> int:

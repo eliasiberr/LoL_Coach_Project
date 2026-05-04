@@ -4,6 +4,7 @@ from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.riot import (
+    DerivedMatchCandidate,
     RiotApiError,
     RiotPlatformRoute,
     RiotVerificationLevel,
@@ -13,6 +14,7 @@ from app.riot import (
     import_match_list,
     l1_riot_readiness,
     normalize_match_detail_subject_rows,
+    pick_compact_eligible_matches,
     resolve_riot_id_to_puuid,
 )
 from app.settings import ApiSettings
@@ -88,6 +90,11 @@ class DerivedReviewWindowsRequest(BaseModel):
     verification_level: RiotVerificationLevel = RiotVerificationLevel.MANUAL_PREVIEW
     manual_lookup_session_id: str | None = Field(default=None, max_length=128)
     source_object_id: str | None = Field(default=None, max_length=128)
+
+
+class CompactEligibleMatchPickerRequest(BaseModel):
+    candidates: list[DerivedReviewWindowsRequest] = Field(min_length=1, max_length=10)
+    limit: int = Field(default=3, ge=1, le=5)
 
 
 app = FastAPI(
@@ -341,6 +348,71 @@ def create_derived_review_windows(
         "user_id": scope.user_id,
         "normalized_rows": normalized_rows.as_dict(),
         **derived_result.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/eligible-match-picks",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def create_compact_eligible_match_picks(
+    request: CompactEligibleMatchPickerRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    candidates: list[DerivedMatchCandidate] = []
+    try:
+        for candidate_request in request.candidates:
+            normalized_rows = normalize_match_detail_subject_rows(
+                tenant_id=scope.tenant_id,
+                user_id=scope.user_id,
+                match_detail_payload=candidate_request.match_detail_payload,
+                platform_route=candidate_request.platform_route,
+                subject_puuid=candidate_request.subject_puuid,
+                verification_level=candidate_request.verification_level,
+                manual_lookup_session_id=candidate_request.manual_lookup_session_id,
+            )
+            derived_result = derive_l1_metrics_and_review_windows(
+                tenant_id=scope.tenant_id,
+                user_id=scope.user_id,
+                match_row=normalized_rows.match,
+                participants=normalized_rows.participants,
+                user_match_subject=normalized_rows.user_match_subject,
+                timeline_payload=candidate_request.timeline_payload,
+                source_object_id=candidate_request.source_object_id,
+            )
+            candidates.append(
+                DerivedMatchCandidate(
+                    match=normalized_rows.match,
+                    participants=normalized_rows.participants,
+                    user_match_subject=normalized_rows.user_match_subject,
+                    derived_result=derived_result,
+                )
+            )
+
+        picker_result = pick_compact_eligible_matches(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            candidates=tuple(candidates),
+            limit=request.limit,
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or 422,
+            detail={
+                "error_code": "riot_eligible_match_picker_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "layer": "L1",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **picker_result.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }

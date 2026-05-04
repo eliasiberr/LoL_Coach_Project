@@ -1,19 +1,26 @@
 import unittest
 
 from app.riot import (
+    DerivedMatchCandidate,
     RiotPlatformRoute,
     derive_l1_metrics_and_review_windows,
     normalize_match_detail_subject_rows,
     normalized_row_id,
+    pick_compact_eligible_matches,
 )
 
 
-def match_detail_payload() -> dict[str, object]:
+def match_detail_payload(
+    *,
+    match_id: str = "NA1_1",
+    game_creation_ms: int = 1_766_000_000_000,
+    subject_position: str = "BOTTOM",
+) -> dict[str, object]:
     return {
-        "metadata": {"matchId": "NA1_1"},
+        "metadata": {"matchId": match_id},
         "info": {
             "queueId": 420,
-            "gameCreation": 1_766_000_000_000,
+            "gameCreation": game_creation_ms,
             "gameDuration": 1800,
             "gameVersion": "16.9.1",
             "participants": [
@@ -23,8 +30,8 @@ def match_detail_payload() -> dict[str, object]:
                     "teamId": 100,
                     "championId": 222,
                     "championName": "Jinx",
-                    "teamPosition": "BOTTOM",
-                    "individualPosition": "BOTTOM",
+                    "teamPosition": subject_position,
+                    "individualPosition": subject_position,
                     "win": False,
                     "kills": 4,
                     "deaths": 5,
@@ -48,7 +55,26 @@ def match_detail_payload() -> dict[str, object]:
     }
 
 
-def timeline_payload() -> dict[str, object]:
+def timeline_payload(*, high_signal: bool = True) -> dict[str, object]:
+    subject_gold_at_15 = 6000 if high_signal else 6400
+    enemy_gold_at_15 = 8500 if high_signal else 6200
+    events: list[dict[str, object]] = []
+    if high_signal:
+        events = [
+            {
+                "type": "CHAMPION_KILL",
+                "timestamp": 620_000,
+                "victimId": 1,
+                "killerId": 2,
+            },
+            {
+                "type": "ELITE_MONSTER_KILL",
+                "timestamp": 670_000,
+                "killerId": 2,
+                "monsterType": "DRAGON",
+            },
+        ]
+
     return {
         "metadata": {"matchId": "NA1_1"},
         "info": {
@@ -87,27 +113,57 @@ def timeline_payload() -> dict[str, object]:
                 {
                     "timestamp": 900_000,
                     "participantFrames": {
-                        "1": {"totalGold": 6000, "minionsKilled": 75, "jungleMinionsKilled": 0},
-                        "2": {"totalGold": 8500, "minionsKilled": 92, "jungleMinionsKilled": 0},
+                        "1": {
+                            "totalGold": subject_gold_at_15,
+                            "minionsKilled": 75,
+                            "jungleMinionsKilled": 0,
+                        },
+                        "2": {
+                            "totalGold": enemy_gold_at_15,
+                            "minionsKilled": 92,
+                            "jungleMinionsKilled": 0,
+                        },
                     },
-                    "events": [
-                        {
-                            "type": "CHAMPION_KILL",
-                            "timestamp": 620_000,
-                            "victimId": 1,
-                            "killerId": 2,
-                        },
-                        {
-                            "type": "ELITE_MONSTER_KILL",
-                            "timestamp": 670_000,
-                            "killerId": 2,
-                            "monsterType": "DRAGON",
-                        },
-                    ],
+                    "events": events,
                 },
             ]
         },
     }
+
+
+def derived_candidate(
+    *,
+    match_id: str,
+    game_creation_ms: int = 1_766_000_000_000,
+    subject_position: str = "BOTTOM",
+    high_signal: bool = True,
+) -> DerivedMatchCandidate:
+    normalized = normalize_match_detail_subject_rows(
+        tenant_id="tenant-1",
+        user_id="user-1",
+        match_detail_payload=match_detail_payload(
+            match_id=match_id,
+            game_creation_ms=game_creation_ms,
+            subject_position=subject_position,
+        ),
+        platform_route=RiotPlatformRoute.NA1,
+        subject_puuid="subject-puuid",
+    )
+    derived_result = derive_l1_metrics_and_review_windows(
+        tenant_id="tenant-1",
+        user_id="user-1",
+        match_row=normalized.match,
+        participants=normalized.participants,
+        user_match_subject=normalized.user_match_subject,
+        timeline_payload=timeline_payload(high_signal=high_signal),
+        source_object_id="timeline-source-1",
+    )
+    return DerivedMatchCandidate(
+        match=normalized.match,
+        participants=normalized.participants,
+        user_match_subject=normalized.user_match_subject,
+        derived_result=derived_result,
+    )
 
 
 class TestL1DerivedMetricsWindows(unittest.TestCase):
@@ -179,6 +235,46 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
             normalized_row_id("evidence-item", {"b": 2, "a": 1}),
             normalized_row_id("evidence-item", {"a": 1, "b": 2}),
         )
+
+    def test_picks_compact_eligible_ranked_adc_match__T_L1_UT_076(self) -> None:
+        result = pick_compact_eligible_matches(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidates=(
+                derived_candidate(match_id="NA1_low", high_signal=False),
+                derived_candidate(match_id="NA1_high", high_signal=True),
+            ),
+            limit=1,
+        )
+
+        self.assertEqual("picked", result.status)
+        self.assertEqual(1, len(result.eligible_matches))
+        pick = result.eligible_matches[0]
+        self.assertEqual("NA1_high", pick.riot_match_id)
+        self.assertEqual("Jinx", pick.champion_name)
+        self.assertEqual("ranked_solo_duo", pick.queue_scope)
+        self.assertEqual("death_before_objective", pick.primary_window_type)
+        self.assertIsNotNone(pick.primary_evidence_item_id)
+        self.assertGreaterEqual(pick.candidate_window_count, 1)
+        self.assertFalse(result.claims_generated)
+        self.assertFalse(result.report_generation_started)
+        self.assertEqual((), result.future_surfaces_enabled)
+
+    def test_picker_rejects_non_bottom_subjects__T_L1_UX_016(self) -> None:
+        result = pick_compact_eligible_matches(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidates=(
+                derived_candidate(
+                    match_id="NA1_mid",
+                    subject_position="MIDDLE",
+                    high_signal=True,
+                ),
+            ),
+        )
+
+        self.assertEqual((), result.eligible_matches)
+        self.assertEqual(("NA1_mid",), result.rejected_match_ids)
 
     def test_evidence_items_use_canonical_support_labels__T_L1_UT_073(self) -> None:
         normalized = normalize_match_detail_subject_rows(
