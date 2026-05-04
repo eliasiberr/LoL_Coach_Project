@@ -7,3 +7,4 @@ class ApiSettings(BaseSettings):
     database_url: str | None = None
     supabase_url: str | None = None
     redis_url: str | None = None
+    riot_api_key: str | None = None

@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.riot import l1_riot_readiness
 from app.settings import ApiSettings
 from app.source_lifecycle import (
     SourceLifecycleError,
@@ -52,6 +53,11 @@ def health() -> dict[str, object]:
         },
         "secrets_exposed": False,
     }
+
+
+@app.get("/riot/readiness", tags=["riot"])
+def riot_readiness() -> dict[str, object]:
+    return l1_riot_readiness()
 
 
 @app.get("/privacy/surfaces", tags=["privacy"])

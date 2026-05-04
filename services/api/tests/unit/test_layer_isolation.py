@@ -33,6 +33,25 @@ class TestLayerIsolation(unittest.TestCase):
         self.assertIn("stripe_subscriptions", forbidden)
         self.assertIn("full_history_chat_threads", forbidden)
 
+    def test_l1_boundary_includes_riot_import_and_excludes_reports_memory_chat_billing(
+        self,
+    ) -> None:
+        expected = expected_schema_objects_through("L1")
+        forbidden = forbidden_schema_objects_for_layer("L1")
+
+        self.assertIn("riot_account_profiles", expected)
+        self.assertIn("riot_account_links", expected)
+        self.assertIn("manual_lookup_sessions", expected)
+        self.assertIn("riot_raw_snapshots", expected)
+        self.assertIn("match_participants", expected)
+        self.assertIn("user_match_subjects", expected)
+        self.assertIn("review_windows", expected)
+        self.assertIn("coaching_findings", forbidden)
+        self.assertIn("player_match_reports", forbidden)
+        self.assertIn("practice_habits", forbidden)
+        self.assertIn("stripe_subscriptions", forbidden)
+        self.assertIn("full_history_chat_threads", forbidden)
+
     def test_l2_boundary_includes_evidence_spine_and_excludes_vod_memory_chat(self) -> None:
         expected = expected_schema_objects_through("L2")
         forbidden = forbidden_schema_objects_for_layer("L2")
