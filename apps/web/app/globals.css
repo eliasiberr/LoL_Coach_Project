@@ -33,6 +33,11 @@ a {
   color: inherit;
 }
 
+.brand-link,
+a.secondary-action {
+  text-decoration: none;
+}
+
 button,
 input,
 textarea,
@@ -152,6 +157,21 @@ select {
   text-decoration: none;
 }
 
+.secondary-action {
+  width: fit-content;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--accent-strong);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
 .evidence-affordance {
   width: fit-content;
   color: var(--accent-strong);
@@ -160,6 +180,7 @@ select {
 
 .focusable-report-section:focus-visible,
 .habit-cta:focus-visible,
+.secondary-action:focus-visible,
 .evidence-affordance:focus-visible {
   outline: 3px solid #14b8a6;
   outline-offset: 3px;
@@ -217,6 +238,27 @@ select {
   color: #31443c;
   font-size: 1.08rem;
   line-height: 1.7;
+}
+
+.first-run-panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.first-run-panel h2 {
+  margin: 0;
+  font-size: 1.12rem;
+}
+
+.first-run-panel p {
+  max-width: none;
+  font-size: 0.98rem;
+  line-height: 1.5;
 }
 
 .flow {
@@ -374,6 +416,10 @@ select {
   border-color: #bdd8cf;
 }
 
+.habit-panel .secondary-action {
+  margin-top: 12px;
+}
+
 .habit-text {
   color: var(--accent-strong);
   font-size: 1.15rem;
@@ -445,10 +491,64 @@ select {
   font-size: 0.82rem;
 }
 
+.current-habit-main {
+  display: grid;
+  gap: 16px;
+  max-width: 920px;
+}
+
+.current-habit-hero {
+  display: grid;
+  gap: 12px;
+  padding: clamp(18px, 4vw, 34px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.current-habit-hero h1 {
+  margin: 0;
+  font-size: clamp(1.8rem, 5vw, 3.4rem);
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.current-habit-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.current-habit-panel p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.habit-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.habit-detail {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8faf9;
+}
+
+.habit-detail h3 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
 @media (max-width: 860px) {
   .hero,
   .flow,
   .coach-grid,
+  .habit-detail-grid,
   .match-detail-drawer dl div {
     grid-template-columns: 1fr;
   }
@@ -520,6 +620,10 @@ select {
   }
 
   .habit-cta {
+    width: 100%;
+  }
+
+  .secondary-action {
     width: 100%;
   }
 

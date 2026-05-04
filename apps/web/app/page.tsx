@@ -173,7 +173,7 @@ export default function Home() {
             >
               <SectionLabel className="eyebrow">Next-three-games habit</SectionLabel>
               <ReviewAction className="habit-text">{coachCardReport.habit}</ReviewAction>
-              <a className="habit-cta" data-ui="habit-commitment-cta" href="#current-habit">
+              <a className="habit-cta" data-ui="habit-commitment-cta" href="/current-habit">
                 Commit to Current Habit
               </a>
             </div>
@@ -218,6 +218,9 @@ export default function Home() {
           >
             <h2 id="habit-title">Current Habit</h2>
             <ReviewAction className="habit-text">{currentHabit.text}</ReviewAction>
+            <a className="secondary-action" data-ui="current-habit-page-link" href="/current-habit">
+              Open Current Habit
+            </a>
           </section>
         </section>
 
@@ -231,6 +234,25 @@ export default function Home() {
               moment, cite the evidence, and leave the player with a single
               next-game cue.
             </p>
+
+            <section
+              aria-labelledby="first-review-title"
+              className="first-run-panel"
+              data-sample-card-state="realistic_sample_card"
+              data-ui="first-run-onboarding"
+            >
+              <SectionLabel className="eyebrow">First review</SectionLabel>
+              <h2 id="first-review-title">Start your first review</h2>
+              <p>Play first. Review after. Leave with one habit for next game.</p>
+              <p className="citation">
+                Free Coach Cards use Riot match and timeline data. They cannot confirm
+                wave state, spacing, exact positioning, camera movement, or screen
+                attention without compatible visual evidence.
+              </p>
+              <a className="secondary-action" data-ui="start-review-cta" href="#manual-preview-title">
+                Use Riot ID preview
+              </a>
+            </section>
 
             <div className="flow" aria-label="Reviewed moment loop">
               {flow.map((step) => (

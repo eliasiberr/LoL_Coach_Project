@@ -1,0 +1,85 @@
+import { expect, test } from "@playwright/test";
+
+const forbiddenFutureCopy = [
+  /dashboard/i,
+  /upgrade/i,
+  /billing/i,
+  /pricing/i,
+  /standalone coach chat/i,
+  /native capture/i,
+  /full-game vod/i,
+  /attempt 1|attempt 2|attempt 3/i
+];
+
+test("T-L2.5-UX-014 T-L2.5-UX-022 first-run onboarding starts inside the review flow", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  await expect(page.locator('[data-ui="coach-card-report"]')).toBeVisible();
+  await expect(page.locator('[data-ui="first-run-onboarding"]')).toBeVisible();
+  await expect(page.locator('[data-ui="first-run-onboarding"]')).toHaveAttribute(
+    "data-sample-card-state",
+    "realistic_sample_card"
+  );
+  await expect(page.getByRole("heading", { name: "Start your first review" })).toBeVisible();
+  await expect(page.getByText("Play first. Review after. Leave with one habit for next game.")).toBeVisible();
+  await expect(page.locator('[data-ui="first-run-onboarding"]')).toContainText(
+    "Free Coach Cards use Riot match and timeline data"
+  );
+  await expect(page.locator('[data-ui="start-review-cta"]')).toHaveAttribute(
+    "href",
+    "#manual-preview-title"
+  );
+
+  const reportBox = await page.locator('[data-ui="coach-card-report"]').boundingBox();
+  const onboardingBox = await page.locator('[data-ui="first-run-onboarding"]').boundingBox();
+  expect(reportBox).not.toBeNull();
+  expect(onboardingBox).not.toBeNull();
+  expect(reportBox?.y ?? 0).toBeLessThan(onboardingBox?.y ?? 0);
+
+  for (const copy of forbiddenFutureCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
+  }
+});
+
+test("T-L2.5-UX-015 T-L2.5-UX-023 Current Habit page carries the report-embedded habit only", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  await page.locator('[data-ui="habit-commitment-cta"]').click();
+  await expect(page).toHaveURL(/\/current-habit$/);
+
+  const pageShell = page.locator('[data-ui="current-habit-page"]');
+  const habitShell = page.locator('[data-ui="current-habit-shell"]');
+
+  await expect(pageShell).toBeVisible();
+  await expect(pageShell).toHaveAttribute("data-pattern-memory", "not_started");
+  await expect(habitShell).toHaveAttribute(
+    "data-habit-source",
+    "report_embedded_primary_habit"
+  );
+  await expect(habitShell).toHaveAttribute(
+    "data-habit-continuity",
+    "report_embedded_only_until_layer_4"
+  );
+  await expect(habitShell).toHaveAttribute("data-persistent-attempts", "not_started");
+  await expect(habitShell).toHaveAttribute(
+    "data-last-reviewed-moment",
+    "Bot lane tempo break at 18:42"
+  );
+  await expect(page.getByRole("heading", { name: "Reset with support before dragon fights" })).toBeVisible();
+  await expect(page.locator('[data-ui="habit-cue"]')).toContainText("Dragon is spawning");
+  await expect(page.locator('[data-ui="habit-action"]')).toContainText("Recall with support");
+  await expect(page.locator('[data-ui="habit-success-metric"]')).toContainText(
+    "same reset timer"
+  );
+  await expect(page.locator('[data-ui="last-reviewed-coach-card"]')).toContainText(
+    "Bot lane tempo break at 18:42"
+  );
+
+  for (const copy of forbiddenFutureCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
+  }
+});

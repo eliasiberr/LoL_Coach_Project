@@ -127,7 +127,7 @@ test("T-L2-UX-084 T-L2-IT-024 T-L2-UX-901 habit CTA targets Current Habit shell"
   });
 
   await expectStartsInViewport(habit, 720);
-  await expect(cta).toHaveAttribute("href", "#current-habit");
+  await expect(cta).toHaveAttribute("href", "/current-habit");
   await expect(currentHabit).toHaveCount(1);
   await expect(currentHabit).toContainText(
     "For the next 3 ranked games, before contesting dragon"
@@ -147,7 +147,11 @@ test("T-L2-UX-084 T-L2-IT-024 T-L2-UX-901 habit CTA targets Current Habit shell"
   );
 
   await cta.click();
-  await expect(currentHabit).toBeInViewport();
+  await expect(page).toHaveURL(/\/current-habit$/);
+  await expect(page.locator('[data-ui="current-habit-page"]')).toBeVisible();
+  await expect(page.locator('[data-ui="current-habit-shell"]')).toContainText(
+    "For the next 3 ranked games, before contesting dragon"
+  );
 });
 
 test("T-L2-IT-024 T-L2-UX-010 Current Habit shell uses report-embedded habit", async ({
