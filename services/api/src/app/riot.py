@@ -870,6 +870,69 @@ class ReviewedMomentContextNotesResult:
 
 
 @dataclass(frozen=True, slots=True)
+class TimelineSourceClaimCompatibilityDecision:
+    id: str
+    claim_family: str
+    source_scope: str
+    requested_support_label: str
+    compatible: bool
+    reason_code: str
+    reason: str
+    downgraded_support_label: str | None = None
+    requires_vod: bool = False
+    requires_player_pov: bool = False
+    hidden_information_risk: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class AdcWinConditionConfidenceNote:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    review_window_id: str
+    review_window_type: str
+    note_text: str
+    adc_job_to_be_done: str
+    win_condition_read: str
+    confidence_label: str
+    confidence_score: float
+    confidence_reason: str
+    support_label: str
+    evidence_item_id: str
+    known: tuple[str, ...]
+    inferred: tuple[str, ...]
+    unknown: tuple[str, ...]
+    hidden_information_risk: bool = False
+    post_game_only: bool = True
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class AdcWinConditionNoteResult:
+    status: str
+    note_level: str
+    note: AdcWinConditionConfidenceNote | None
+    compatibility_decisions: tuple[TimelineSourceClaimCompatibilityDecision, ...]
+    post_game_only: bool = True
+    model_synthesis_started: bool = False
+    candidate_claims_generated: bool = False
+    coach_card_published: bool = False
+    report_generation_started: bool = False
+    broad_win_condition_module_enabled: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class BasicStatTimelineAnalysisResult:
     status: str
     analysis_level: str
@@ -2719,6 +2782,226 @@ def _reviewed_moment_matchup_note(
         known=known,
         inferred=inferred,
         unknown=unknown,
+    )
+
+
+def generate_l2_adc_win_condition_note(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+) -> AdcWinConditionNoteResult:
+    _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+    compatibility_decisions = l2_timeline_source_claim_compatibility_matrix()
+    selected_windows = select_candidate_review_windows(candidate.derived_result.review_windows)
+    if not selected_windows:
+        return AdcWinConditionNoteResult(
+            status="no_reviewed_moment",
+            note_level="reviewed_moment_only",
+            note=None,
+            compatibility_decisions=compatibility_decisions,
+        )
+
+    primary_window = selected_windows[0]
+    evidence_by_id = {evidence.id: evidence for evidence in candidate.derived_result.evidence_items}
+    primary_evidence = (
+        evidence_by_id.get(primary_window.primary_evidence_item_id)
+        if primary_window.primary_evidence_item_id is not None
+        else None
+    )
+    if (
+        primary_evidence is None
+        or not primary_evidence.retrieval_allowed
+        or primary_evidence.source_deleted_at is not None
+    ):
+        return AdcWinConditionNoteResult(
+            status="evidence_unavailable",
+            note_level="reviewed_moment_only",
+            note=None,
+            compatibility_decisions=compatibility_decisions,
+        )
+
+    note = _adc_win_condition_note_from_window(
+        candidate=candidate,
+        review_window=primary_window,
+        evidence=primary_evidence,
+    )
+    return AdcWinConditionNoteResult(
+        status="note_scoped",
+        note_level="reviewed_moment_only",
+        note=note,
+        compatibility_decisions=compatibility_decisions,
+    )
+
+
+def l2_timeline_source_claim_compatibility_matrix() -> tuple[
+    TimelineSourceClaimCompatibilityDecision, ...
+]:
+    return (
+        TimelineSourceClaimCompatibilityDecision(
+            id=normalized_row_id("l2-compatibility", "objective_timing", "riot_timeline"),
+            claim_family="objective_timing",
+            source_scope=L1EvidenceScope.RIOT_TIMELINE.value,
+            requested_support_label="timeline_supported",
+            compatible=True,
+            reason_code="timeline_event_supported",
+            reason="Riot timeline events can support objective and death timing claims.",
+        ),
+        TimelineSourceClaimCompatibilityDecision(
+            id=normalized_row_id("l2-compatibility", "adc_win_condition", "knowledge"),
+            claim_family="adc_win_condition",
+            source_scope=L1EvidenceScope.RIOT_TIMELINE.value,
+            requested_support_label="knowledge_based",
+            compatible=True,
+            reason_code="role_knowledge_with_timeline_context",
+            reason=(
+                "A short ADC job/win-condition note can use role knowledge when scoped to "
+                "post-game timeline evidence."
+            ),
+        ),
+        TimelineSourceClaimCompatibilityDecision(
+            id=normalized_row_id("l2-compatibility", "wave_state", "riot_timeline"),
+            claim_family="wave_state",
+            source_scope=L1EvidenceScope.RIOT_TIMELINE.value,
+            requested_support_label="timeline_supported",
+            compatible=False,
+            reason_code="requires_vod_for_wave_state",
+            reason="Timeline-only analysis cannot prove wave state.",
+            downgraded_support_label="limited_data",
+            requires_vod=True,
+        ),
+        TimelineSourceClaimCompatibilityDecision(
+            id=normalized_row_id("l2-compatibility", "camera_awareness", "riot_timeline"),
+            claim_family="camera_awareness",
+            source_scope=L1EvidenceScope.RIOT_TIMELINE.value,
+            requested_support_label="timeline_supported",
+            compatible=False,
+            reason_code="requires_player_pov",
+            reason="Camera or screen-attention claims require uploaded player-POV evidence.",
+            downgraded_support_label="limited_data",
+            requires_player_pov=True,
+        ),
+        TimelineSourceClaimCompatibilityDecision(
+            id=normalized_row_id("l2-compatibility", "vod_confirmed", "riot_timeline"),
+            claim_family="vod_confirmed_claim",
+            source_scope=L1EvidenceScope.RIOT_TIMELINE.value,
+            requested_support_label="vod_confirmed",
+            compatible=False,
+            reason_code="timeline_cannot_be_vod_confirmed",
+            reason="Timeline-only sources cannot produce vod_confirmed claims.",
+            downgraded_support_label="timeline_supported",
+            requires_vod=True,
+        ),
+    )
+
+
+def _adc_win_condition_note_from_window(
+    *,
+    candidate: DerivedMatchCandidate,
+    review_window: ReviewWindowRow,
+    evidence: EvidenceItemRow,
+) -> AdcWinConditionConfidenceNote:
+    subject = _subject_participant(
+        candidate.participants,
+        candidate.user_match_subject.participant_id,
+    )
+    adc_job, win_condition_read = _adc_job_and_win_condition_for_window(
+        review_window_type=review_window.window_type,
+    )
+    confidence_label, confidence_score, confidence_reason = _win_condition_confidence(
+        evidence=evidence,
+        review_window=review_window,
+    )
+    champion_fragment = f"{subject.champion_name} as ADC"
+    note_text = (
+        f"{champion_fragment}: {adc_job}. "
+        f"Win-condition read: {win_condition_read} ({confidence_label} confidence)."
+    )
+    known = (
+        f"Reviewed window type={review_window.window_type}.",
+        f"Evidence support={evidence.support_label}.",
+        f"Window spans {review_window.start_ms}ms to {review_window.end_ms}ms.",
+    )
+    inferred = (
+        "ADC job-to-be-done is framed from role knowledge and the selected "
+        "post-game timeline window.",
+    )
+    unknown = (
+        "Timeline-only data cannot prove wave state, spacing, mechanics, target selection, "
+        "camera awareness, comms, intent, or whether the player recognized the win condition.",
+    )
+    return AdcWinConditionConfidenceNote(
+        id=normalized_row_id("adc-win-condition-note", review_window.id, evidence.id),
+        tenant_id=evidence.tenant_id,
+        user_id=evidence.user_id,
+        riot_match_id=evidence.riot_match_id,
+        user_match_subject_id=evidence.user_match_subject_id,
+        review_window_id=review_window.id,
+        review_window_type=review_window.window_type,
+        note_text=note_text,
+        adc_job_to_be_done=adc_job,
+        win_condition_read=win_condition_read,
+        confidence_label=confidence_label,
+        confidence_score=confidence_score,
+        confidence_reason=confidence_reason,
+        support_label="knowledge_based",
+        evidence_item_id=evidence.id,
+        known=known,
+        inferred=inferred,
+        unknown=unknown,
+    )
+
+
+def _adc_job_and_win_condition_for_window(
+    *,
+    review_window_type: str,
+) -> tuple[str, str]:
+    if review_window_type == "death_before_objective":
+        return (
+            "stay alive with damage uptime before the objective setup",
+            "arrive alive for the next objective fight before chasing extra damage",
+        )
+    if review_window_type == "objective_setup":
+        return (
+            "join setup early enough to hit safely when the fight starts",
+            "convert grouped objective setup into safe sustained DPS",
+        )
+    if review_window_type == "farm_drop":
+        return (
+            "recover farm without missing the next useful fight window",
+            "stabilize income while staying ready for the next objective",
+        )
+    if review_window_type == "bad_reset":
+        return (
+            "reset on time so the next fight starts with spendable power",
+            "show up to the next fight with items converted, not gold trapped",
+        )
+    return (
+        "protect safe damage uptime around the reviewed swing",
+        "turn the reviewed moment into a fight where the ADC can hit safely",
+    )
+
+
+def _win_condition_confidence(
+    *,
+    evidence: EvidenceItemRow,
+    review_window: ReviewWindowRow,
+) -> tuple[str, float, str]:
+    if evidence.support_label == "timeline_supported" and review_window.window_type in {
+        "death_before_objective",
+        "objective_setup",
+    }:
+        return (
+            "medium",
+            0.62,
+            "Timeline objective/death timing supports the moment, but VOD is needed "
+            "for wave, spacing, and intent.",
+        )
+    return (
+        "low",
+        0.42,
+        "The note is role-context only because this source is not enough to confirm "
+        "the full win condition.",
     )
 
 

@@ -11,6 +11,7 @@ from app.riot import (
     analyze_l2_basic_stat_timeline,
     build_manual_lookup_preview,
     derive_l1_metrics_and_review_windows,
+    generate_l2_adc_win_condition_note,
     generate_l2_reviewed_moment_context_notes,
     generate_timeline_candidate_claims,
     import_match_detail_and_timeline,
@@ -472,6 +473,66 @@ def create_basic_stat_timeline_analysis(
         "normalized_rows": normalized_rows.as_dict(),
         "derived_result": derived_result.as_dict(),
         **analysis_result.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/adc-win-condition-notes",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def create_adc_win_condition_note(
+    request: DerivedReviewWindowsRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        normalized_rows = normalize_match_detail_subject_rows(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            match_detail_payload=request.match_detail_payload,
+            platform_route=request.platform_route,
+            subject_puuid=request.subject_puuid,
+            verification_level=request.verification_level,
+            manual_lookup_session_id=request.manual_lookup_session_id,
+        )
+        derived_result = derive_l1_metrics_and_review_windows(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            match_row=normalized_rows.match,
+            participants=normalized_rows.participants,
+            user_match_subject=normalized_rows.user_match_subject,
+            timeline_payload=request.timeline_payload,
+            source_object_id=request.source_object_id,
+        )
+        note_result = generate_l2_adc_win_condition_note(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            candidate=DerivedMatchCandidate(
+                match=normalized_rows.match,
+                participants=normalized_rows.participants,
+                user_match_subject=normalized_rows.user_match_subject,
+                derived_result=derived_result,
+            ),
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or 422,
+            detail={
+                "error_code": "riot_adc_win_condition_note_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "layer": "L2",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "normalized_rows": normalized_rows.as_dict(),
+        "derived_result": derived_result.as_dict(),
+        **note_result.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }
