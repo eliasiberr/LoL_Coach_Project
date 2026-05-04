@@ -114,7 +114,7 @@ export default function Home() {
         <AuthPlaceholder className="auth-pill" />
       </header>
 
-      <main className="main">
+      <main aria-label="Coach Card report page" className="main" data-ui="coach-card-page">
         <section
           aria-labelledby="report-title"
           className="report-first"
