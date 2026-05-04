@@ -1,5 +1,6 @@
 from typing import cast
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -10,6 +11,8 @@ from app.riot import (
     l1_riot_readiness,
 )
 from app.settings import ApiSettings
+
+pytestmark = pytest.mark.layer_1
 
 
 def configured_marker() -> str:

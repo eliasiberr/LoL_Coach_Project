@@ -39,6 +39,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 pythonpath = ["src"]
 markers = [
   "cc: cross-cutting compliance and coverage gates",
+  "layer_1: Layer 1 Riot import, manual preview, and migration boundary gates",
   "layer_isolation: migration boundary tests for layer-owned schema surfaces",
   "migration_boundary: tests that block future-layer production surface leakage"
 ]

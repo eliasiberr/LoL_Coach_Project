@@ -4,6 +4,7 @@ from pathlib import Path
 from types import FunctionType
 from typing import cast
 
+import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
@@ -13,6 +14,7 @@ L1_MIGRATION_PATH = Path(__file__).parents[2] / "alembic" / "versions" / "0002_l
 
 
 MigrationNamespace = dict[str, object]
+pytestmark = pytest.mark.layer_1
 
 
 def load_migration(path: Path) -> MigrationNamespace:
@@ -110,9 +112,18 @@ class TestL1MigrationBoundary(unittest.TestCase):
             link_columns = {
                 column["name"] for column in inspector.get_columns("user_riot_account_links")
             }
+            profile_unique_constraints = {
+                constraint["name"]
+                for constraint in inspector.get_unique_constraints("riot_account_profiles")
+            }
+            link_check_constraints = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints("user_riot_account_links")
+            }
 
             self.assertTrue(
                 {
+                    "id",
                     "puuid",
                     "game_name",
                     "tag_line",
@@ -121,15 +132,35 @@ class TestL1MigrationBoundary(unittest.TestCase):
                     "regional_route",
                 }.issubset(profile_columns)
             )
+            self.assertIn("uq_riot_profiles_puuid", profile_unique_constraints)
             self.assertTrue(
                 {
                     "tenant_id",
                     "user_id",
-                    "puuid",
+                    "riot_account_profile_id",
+                    "link_method",
                     "verification_level",
-                    "ownership_verified_at",
+                    "verified_at",
+                    "rso_subject",
+                    "preview_session_id",
+                    "durable_features_allowed",
+                    "expires_at",
                     "revoked_at",
                 }.issubset(link_columns)
+            )
+            self.assertFalse(
+                {
+                    "game_name",
+                    "tag_line",
+                    "display_riot_id",
+                    "platform_route",
+                    "regional_route",
+                }
+                & link_columns
+            )
+            self.assertIn(
+                "ck_user_riot_account_links_manual_preview_not_durable",
+                link_check_constraints,
             )
 
     def test_raw_snapshots_are_hash_and_idempotency_addressed__T_L1_UT_073(self) -> None:
@@ -187,18 +218,22 @@ class TestL1MigrationBoundary(unittest.TestCase):
                 {
                     "tenant_id",
                     "user_id",
+                    "riot_account_profile_id",
+                    "riot_account_link_id",
                     "manual_lookup_session_id",
                     "riot_match_id",
                     "participant_id",
                     "puuid",
-                    "subject_label",
+                    "subject_scope",
                     "verification_level",
+                    "ownership_verified",
                     "ownership_claim_allowed",
                     "durable_features_allowed",
-                    "memory_promotion_allowed",
+                    "memory_allowed",
                     "private_chat_allowed",
                     "paid_history_allowed",
-                    "share_link_allowed",
+                    "share_profile_allowed",
+                    "retention_expires_at",
                 }.issubset(columns)
             )
             self.assertIn(

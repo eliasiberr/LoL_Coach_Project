@@ -6,6 +6,7 @@ Create Date: 2026-05-04 00:00:00+00:00
 """
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Final
 
 import sqlalchemy as sa
@@ -43,6 +44,12 @@ RIOT_VERIFICATION_LEVELS: Final[tuple[str, ...]] = (
     "approved_verified",
 )
 
+RIOT_LINK_METHODS: Final[tuple[str, ...]] = (
+    "manual_preview",
+    "rso",
+    "approved_verification",
+)
+
 MANUAL_LOOKUP_STATUSES: Final[tuple[str, ...]] = (
     "created",
     "resolved",
@@ -61,7 +68,11 @@ MATCH_QUEUE_SCOPES: Final[tuple[str, ...]] = ("ranked_solo_duo", "ranked_flex")
 
 MATCH_POSITIONS: Final[tuple[str, ...]] = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 
-SUBJECT_LABELS: Final[tuple[str, ...]] = ("selected_participant", "verified_user")
+SUBJECT_SCOPES: Final[tuple[str, ...]] = (
+    "manual_preview_target",
+    "verified_user",
+    "sample",
+)
 
 DERIVED_METRIC_TYPES: Final[tuple[str, ...]] = (
     "cs_phase",
@@ -126,7 +137,7 @@ L1_FORBIDDEN_FUTURE_TABLES: Final[tuple[str, ...]] = (
 )
 
 
-def _timestamps() -> tuple[sa.Column[sa.DateTime], sa.Column[sa.DateTime]]:
+def _timestamps() -> tuple[sa.Column[datetime], sa.Column[datetime]]:
     return (
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
@@ -143,7 +154,8 @@ def _in_constraint(column_name: str, values: tuple[str, ...], name: str) -> sa.C
 def upgrade() -> None:
     op.create_table(
         "riot_account_profiles",
-        sa.Column("puuid", sa.String(length=128), primary_key=True),
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("puuid", sa.String(length=128), nullable=False),
         sa.Column("game_name", sa.String(length=80), nullable=False),
         sa.Column("tag_line", sa.String(length=32), nullable=False),
         sa.Column("display_riot_id", sa.String(length=128), nullable=False),
@@ -154,38 +166,12 @@ def upgrade() -> None:
         *_timestamps(),
         _in_constraint("platform_route", RIOT_PLATFORM_ROUTES, "ck_riot_profiles_platform_route"),
         _in_constraint("regional_route", RIOT_REGIONAL_ROUTES, "ck_riot_profiles_regional_route"),
+        sa.UniqueConstraint("puuid", name="uq_riot_profiles_puuid"),
         sa.UniqueConstraint(
             "game_name",
             "tag_line",
             "platform_route",
             name="uq_riot_profiles_riot_id_platform",
-        ),
-    )
-    op.create_table(
-        "user_riot_account_links",
-        sa.Column("id", sa.String(length=64), primary_key=True),
-        sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
-        sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
-        sa.Column(
-            "puuid",
-            sa.String(length=128),
-            sa.ForeignKey("riot_account_profiles.puuid"),
-            nullable=False,
-        ),
-        sa.Column("verification_level", sa.String(length=48), nullable=False),
-        sa.Column("ownership_verified_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
-        *_timestamps(),
-        _in_constraint(
-            "verification_level",
-            RIOT_VERIFICATION_LEVELS,
-            "ck_user_riot_account_links_verification_level",
-        ),
-        sa.UniqueConstraint(
-            "tenant_id",
-            "user_id",
-            "puuid",
-            name="uq_user_riot_account_links_scope",
         ),
     )
     op.create_table(
@@ -242,6 +228,54 @@ def upgrade() -> None:
             "and shareable_profile_allowed = false "
             "and vod_account_link_allowed = false",
             name="ck_manual_lookup_sessions_no_durable_features",
+        ),
+    )
+    op.create_table(
+        "user_riot_account_links",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column(
+            "riot_account_profile_id",
+            sa.String(length=64),
+            sa.ForeignKey("riot_account_profiles.id"),
+            nullable=False,
+        ),
+        sa.Column("link_method", sa.String(length=48), nullable=False),
+        sa.Column("verification_level", sa.String(length=48), nullable=False),
+        sa.Column("verified_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("rso_subject", sa.String(length=160), nullable=True),
+        sa.Column(
+            "preview_session_id",
+            sa.String(length=64),
+            sa.ForeignKey("manual_lookup_sessions.id"),
+            nullable=True,
+        ),
+        sa.Column(
+            "durable_features_allowed", sa.Boolean(), nullable=False, server_default=sa.false()
+        ),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+        *_timestamps(),
+        _in_constraint("link_method", RIOT_LINK_METHODS, "ck_user_riot_account_links_method"),
+        _in_constraint(
+            "verification_level",
+            RIOT_VERIFICATION_LEVELS,
+            "ck_user_riot_account_links_verification_level",
+        ),
+        sa.CheckConstraint(
+            "(verification_level <> 'manual_preview') or ("
+            "link_method = 'manual_preview' "
+            "and durable_features_allowed = false "
+            "and verified_at is null "
+            "and expires_at is not null)",
+            name="ck_user_riot_account_links_manual_preview_not_durable",
+        ),
+        sa.UniqueConstraint(
+            "tenant_id",
+            "user_id",
+            "riot_account_profile_id",
+            name="uq_user_riot_account_links_scope",
         ),
     )
     op.create_table(
@@ -333,6 +367,18 @@ def upgrade() -> None:
         sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
         sa.Column(
+            "riot_account_profile_id",
+            sa.String(length=64),
+            sa.ForeignKey("riot_account_profiles.id"),
+            nullable=True,
+        ),
+        sa.Column(
+            "riot_account_link_id",
+            sa.String(length=64),
+            sa.ForeignKey("user_riot_account_links.id"),
+            nullable=True,
+        ),
+        sa.Column(
             "manual_lookup_session_id",
             sa.String(length=64),
             sa.ForeignKey("manual_lookup_sessions.id"),
@@ -346,22 +392,22 @@ def upgrade() -> None:
         ),
         sa.Column("participant_id", sa.Integer(), nullable=False),
         sa.Column("puuid", sa.String(length=128), nullable=False),
-        sa.Column("subject_label", sa.String(length=32), nullable=False),
+        sa.Column("subject_scope", sa.String(length=48), nullable=False),
         sa.Column("verification_level", sa.String(length=48), nullable=False),
+        sa.Column("ownership_verified", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column(
             "ownership_claim_allowed", sa.Boolean(), nullable=False, server_default=sa.false()
         ),
         sa.Column(
             "durable_features_allowed", sa.Boolean(), nullable=False, server_default=sa.false()
         ),
-        sa.Column(
-            "memory_promotion_allowed", sa.Boolean(), nullable=False, server_default=sa.false()
-        ),
+        sa.Column("memory_allowed", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("private_chat_allowed", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("paid_history_allowed", sa.Boolean(), nullable=False, server_default=sa.false()),
-        sa.Column("share_link_allowed", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("share_profile_allowed", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("retention_expires_at", sa.DateTime(timezone=True), nullable=True),
         *_timestamps(),
-        _in_constraint("subject_label", SUBJECT_LABELS, "ck_user_match_subjects_label"),
+        _in_constraint("subject_scope", SUBJECT_SCOPES, "ck_user_match_subjects_scope"),
         _in_constraint(
             "verification_level",
             RIOT_VERIFICATION_LEVELS,
@@ -369,13 +415,16 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "(verification_level <> 'manual_preview') or ("
-            "subject_label = 'selected_participant' "
+            "subject_scope = 'manual_preview_target' "
+            "and riot_account_link_id is null "
+            "and ownership_verified = false "
             "and ownership_claim_allowed = false "
             "and durable_features_allowed = false "
-            "and memory_promotion_allowed = false "
+            "and memory_allowed = false "
             "and private_chat_allowed = false "
             "and paid_history_allowed = false "
-            "and share_link_allowed = false)",
+            "and share_profile_allowed = false "
+            "and retention_expires_at is not null)",
             name="ck_user_match_subjects_manual_preview_no_durable_features",
         ),
     )
@@ -490,6 +539,6 @@ def downgrade() -> None:
     op.drop_table("match_participants")
     op.drop_table("riot_raw_snapshots")
     op.drop_table("matches")
-    op.drop_table("manual_lookup_sessions")
     op.drop_table("user_riot_account_links")
+    op.drop_table("manual_lookup_sessions")
     op.drop_table("riot_account_profiles")
