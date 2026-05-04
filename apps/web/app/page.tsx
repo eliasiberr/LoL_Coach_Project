@@ -128,6 +128,23 @@ export default function Home() {
               </div>
             </article>
 
+            <section className="privacy-panel" aria-labelledby="manual-preview-title">
+              <div>
+                <SectionLabel className="eyebrow">Unverified preview</SectionLabel>
+                <h2 id="manual-preview-title">Manual Riot ID lookup preview</h2>
+              </div>
+              <p className="citation">
+                Entering a Riot ID reviews the selected participant only. It does
+                not verify account ownership or unlock durable memory, private
+                coach chat, paid account history, shareable profiles, or
+                VOD-to-account linking.
+              </p>
+              <ReviewAction className="habit-text">
+                Public custom-match history stays hidden unless the relevant
+                player opts in under the required model.
+              </ReviewAction>
+            </section>
+
             <section className="habit-panel" aria-labelledby="habit-title">
               <h2 id="habit-title">Current Habit</h2>
               <ReviewAction className="habit-text">

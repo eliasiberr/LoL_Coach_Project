@@ -111,6 +111,41 @@ def test_report_export_shell_requires_tenant_scope__T_L0_SEC_048() -> None:
         raise AssertionError("report export shell must fail closed without tenant scope")
 
 
+def test_manual_lookup_preview_shell_is_unverified_and_private__T_L1_CC_008_T_L1_UX_004() -> None:
+    response = TestClient(app).post(
+        "/riot/manual-lookup-sessions",
+        headers={"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"},
+        json={
+            "manual_lookup_session_id": "lookup-1",
+            "game_name": "Player",
+            "tag_line": "NA1",
+            "platform_route": "na1",
+        },
+    )
+
+    if response.status_code != 202:
+        raise AssertionError("manual lookup preview shell must queue scoped preview requests")
+    payload = response.json()
+    if payload["flow_label"] != "Manual Riot ID lookup preview":
+        raise AssertionError("manual lookup preview must not be labeled as account connection")
+    if payload["preview_label"] != "Unverified preview":
+        raise AssertionError("manual lookup preview must visibly mark the subject unverified")
+    if payload["subject_label"] != "selected participant":
+        raise AssertionError("manual lookup preview must avoid ownership-language subject labels")
+    if payload["durable_features_allowed"] is not False:
+        raise AssertionError("manual lookup preview must not unlock durable features")
+    if payload["ownership_claim_allowed"] is not False:
+        raise AssertionError("manual lookup preview must not claim ownership")
+    if payload["public_custom_match_history_visible"] is not False:
+        raise AssertionError("manual lookup preview must hide public custom-match history")
+    if payload["custom_match_history_opt_in_required"] is not True:
+        raise AssertionError("custom-match history must require relevant player opt-in")
+    if "Connect Riot account" in response.text:
+        raise AssertionError("manual lookup preview must not claim account connection")
+    if "RIOT_API_KEY" in response.text:
+        raise AssertionError("manual lookup preview leaked Riot secret key name")
+
+
 def test_source_deletion_shell_disables_retrieval_synchronously__T_CC_SEC_034() -> None:
     response = TestClient(app).post(
         "/privacy/source-deletions",

@@ -1,4 +1,5 @@
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from app.settings import ApiSettings
@@ -64,6 +65,68 @@ class ManualPreviewPolicy:
 
     def as_dict(self) -> dict[str, str | bool]:
         return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class ManualLookupPreview:
+    manual_lookup_session_id: str
+    flow_label: str
+    preview_label: str
+    requested_riot_id: str
+    platform_route: str
+    regional_route: str
+    verification_level: str
+    subject_label: str
+    retention_expires_at: str
+    durable_features_allowed: bool
+    ownership_claim_allowed: bool
+    public_custom_match_history_visible: bool
+    custom_match_history_opt_in_required: bool
+    memory_promotion_allowed: bool
+    private_chat_allowed: bool
+    paid_history_allowed: bool
+    shareable_profile_allowed: bool
+    vod_account_link_allowed: bool
+    post_game_only: bool = True
+    public_history_reason: str = (
+        "public custom-match history stays hidden unless the relevant player opts in"
+    )
+
+    def as_dict(self) -> dict[str, str | bool]:
+        return asdict(self)
+
+
+def build_manual_lookup_preview(
+    *,
+    manual_lookup_session_id: str,
+    game_name: str,
+    tag_line: str,
+    platform_route: RiotPlatformRoute,
+    requested_at: datetime | None = None,
+) -> ManualLookupPreview:
+    timestamp = requested_at if requested_at is not None else datetime.now(UTC)
+    regional_route = REGIONAL_ROUTE_BY_PLATFORM[platform_route]
+    policy = ManualPreviewPolicy()
+    return ManualLookupPreview(
+        manual_lookup_session_id=manual_lookup_session_id,
+        flow_label="Manual Riot ID lookup preview",
+        preview_label="Unverified preview",
+        requested_riot_id=f"{game_name.strip()}#{tag_line.strip()}",
+        platform_route=platform_route.value,
+        regional_route=regional_route.value,
+        verification_level=policy.verification_level,
+        subject_label=policy.subject_label,
+        retention_expires_at=(timestamp + timedelta(hours=24)).isoformat(),
+        durable_features_allowed=policy.durable_features_allowed,
+        ownership_claim_allowed=False,
+        public_custom_match_history_visible=False,
+        custom_match_history_opt_in_required=True,
+        memory_promotion_allowed=policy.memory_promotion_allowed,
+        private_chat_allowed=policy.private_chat_allowed,
+        paid_history_allowed=policy.paid_history_allowed,
+        shareable_profile_allowed=policy.shareable_profile_allowed,
+        vod_account_link_allowed=policy.vod_account_link_allowed,
+    )
 
 
 def riot_api_key_configured(settings: ApiSettings | None = None) -> bool:

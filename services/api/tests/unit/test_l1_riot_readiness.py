@@ -3,7 +3,12 @@ from typing import cast
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.riot import RiotPlatformRoute, RiotRegionalRoute, l1_riot_readiness
+from app.riot import (
+    RiotPlatformRoute,
+    RiotRegionalRoute,
+    build_manual_lookup_preview,
+    l1_riot_readiness,
+)
 from app.settings import ApiSettings
 
 
@@ -69,6 +74,57 @@ def test_l1_manual_preview_policy_blocks_durable_surfaces__T_L1_SEC_001_T_L1_SEC
     assert payload["future_surfaces_enabled"] == ()  # nosec B101
 
 
+def test_manual_lookup_preview_is_labeled_unverified__T_L1_CC_008_T_L1_CC_003() -> None:
+    preview = build_manual_lookup_preview(
+        manual_lookup_session_id="lookup-1",
+        game_name="Player",
+        tag_line="NA1",
+        platform_route=RiotPlatformRoute.NA1,
+    ).as_dict()
+
+    if preview["flow_label"] != "Manual Riot ID lookup preview":
+        raise AssertionError("manual lookup flow must not be labeled as account connection")
+    if preview["preview_label"] != "Unverified preview":
+        raise AssertionError("manual lookup must be visibly labeled as unverified")
+    if preview["requested_riot_id"] != "Player#NA1":
+        raise AssertionError("manual lookup must display Riot ID as gameName#tagLine")
+    if preview["subject_label"] != "selected participant":
+        raise AssertionError("manual lookup must label the subject as selected participant")
+    if "Connect Riot account" in str(preview):
+        raise AssertionError("manual lookup preview must not claim account connection")
+
+
+def test_manual_lookup_preview_blocks_history_and_durable_claims__T_L1_SEC_010_T_L1_UX_004() -> (
+    None
+):
+    preview = build_manual_lookup_preview(
+        manual_lookup_session_id="lookup-1",
+        game_name="Player",
+        tag_line="NA1",
+        platform_route=RiotPlatformRoute.NA1,
+    ).as_dict()
+
+    if preview["verification_level"] != "manual_preview":
+        raise AssertionError("manual lookup session must stay manual_preview")
+    if preview["durable_features_allowed"] is not False:
+        raise AssertionError("manual lookup must not unlock durable features")
+    if preview["ownership_claim_allowed"] is not False:
+        raise AssertionError("manual lookup must not make account ownership claims")
+    if preview["public_custom_match_history_visible"] is not False:
+        raise AssertionError("custom-match history must stay hidden without opt-in")
+    if preview["custom_match_history_opt_in_required"] is not True:
+        raise AssertionError("custom-match history requires player opt-in")
+    for key in (
+        "memory_promotion_allowed",
+        "private_chat_allowed",
+        "paid_history_allowed",
+        "shareable_profile_allowed",
+        "vod_account_link_allowed",
+    ):
+        if preview[key] is not False:
+            raise AssertionError(f"manual lookup preview must keep {key} disabled")
+
+
 def test_l1_riot_readiness_endpoint_does_not_leak_secrets__T_L1_CC_006() -> None:
     response = TestClient(app).get("/riot/readiness")
 
@@ -85,3 +141,51 @@ def test_l1_riot_readiness_endpoint_does_not_leak_secrets__T_L1_CC_006() -> None
         raise AssertionError("manual lookup readiness must be labeled as preview-only")
     if "RIOT_API_KEY" in response.text:
         raise AssertionError("readiness endpoint leaked Riot secret env var name")
+
+
+def test_manual_lookup_preview_endpoint_requires_tenant_scope__T_L1_SEC_010() -> None:
+    response = TestClient(app).post(
+        "/riot/manual-lookup-sessions",
+        json={
+            "manual_lookup_session_id": "lookup-1",
+            "game_name": "Player",
+            "tag_line": "NA1",
+            "platform_route": "na1",
+        },
+    )
+
+    if response.status_code != 403:
+        raise AssertionError("manual lookup preview must require tenant scope")
+    if response.json()["detail"]["error_code"] != "tenant_scope_required":
+        raise AssertionError("manual lookup preview must fail closed without tenant scope")
+
+
+def test_manual_lookup_preview_endpoint_returns_safe_preview__T_L1_CC_008_T_L1_UX_004() -> None:
+    response = TestClient(app).post(
+        "/riot/manual-lookup-sessions",
+        headers={"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"},
+        json={
+            "manual_lookup_session_id": "lookup-1",
+            "game_name": "Player",
+            "tag_line": "NA1",
+            "platform_route": "na1",
+        },
+    )
+
+    if response.status_code != 202:
+        raise AssertionError("manual lookup preview shell must accept scoped requests")
+    payload = response.json()
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("manual lookup preview must echo resolved tenant scope")
+    if payload["flow_label"] != "Manual Riot ID lookup preview":
+        raise AssertionError("manual lookup endpoint must use preview copy")
+    if payload["preview_label"] != "Unverified preview":
+        raise AssertionError("manual lookup endpoint must label the preview as unverified")
+    if payload["ownership_claim_allowed"] is not False:
+        raise AssertionError("manual lookup endpoint must not claim ownership")
+    if payload["public_custom_match_history_visible"] is not False:
+        raise AssertionError("manual lookup endpoint must hide public custom-match history")
+    if payload["forbidden_surfaces_enabled"] != []:
+        raise AssertionError("manual lookup endpoint must not enable future surfaces")
+    if "RIOT_API_KEY" in response.text:
+        raise AssertionError("manual lookup endpoint leaked Riot secret env var name")
