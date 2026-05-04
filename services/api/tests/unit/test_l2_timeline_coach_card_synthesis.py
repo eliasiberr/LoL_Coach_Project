@@ -6,7 +6,9 @@ from typing import cast
 import pytest
 
 from app.riot import (
+    ManualPreviewDurableFeatureSurface,
     TimelineCoachCardSynthesisResult,
+    evaluate_manual_preview_durable_feature_gate,
     generate_timeline_candidate_claims,
     synthesize_timeline_coach_card_report,
 )
@@ -112,6 +114,47 @@ class TestL2TimelineCoachCardSynthesis(unittest.TestCase):
         positive = cast(dict[str, object], positive)
         self.assertIn(primary["claim_id"], report.claim_ids)
         self.assertIn(positive["claim_id"], report.claim_ids)
+
+    def test_manual_preview_report_keeps_durable_private_surfaces_blocked__T_L2_CC_009(
+        self,
+    ) -> None:
+        candidate = derived_candidate()
+        result = synthesize_timeline_coach_card_report(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=candidate,
+        )
+        report = result.player_match_report
+
+        self.assertIsNotNone(report)
+        if report is None:
+            raise AssertionError("published manual-preview result must include the preview report")
+        self.assertFalse(candidate.user_match_subject.ownership_verified)
+        self.assertFalse(candidate.user_match_subject.durable_features_allowed)
+        self.assertFalse(candidate.user_match_subject.memory_allowed)
+        self.assertFalse(candidate.user_match_subject.private_chat_allowed)
+        self.assertFalse(candidate.user_match_subject.paid_history_allowed)
+        self.assertFalse(candidate.user_match_subject.share_profile_allowed)
+        self.assertFalse(result.memory_written)
+        self.assertFalse(result.chat_enabled)
+        self.assertEqual((), result.future_surfaces_enabled)
+        self.assertFalse(report.memory_written)
+        self.assertFalse(report.chat_enabled)
+        self.assertEqual((), report.future_surfaces_enabled)
+        habit = report.report_payload["primary_next_game_habit"]
+        if not isinstance(habit, dict):
+            raise AssertionError("report habit payload must be an object")
+        habit = cast(dict[str, object], habit)
+        self.assertIs(habit["memory_written"], False)
+
+        for surface in ManualPreviewDurableFeatureSurface:
+            decision = evaluate_manual_preview_durable_feature_gate(
+                user_match_subject=candidate.user_match_subject,
+                requested_surface=surface,
+            )
+            self.assertFalse(decision.allowed)
+            self.assertEqual("manual_preview_not_durable", decision.reason_code)
+            self.assertTrue(decision.no_durable_row_written)
 
     def test_missing_evidence_blocks_publication_and_records_retry__T_L2_IT_900(self) -> None:
         candidate = derived_candidate()

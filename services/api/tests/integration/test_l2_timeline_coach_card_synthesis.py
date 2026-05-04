@@ -60,6 +60,19 @@ def test_timeline_coach_card_endpoint_publishes_report_rows__T_L2_E2E_001() -> N
         raise AssertionError("P2b must not enable memory or chat surfaces")
     if payload["future_surfaces_enabled"] != []:
         raise AssertionError("P2b must not enable future surfaces")
+    subject = payload["normalized_rows"]["user_match_subject"]
+    if subject["verification_level"] != "manual_preview":
+        raise AssertionError("this endpoint fixture must exercise the manual-preview boundary")
+    for blocked_flag in (
+        "ownership_verified",
+        "durable_features_allowed",
+        "memory_allowed",
+        "private_chat_allowed",
+        "paid_history_allowed",
+        "share_profile_allowed",
+    ):
+        if subject[blocked_flag] is not False:
+            raise AssertionError(f"manual-preview subject must keep {blocked_flag}=false")
 
     report = payload["player_match_report"]
     if not isinstance(report, dict):
@@ -75,6 +88,16 @@ def test_timeline_coach_card_endpoint_publishes_report_rows__T_L2_E2E_001() -> N
         raise AssertionError("report JSON must reference durable claim IDs")
     if len(payload["coaching_findings"]) != 1:
         raise AssertionError("timeline Coach Card must publish one finding")
+    if report["memory_written"] is not False or report["chat_enabled"] is not False:
+        raise AssertionError("manual-preview report must not create durable memory or private chat")
+    if report["future_surfaces_enabled"] != []:
+        raise AssertionError("manual-preview report must not enable durable future surfaces")
+    habit = report_payload["primary_next_game_habit"]
+    if not isinstance(habit, dict):
+        raise AssertionError("report habit payload must be an object")
+    habit = cast(dict[str, object], habit)
+    if habit["memory_written"] is not False:
+        raise AssertionError("manual-preview habit handoff must not write durable memory")
     claim_roles = {claim["claim_role"] for claim in payload["coaching_claims"]}
     if claim_roles != {"primary_improvement", "positive_behavior"}:
         raise AssertionError("timeline Coach Card must include improvement and positive claims")
