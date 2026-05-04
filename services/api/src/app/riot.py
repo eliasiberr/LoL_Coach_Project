@@ -3510,8 +3510,24 @@ def synthesize_timeline_coach_card_report(
                 ),
             )
         )
+    elif any(claim.support_label == "limited_data" for claim in positive_claims):
+        publication_checks.append(
+            _timeline_claim_quality_check(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                check_id="T-L2-CC-021",
+                gate_class="positive_evidence",
+                error_code="positive_behavior_limited_data",
+                reason=(
+                    "Positive behavior must be evidenced by the same match; limited_data cannot "
+                    "publish as positive feedback."
+                ),
+            )
+        )
     if publication_checks:
-        if not positive_claims:
+        if not positive_claims or any(
+            check.error_code == "positive_behavior_limited_data" for check in publication_checks
+        ):
             retry_actions.append("search_same_match_positive")
         return _blocked_timeline_coach_card_result(
             tenant_id=tenant_id,
@@ -3749,6 +3765,35 @@ def validate_timeline_candidate_claims(
                     check_id="T-L2-CC-022",
                     error_code="candidate_claim_live_advice_language",
                     reason="Candidate claims must be written as post-game review, not live calls.",
+                )
+            )
+
+        if _contains_generic_coaching_prose(claim.claim_text):
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-021",
+                    gate_class="model_structured_output",
+                    error_code="candidate_claim_generic_prose",
+                    reason="Candidate claims must be match-specific, not generic coaching prose.",
+                )
+            )
+
+        if _contains_role_or_rank_mismatch(claim.claim_text):
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-021",
+                    gate_class="model_structured_output",
+                    error_code="candidate_claim_role_rank_mismatch",
+                    reason=(
+                        "Candidate claims for the ranked ADC wedge cannot assert another role "
+                        "or unsupported rank context."
+                    ),
                 )
             )
 
@@ -4591,6 +4636,36 @@ def _contains_live_advice_language(claim_text: str) -> bool:
         " rotate now ",
     )
     return any(fragment in lowered for fragment in forbidden_fragments)
+
+
+def _contains_generic_coaching_prose(claim_text: str) -> bool:
+    lowered = f" {claim_text.lower()} "
+    for punctuation in (".", ",", "!", "?", ";", ":"):
+        lowered = lowered.replace(punctuation, " ")
+    generic_fragments = (
+        " play better ",
+        " improve your positioning ",
+        " focus on fundamentals ",
+        " just farm more ",
+        " be more aggressive ",
+    )
+    return any(fragment in lowered for fragment in generic_fragments)
+
+
+def _contains_role_or_rank_mismatch(claim_text: str) -> bool:
+    lowered = f" {claim_text.lower()} "
+    for punctuation in (".", ",", "!", "?", ";", ":"):
+        lowered = lowered.replace(punctuation, " ")
+    mismatched_fragments = (
+        " top laner ",
+        " jungler ",
+        " jungle path ",
+        " mid laner ",
+        " support player ",
+        " challenger lobby ",
+        " bronze player ",
+    )
+    return any(fragment in lowered for fragment in mismatched_fragments)
 
 
 def pick_compact_eligible_matches(
