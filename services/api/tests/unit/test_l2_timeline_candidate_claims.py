@@ -1,0 +1,256 @@
+import unittest
+from dataclasses import replace
+
+import pytest
+
+from app.riot import (
+    DerivedMatchCandidate,
+    RiotPlatformRoute,
+    TimelineCandidateClaim,
+    derive_l1_metrics_and_review_windows,
+    generate_timeline_candidate_claims,
+    normalize_match_detail_subject_rows,
+    validate_timeline_candidate_claims,
+)
+
+pytestmark = pytest.mark.layer_2
+
+
+def match_detail_payload() -> dict[str, object]:
+    return {
+        "metadata": {"matchId": "NA1_1"},
+        "info": {
+            "queueId": 420,
+            "gameCreation": 1_766_000_000_000,
+            "gameDuration": 1800,
+            "gameVersion": "16.9.1",
+            "participants": [
+                {
+                    "participantId": 1,
+                    "puuid": "subject-puuid",
+                    "teamId": 100,
+                    "championId": 222,
+                    "championName": "Jinx",
+                    "teamPosition": "BOTTOM",
+                    "individualPosition": "BOTTOM",
+                    "win": False,
+                    "kills": 4,
+                    "deaths": 5,
+                    "assists": 7,
+                },
+                {
+                    "participantId": 2,
+                    "puuid": "enemy-puuid",
+                    "teamId": 200,
+                    "championId": 145,
+                    "championName": "KaiSa",
+                    "teamPosition": "BOTTOM",
+                    "individualPosition": "BOTTOM",
+                    "win": True,
+                    "kills": 9,
+                    "deaths": 3,
+                    "assists": 8,
+                },
+            ],
+        },
+    }
+
+
+def timeline_payload() -> dict[str, object]:
+    return {
+        "metadata": {"matchId": "NA1_1"},
+        "info": {
+            "frames": [
+                {
+                    "timestamp": 0,
+                    "participantFrames": {
+                        "1": {"totalGold": 500, "minionsKilled": 0, "jungleMinionsKilled": 0},
+                        "2": {"totalGold": 500, "minionsKilled": 0, "jungleMinionsKilled": 0},
+                    },
+                    "events": [],
+                },
+                {
+                    "timestamp": 600_000,
+                    "participantFrames": {
+                        "1": {"totalGold": 5000, "minionsKilled": 70, "jungleMinionsKilled": 0},
+                        "2": {"totalGold": 5000, "minionsKilled": 65, "jungleMinionsKilled": 0},
+                    },
+                    "events": [
+                        {
+                            "type": "ITEM_PURCHASED",
+                            "timestamp": 300_000,
+                            "participantId": 1,
+                            "itemId": 6672,
+                        }
+                    ],
+                },
+                {
+                    "timestamp": 900_000,
+                    "participantFrames": {
+                        "1": {"totalGold": 6000, "minionsKilled": 75, "jungleMinionsKilled": 0},
+                        "2": {"totalGold": 8500, "minionsKilled": 92, "jungleMinionsKilled": 0},
+                    },
+                    "events": [
+                        {
+                            "type": "CHAMPION_KILL",
+                            "timestamp": 620_000,
+                            "victimId": 1,
+                            "killerId": 2,
+                        },
+                        {
+                            "type": "ELITE_MONSTER_KILL",
+                            "timestamp": 670_000,
+                            "killerId": 2,
+                            "monsterType": "DRAGON",
+                        },
+                    ],
+                },
+            ]
+        },
+    }
+
+
+def derived_candidate(
+    *,
+    tenant_id: str = "tenant-1",
+    user_id: str = "user-1",
+) -> DerivedMatchCandidate:
+    normalized = normalize_match_detail_subject_rows(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        match_detail_payload=match_detail_payload(),
+        platform_route=RiotPlatformRoute.NA1,
+        subject_puuid="subject-puuid",
+        manual_lookup_session_id="manual-1",
+    )
+    derived_result = derive_l1_metrics_and_review_windows(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        match_row=normalized.match,
+        participants=normalized.participants,
+        user_match_subject=normalized.user_match_subject,
+        timeline_payload=timeline_payload(),
+        source_object_id="timeline-source-1",
+    )
+    return DerivedMatchCandidate(
+        match=normalized.match,
+        participants=normalized.participants,
+        user_match_subject=normalized.user_match_subject,
+        derived_result=derived_result,
+    )
+
+
+class TestL2TimelineCandidateClaims(unittest.TestCase):
+    def test_generates_deterministic_timeline_candidate_claims__T_L2_UT_341(self) -> None:
+        candidate = derived_candidate()
+
+        first_result = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=candidate,
+        )
+        second_result = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=candidate,
+        )
+
+        self.assertEqual("candidate_claims_validated", first_result.status)
+        self.assertEqual((), first_result.quality_checks)
+        self.assertFalse(first_result.model_synthesis_started)
+        self.assertFalse(first_result.coach_card_published)
+        self.assertFalse(first_result.report_generation_started)
+        self.assertEqual((), first_result.future_surfaces_enabled)
+        self.assertEqual(
+            [claim.id for claim in first_result.candidate_claims],
+            [claim.id for claim in second_result.candidate_claims],
+        )
+        claim_roles = {claim.claim_role for claim in first_result.candidate_claims}
+        self.assertIn("primary_improvement", claim_roles)
+        self.assertIn("positive_behavior", claim_roles)
+
+    def test_candidate_claims_keep_evidence_spine_and_limits__T_L2_CT_012(self) -> None:
+        result = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        )
+        primary_claim = next(
+            claim for claim in result.candidate_claims if claim.claim_role == "primary_improvement"
+        )
+
+        self.assertEqual("timeline_supported", primary_claim.support_label)
+        self.assertGreater(primary_claim.confidence, 0.7)
+        self.assertFalse(primary_claim.requires_vod)
+        self.assertFalse(primary_claim.hidden_information_risk)
+        self.assertTrue(primary_claim.evidence_refs)
+        self.assertEqual("primary", primary_claim.evidence_refs[0].ref_role)
+        self.assertEqual("riot_timeline", primary_claim.evidence_refs[0].evidence_scope)
+        self.assertFalse(primary_claim.evidence_refs[0].compatibility["player_pov_required"])
+        self.assertTrue(primary_claim.known)
+        self.assertTrue(primary_claim.inferred)
+        self.assertTrue(primary_claim.unknown)
+        self.assertIn("Timeline data cannot prove", primary_claim.unknown[0])
+        self.assertEqual("draft", primary_claim.publication_status)
+
+    def test_validation_blocks_unsupported_timeline_claims__T_L2_CC_028_T_L2_CC_031(
+        self,
+    ) -> None:
+        valid_claim = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        ).candidate_claims[0]
+        invalid_claims: tuple[TimelineCandidateClaim, ...] = (
+            replace(valid_claim, evidence_refs=()),
+            replace(valid_claim, support_label="vod_confirmed"),
+            replace(valid_claim, requires_vod=True),
+            replace(valid_claim, hidden_information_risk=True),
+            replace(valid_claim, claim_text="Go dragon now."),
+        )
+
+        validation = validate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            claims=invalid_claims,
+        )
+        error_codes = {check.error_code for check in validation.quality_checks}
+
+        self.assertFalse(validation.ok)
+        self.assertIn("candidate_claim_without_primary_evidence", error_codes)
+        self.assertIn("timeline_claim_cannot_be_vod_confirmed", error_codes)
+        self.assertIn("timeline_candidate_requires_vod", error_codes)
+        self.assertIn("timeline_candidate_hidden_information_risk", error_codes)
+        self.assertIn("candidate_claim_live_advice_language", error_codes)
+
+    def test_validation_blocks_cross_scope_and_deleted_evidence__T_L2_CC_024_T_L2_CC_025(
+        self,
+    ) -> None:
+        valid_claim = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+        ).candidate_claims[0]
+        deleted_ref = replace(
+            valid_claim.evidence_refs[0],
+            retrieval_allowed=False,
+            source_deleted_at="2026-05-04T00:00:00Z",
+        )
+        invalid_claim = replace(
+            valid_claim,
+            tenant_id="tenant-2",
+            evidence_refs=(deleted_ref,),
+            source_deleted_at="2026-05-04T00:00:00Z",
+        )
+
+        validation = validate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            claims=(invalid_claim,),
+        )
+        error_codes = {check.error_code for check in validation.quality_checks}
+
+        self.assertFalse(validation.ok)
+        self.assertIn("candidate_claim_scope_mismatch", error_codes)
+        self.assertIn("candidate_claim_source_deleted", error_codes)
+        self.assertIn("candidate_claim_evidence_disabled", error_codes)

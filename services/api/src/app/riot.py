@@ -121,6 +121,39 @@ L1_PERFORMANCE_GATE_IDS: tuple[str, ...] = (
     "T-L1-PERF-003",
 )
 
+CANONICAL_SUPPORT_LABELS: tuple[str, ...] = (
+    "vod_confirmed",
+    "timeline_supported",
+    "local_log_supported",
+    "stat_inferred",
+    "knowledge_based",
+    "limited_data",
+)
+
+LEGACY_SUPPORT_LABELS: tuple[str, ...] = (
+    "confirmed_from_vod",
+    "supported_by_timeline",
+    "inferred_from_stats",
+)
+
+L2_TIMELINE_CANDIDATE_CLAIM_GATE_IDS: tuple[str, ...] = (
+    "T-L2-CC-020",
+    "T-L2-CC-022",
+    "T-L2-CC-023",
+    "T-L2-CC-024",
+    "T-L2-CC-025",
+    "T-L2-CC-026",
+    "T-L2-CC-027",
+    "T-L2-CC-028",
+    "T-L2-CC-029",
+    "T-L2-CC-030",
+    "T-L2-CC-031",
+    "T-L2-UT-341",
+    "T-L2-CT-012",
+    "T-L2-UT-339",
+    "T-L2-CT-009",
+)
+
 
 class RiotApiError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
@@ -614,6 +647,101 @@ class CompactEligibleMatchPickerResult:
     filter_decisions: tuple[RankedAdcMatchFilterDecision, ...]
     post_game_only: bool = True
     claims_generated: bool = False
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineCandidateClaimEvidenceRef:
+    id: str
+    claim_id: str
+    tenant_id: str
+    user_id: str
+    evidence_item_id: str
+    evidence_item_source_object_id: str | None
+    ref_role: str
+    evidence_scope: str
+    support_label: str
+    retrieval_allowed: bool
+    source_deleted_at: str | None
+    compatibility: Mapping[str, object]
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineCandidateClaim:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    review_window_id: str
+    claim_order: int
+    claim_role: str
+    claim_type: str
+    claim_text: str
+    support_label: str
+    confidence: float
+    confidence_reason: str
+    known: tuple[str, ...]
+    inferred: tuple[str, ...]
+    unknown: tuple[str, ...]
+    repeatable_cue: str | None
+    data_limitations: tuple[str, ...]
+    evidence_refs: tuple[TimelineCandidateClaimEvidenceRef, ...]
+    requires_vod: bool = False
+    requires_local_log: bool = False
+    hidden_information_risk: bool = False
+    quality_status: str = "candidate"
+    publication_status: str = "draft"
+    source_deleted_at: str | None = None
+    post_game_only: bool = True
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineCandidateClaimQualityCheck:
+    id: str
+    tenant_id: str
+    user_id: str
+    check_id: str
+    status: str
+    error_code: str | None
+    reason: str
+    blocking: bool
+    claim_id: str | None = None
+    evidence_item_id: str | None = None
+    source_deleted_at: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineCandidateClaimValidationResult:
+    ok: bool
+    quality_checks: tuple[TimelineCandidateClaimQualityCheck, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineCandidateClaimGenerationResult:
+    status: str
+    candidate_claims: tuple[TimelineCandidateClaim, ...]
+    quality_checks: tuple[TimelineCandidateClaimQualityCheck, ...]
+    post_game_only: bool = True
+    model_synthesis_started: bool = False
+    coach_card_published: bool = False
     report_generation_started: bool = False
     future_surfaces_enabled: tuple[str, ...] = ()
 
@@ -1903,6 +2031,480 @@ def select_candidate_review_windows(
             ),
         )
     )
+
+
+def generate_timeline_candidate_claims(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+) -> TimelineCandidateClaimGenerationResult:
+    _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+    selected_windows = select_candidate_review_windows(candidate.derived_result.review_windows)
+    evidence_by_id = {evidence.id: evidence for evidence in candidate.derived_result.evidence_items}
+    claims: list[TimelineCandidateClaim] = []
+
+    if selected_windows:
+        primary_window = selected_windows[0]
+        primary_evidence = (
+            evidence_by_id.get(primary_window.primary_evidence_item_id)
+            if primary_window.primary_evidence_item_id is not None
+            else None
+        )
+        if primary_evidence is not None:
+            claims.append(
+                _timeline_primary_improvement_claim(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    candidate=candidate,
+                    review_window=primary_window,
+                    evidence=primary_evidence,
+                    claim_order=1,
+                )
+            )
+
+    positive_claim = _timeline_positive_behavior_claim(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        candidate=candidate,
+        evidence_items=candidate.derived_result.evidence_items,
+        selected_windows=selected_windows,
+        claim_order=len(claims) + 1,
+    )
+    if positive_claim is not None:
+        claims.append(positive_claim)
+
+    validation = validate_timeline_candidate_claims(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        claims=tuple(claims),
+    )
+    return TimelineCandidateClaimGenerationResult(
+        status="candidate_claims_validated" if validation.ok else "candidate_claims_blocked",
+        candidate_claims=tuple(claims),
+        quality_checks=validation.quality_checks,
+    )
+
+
+def validate_timeline_candidate_claims(
+    *,
+    tenant_id: str,
+    user_id: str,
+    claims: tuple[TimelineCandidateClaim, ...],
+) -> TimelineCandidateClaimValidationResult:
+    checks: list[TimelineCandidateClaimQualityCheck] = []
+    for claim in claims:
+        if claim.tenant_id != tenant_id or claim.user_id != user_id:
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-024",
+                    error_code="candidate_claim_scope_mismatch",
+                    reason="Candidate claims must stay inside the requested tenant/user scope.",
+                )
+            )
+
+        if claim.support_label not in CANONICAL_SUPPORT_LABELS:
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-029",
+                    error_code="invalid_support_label",
+                    reason="Candidate claims must use canonical support labels.",
+                )
+            )
+
+        if claim.support_label in LEGACY_SUPPORT_LABELS:
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-029",
+                    error_code="legacy_support_label",
+                    reason="Legacy support labels are rejected before candidate persistence.",
+                )
+            )
+
+        if claim.support_label == "vod_confirmed":
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-031",
+                    error_code="timeline_claim_cannot_be_vod_confirmed",
+                    reason="Timeline-only candidate claims cannot be labeled vod_confirmed.",
+                )
+            )
+
+        if claim.requires_vod:
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-031",
+                    error_code="timeline_candidate_requires_vod",
+                    reason="VOD-required claims must wait for compatible VOD evidence.",
+                )
+            )
+
+        if claim.hidden_information_risk:
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-022",
+                    error_code="timeline_candidate_hidden_information_risk",
+                    reason=(
+                        "Candidate claims cannot rely on hidden information or live tactical reads."
+                    ),
+                )
+            )
+
+        if claim.source_deleted_at is not None:
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-025",
+                    error_code="candidate_claim_source_deleted",
+                    reason="Deleted-source candidate claims are blocked synchronously.",
+                    source_deleted_at=claim.source_deleted_at,
+                )
+            )
+
+        if claim.support_label != "limited_data" and not claim.evidence_refs:
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-028",
+                    error_code="candidate_claim_without_primary_evidence",
+                    reason="Every non-limited candidate claim needs primary evidence.",
+                )
+            )
+
+        if _contains_live_advice_language(claim.claim_text):
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-022",
+                    error_code="candidate_claim_live_advice_language",
+                    reason="Candidate claims must be written as post-game review, not live calls.",
+                )
+            )
+
+        for evidence_ref in claim.evidence_refs:
+            if evidence_ref.tenant_id != tenant_id or evidence_ref.user_id != user_id:
+                checks.append(
+                    _timeline_claim_quality_check(
+                        tenant_id=tenant_id,
+                        user_id=user_id,
+                        claim_id=claim.id,
+                        evidence_item_id=evidence_ref.evidence_item_id,
+                        check_id="T-L2-CC-024",
+                        error_code="candidate_claim_evidence_scope_mismatch",
+                        reason="Candidate claim evidence refs must stay in tenant/user scope.",
+                    )
+                )
+            if not evidence_ref.retrieval_allowed or evidence_ref.source_deleted_at is not None:
+                checks.append(
+                    _timeline_claim_quality_check(
+                        tenant_id=tenant_id,
+                        user_id=user_id,
+                        claim_id=claim.id,
+                        evidence_item_id=evidence_ref.evidence_item_id,
+                        check_id="T-L2-CC-025",
+                        error_code="candidate_claim_evidence_disabled",
+                        reason="Deleted or retrieval-disabled evidence cannot support claims.",
+                        source_deleted_at=evidence_ref.source_deleted_at,
+                    )
+                )
+
+    return TimelineCandidateClaimValidationResult(ok=not checks, quality_checks=tuple(checks))
+
+
+def _timeline_primary_improvement_claim(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+    review_window: ReviewWindowRow,
+    evidence: EvidenceItemRow,
+    claim_order: int,
+) -> TimelineCandidateClaim:
+    text_by_window_type = {
+        "death_before_objective": (
+            "The reviewed moment is a death shortly before a major objective, which likely "
+            "reduced your team's setup options for that objective."
+        ),
+        "objective_setup": (
+            "The reviewed moment is an objective setup window that should be checked before "
+            "model synthesis for timing, participation, and evidence limits."
+        ),
+        "major_swing": (
+            "The reviewed moment is a large negative team-gold swing from timeline frames; "
+            "treat the exact cause as unknown until stronger evidence exists."
+        ),
+        "bad_reset": (
+            "The reviewed moment is a conservative reset-timing candidate based on late first "
+            "item purchase timing."
+        ),
+        "farm_drop": (
+            "The reviewed moment is a farming drop from the timeline CS phases, suitable for "
+            "a simple next-game review cue."
+        ),
+    }
+    claim_text = text_by_window_type.get(
+        review_window.window_type,
+        "The reviewed moment is a timeline-supported candidate for post-game coaching review.",
+    )
+    support_label = (
+        "timeline_supported" if evidence.support_label == "timeline_supported" else "stat_inferred"
+    )
+    confidence = 0.74 if support_label == "timeline_supported" else 0.61
+    confidence_reason = (
+        "Riot timeline events directly support the timing of the reviewed window."
+        if support_label == "timeline_supported"
+        else (
+            "Derived timeline metrics support the candidate, but exact game-state cause is limited."
+        )
+    )
+    claim_id = normalized_row_id(
+        "timeline-candidate-claim",
+        candidate.user_match_subject.id,
+        review_window.id,
+        "primary_improvement",
+        evidence.id,
+    )
+    return TimelineCandidateClaim(
+        id=claim_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        riot_match_id=candidate.match.riot_match_id,
+        user_match_subject_id=candidate.user_match_subject.id,
+        review_window_id=review_window.id,
+        claim_order=claim_order,
+        claim_role="primary_improvement",
+        claim_type=review_window.window_type,
+        claim_text=claim_text,
+        support_label=support_label,
+        confidence=confidence,
+        confidence_reason=confidence_reason,
+        known=(
+            evidence.summary,
+            f"Review window spans {review_window.start_ms}ms to {review_window.end_ms}ms.",
+        ),
+        inferred=(
+            "This is a candidate coaching moment because the timeline event is close "
+            "to a high-impact game phase.",
+        ),
+        unknown=(
+            "Timeline data cannot prove wave state, spacing, target selection, mechanics, "
+            "camera awareness, player intent, teammate intent, or enemy intent.",
+        ),
+        repeatable_cue=(
+            "Before the next comparable objective timer, review whether your reset/fight "
+            "timing keeps you available."
+        ),
+        data_limitations=(
+            "No VOD or player-POV evidence is attached to this timeline-only claim.",
+        ),
+        evidence_refs=(
+            _timeline_candidate_claim_evidence_ref(
+                claim_id=claim_id,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                evidence=evidence,
+                ref_role="primary",
+            ),
+        ),
+    )
+
+
+def _timeline_positive_behavior_claim(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+    evidence_items: tuple[EvidenceItemRow, ...],
+    selected_windows: tuple[ReviewWindowRow, ...],
+    claim_order: int,
+) -> TimelineCandidateClaim | None:
+    cs_evidence = next(
+        (
+            evidence
+            for evidence in evidence_items
+            if evidence.payload.get("metric_type") == "cs_phase"
+            and isinstance(evidence.payload.get("cs_at_10"), int)
+            and cast(int, evidence.payload["cs_at_10"]) >= 70
+        ),
+        None,
+    )
+    if cs_evidence is None:
+        participation_evidence = next(
+            (
+                evidence
+                for evidence in evidence_items
+                if evidence.payload.get("metric_type") == "objective_participation"
+                and isinstance(evidence.payload.get("objective_participation_count"), int)
+                and cast(int, evidence.payload["objective_participation_count"]) > 0
+            ),
+            None,
+        )
+        cs_evidence = participation_evidence
+    if cs_evidence is None:
+        return None
+
+    review_window_id = selected_windows[0].id if selected_windows else "match_summary"
+    claim_id = normalized_row_id(
+        "timeline-candidate-claim",
+        candidate.user_match_subject.id,
+        review_window_id,
+        "positive_behavior",
+        cs_evidence.id,
+    )
+    metric_type = str(cs_evidence.payload.get("metric_type"))
+    return TimelineCandidateClaim(
+        id=claim_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        riot_match_id=candidate.match.riot_match_id,
+        user_match_subject_id=candidate.user_match_subject.id,
+        review_window_id=review_window_id,
+        claim_order=claim_order,
+        claim_role="positive_behavior",
+        claim_type=metric_type,
+        claim_text=(
+            "A conservative positive candidate is available from the Riot timeline: "
+            f"{cs_evidence.summary}"
+        ),
+        support_label=cs_evidence.support_label,
+        confidence=0.62,
+        confidence_reason=(
+            "The positive is limited to a measurable timeline/stat signal and avoids "
+            "VOD-only interpretation."
+        ),
+        known=(cs_evidence.summary,),
+        inferred=(
+            "This is a repeatable baseline behavior worth preserving while fixing "
+            "the primary issue.",
+        ),
+        unknown=(
+            "The timeline does not show execution quality, lane state, spacing, "
+            "camera attention, or intent.",
+        ),
+        repeatable_cue=(
+            "Keep the measurable baseline steady while focusing on the primary "
+            "reviewed-moment habit."
+        ),
+        data_limitations=(
+            "This positive is conservative because no VOD is attached in Layer 2 P2a.",
+        ),
+        evidence_refs=(
+            _timeline_candidate_claim_evidence_ref(
+                claim_id=claim_id,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                evidence=cs_evidence,
+                ref_role="primary",
+            ),
+        ),
+    )
+
+
+def _timeline_candidate_claim_evidence_ref(
+    *,
+    claim_id: str,
+    tenant_id: str,
+    user_id: str,
+    evidence: EvidenceItemRow,
+    ref_role: str,
+) -> TimelineCandidateClaimEvidenceRef:
+    return TimelineCandidateClaimEvidenceRef(
+        id=normalized_row_id("timeline-candidate-claim-evidence-ref", claim_id, evidence.id),
+        claim_id=claim_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        evidence_item_id=evidence.id,
+        evidence_item_source_object_id=evidence.source_object_id,
+        ref_role=ref_role,
+        evidence_scope="riot_timeline",
+        support_label=evidence.support_label,
+        retrieval_allowed=evidence.retrieval_allowed,
+        source_deleted_at=evidence.source_deleted_at,
+        compatibility={
+            "compatible": True,
+            "support_label": evidence.support_label,
+            "evidence_scope": "riot_timeline",
+            "player_pov_required": False,
+            "player_pov_available": False,
+            "reason": "Riot timeline evidence can support timeline/stat candidate claims only.",
+            "limitations": [
+                "No VOD, player POV, camera, cursor, comms, wave-state, exact positioning, "
+                "mechanics, or intent evidence is attached."
+            ],
+        },
+    )
+
+
+def _timeline_claim_quality_check(
+    *,
+    tenant_id: str,
+    user_id: str,
+    check_id: str,
+    error_code: str,
+    reason: str,
+    claim_id: str | None = None,
+    evidence_item_id: str | None = None,
+    source_deleted_at: str | None = None,
+) -> TimelineCandidateClaimQualityCheck:
+    return TimelineCandidateClaimQualityCheck(
+        id=normalized_row_id(
+            "timeline-candidate-claim-quality-check",
+            tenant_id,
+            user_id,
+            check_id,
+            error_code,
+            claim_id,
+            evidence_item_id,
+        ),
+        tenant_id=tenant_id,
+        user_id=user_id,
+        check_id=check_id,
+        status="blocked",
+        error_code=error_code,
+        reason=reason,
+        blocking=True,
+        claim_id=claim_id,
+        evidence_item_id=evidence_item_id,
+        source_deleted_at=source_deleted_at,
+    )
+
+
+def _contains_live_advice_language(claim_text: str) -> bool:
+    lowered = f" {claim_text.lower()} "
+    for punctuation in (".", ",", "!", "?", ";", ":"):
+        lowered = lowered.replace(punctuation, " ")
+    forbidden_fragments = (
+        " go dragon now ",
+        " fight now ",
+        " ward here now ",
+        " enemy jungler is here ",
+        " rotate now ",
+    )
+    return any(fragment in lowered for fragment in forbidden_fragments)
 
 
 def pick_compact_eligible_matches(
