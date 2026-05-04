@@ -240,3 +240,83 @@ class TestL1MigrationBoundary(unittest.TestCase):
                 "ck_user_match_subjects_manual_preview_no_durable_features",
                 check_constraints,
             )
+
+    def test_match_and_participant_rows_are_normalized__T_L1_UT_074(self) -> None:
+        l0_migration = load_migration(L0_MIGRATION_PATH)
+        l1_migration = load_migration(L1_MIGRATION_PATH)
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            operations = Operations(context)
+            run_upgrade(l0_migration, operations)
+            run_upgrade(l1_migration, operations)
+
+            inspector = inspect(connection)
+            match_columns = {column["name"] for column in inspector.get_columns("matches")}
+            participant_columns = {
+                column["name"] for column in inspector.get_columns("match_participants")
+            }
+            participant_unique_constraints = {
+                constraint["name"]
+                for constraint in inspector.get_unique_constraints("match_participants")
+            }
+
+            self.assertTrue(
+                {
+                    "riot_match_id",
+                    "platform_route",
+                    "regional_route",
+                    "queue_scope",
+                    "game_version",
+                    "game_creation_ms",
+                    "game_duration_seconds",
+                    "ended_at",
+                }.issubset(match_columns)
+            )
+            self.assertTrue(
+                {
+                    "riot_match_id",
+                    "participant_id",
+                    "puuid",
+                    "riot_id_game_name",
+                    "riot_id_tag_line",
+                    "team_id",
+                    "champion_id",
+                    "champion_name",
+                    "team_position",
+                    "individual_position",
+                    "win",
+                    "kills",
+                    "deaths",
+                    "assists",
+                }.issubset(participant_columns)
+            )
+            self.assertIn("uq_match_participants_slot", participant_unique_constraints)
+            self.assertIn("uq_match_participants_puuid", participant_unique_constraints)
+
+    def test_l1_keeps_future_habit_chat_and_vod_as_schema_stubs__T_L1_IT_009(self) -> None:
+        l0_migration = load_migration(L0_MIGRATION_PATH)
+        l1_migration = load_migration(L1_MIGRATION_PATH)
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            operations = Operations(context)
+            run_upgrade(l0_migration, operations)
+            run_upgrade(l1_migration, operations)
+
+            tables = set(inspect(connection).get_table_names())
+            l1_forbidden = set(tuple_constant(l1_migration, "L1_FORBIDDEN_FUTURE_TABLES"))
+
+            self.assertTrue(
+                {
+                    "practice_habits",
+                    "habit_attempts",
+                    "coach_chat_threads",
+                    "coach_chat_messages",
+                    "vod_assets",
+                    "vod_analysis_jobs",
+                }.issubset(l1_forbidden)
+            )
+            self.assertTrue(l1_forbidden.isdisjoint(tables))

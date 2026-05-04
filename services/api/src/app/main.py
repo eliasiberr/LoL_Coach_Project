@@ -6,10 +6,12 @@ from pydantic import BaseModel, Field
 from app.riot import (
     RiotApiError,
     RiotPlatformRoute,
+    RiotVerificationLevel,
     build_manual_lookup_preview,
     import_match_detail_and_timeline,
     import_match_list,
     l1_riot_readiness,
+    normalize_match_detail_subject_rows,
     resolve_riot_id_to_puuid,
 )
 from app.settings import ApiSettings
@@ -65,6 +67,16 @@ class MatchDetailTimelineImportRequest(BaseModel):
     riot_match_id: str = Field(min_length=1, max_length=128)
     platform_route: RiotPlatformRoute
     source_session_id: str = Field(min_length=1, max_length=128)
+
+
+class NormalizedMatchSubjectRowsRequest(BaseModel):
+    match_detail_payload: dict[str, object]
+    platform_route: RiotPlatformRoute
+    subject_puuid: str = Field(min_length=1, max_length=128)
+    verification_level: RiotVerificationLevel = RiotVerificationLevel.MANUAL_PREVIEW
+    manual_lookup_session_id: str | None = Field(default=None, max_length=128)
+    riot_account_profile_id: str | None = Field(default=None, max_length=128)
+    riot_account_link_id: str | None = Field(default=None, max_length=128)
 
 
 app = FastAPI(
@@ -228,6 +240,47 @@ def create_match_detail_timeline_import(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **import_result.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/normalized-match-subjects",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def create_normalized_match_subject_rows(
+    request: NormalizedMatchSubjectRowsRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        result = normalize_match_detail_subject_rows(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            match_detail_payload=request.match_detail_payload,
+            platform_route=request.platform_route,
+            subject_puuid=request.subject_puuid,
+            verification_level=request.verification_level,
+            manual_lookup_session_id=request.manual_lookup_session_id,
+            riot_account_profile_id=request.riot_account_profile_id,
+            riot_account_link_id=request.riot_account_link_id,
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "error_code": "riot_match_normalization_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "layer": "L1",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **result.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }

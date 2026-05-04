@@ -49,6 +49,17 @@ class RiotRawSnapshotType(StrEnum):
     MATCH_TIMELINE = "match_timeline"
 
 
+class MatchQueueScope(StrEnum):
+    RANKED_SOLO_DUO = "ranked_solo_duo"
+    RANKED_FLEX = "ranked_flex"
+
+
+class UserMatchSubjectScope(StrEnum):
+    MANUAL_PREVIEW_TARGET = "manual_preview_target"
+    VERIFIED_USER = "verified_user"
+    SAMPLE = "sample"
+
+
 REGIONAL_ROUTE_BY_PLATFORM: dict[RiotPlatformRoute, RiotRegionalRoute] = {
     RiotPlatformRoute.BR1: RiotRegionalRoute.AMERICAS,
     RiotPlatformRoute.LA1: RiotRegionalRoute.AMERICAS,
@@ -66,6 +77,12 @@ REGIONAL_ROUTE_BY_PLATFORM: dict[RiotPlatformRoute, RiotRegionalRoute] = {
     RiotPlatformRoute.TR1: RiotRegionalRoute.EUROPE,
     RiotPlatformRoute.JP1: RiotRegionalRoute.ASIA,
     RiotPlatformRoute.KR: RiotRegionalRoute.ASIA,
+}
+
+
+QUEUE_SCOPE_BY_QUEUE_ID: dict[int, MatchQueueScope] = {
+    420: MatchQueueScope.RANKED_SOLO_DUO,
+    440: MatchQueueScope.RANKED_FLEX,
 }
 
 
@@ -325,6 +342,84 @@ class MatchDetailTimelineImportResult:
         return asdict(self)
 
 
+@dataclass(frozen=True, slots=True)
+class NormalizedMatchRow:
+    riot_match_id: str
+    platform_route: str
+    regional_route: str
+    queue_scope: str
+    game_version: str | None
+    game_creation_ms: int
+    game_duration_seconds: int
+    ended_at: str | None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class NormalizedMatchParticipantRow:
+    id: str
+    riot_match_id: str
+    participant_id: int
+    puuid: str
+    riot_id_game_name: str | None
+    riot_id_tag_line: str | None
+    team_id: int
+    champion_id: int
+    champion_name: str
+    team_position: str
+    individual_position: str
+    win: bool
+    kills: int
+    deaths: int
+    assists: int
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class NormalizedUserMatchSubjectRow:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_account_profile_id: str | None
+    riot_account_link_id: str | None
+    manual_lookup_session_id: str | None
+    riot_match_id: str
+    participant_id: int
+    puuid: str
+    subject_scope: str
+    verification_level: str
+    ownership_verified: bool
+    ownership_claim_allowed: bool
+    durable_features_allowed: bool
+    memory_allowed: bool
+    private_chat_allowed: bool
+    paid_history_allowed: bool
+    share_profile_allowed: bool
+    retention_expires_at: str | None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class NormalizedMatchSubjectRowsResult:
+    status: str
+    match: NormalizedMatchRow
+    participants: tuple[NormalizedMatchParticipantRow, ...]
+    user_match_subject: NormalizedUserMatchSubjectRow
+    post_game_only: bool = True
+    durable_rows_ready: bool = True
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 def build_user_match_subject_policy(
     verification_level: RiotVerificationLevel,
 ) -> UserMatchSubjectPolicy:
@@ -485,6 +580,264 @@ def build_riot_raw_snapshot(
         payload_sha256=payload_sha256,
         idempotency_key=idempotency_key,
         fetched_at=resolved_fetched_at.isoformat(),
+    )
+
+
+def _required_mapping(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = payload.get(key)
+    if not isinstance(value, Mapping):
+        raise RiotApiError(f"Riot match detail payload missing object field: {key}")
+    return cast(Mapping[str, object], value)
+
+
+def _required_list(payload: Mapping[str, object], key: str) -> list[object]:
+    value = payload.get(key)
+    if not isinstance(value, list):
+        raise RiotApiError(f"Riot match detail payload missing list field: {key}")
+    return cast(list[object], value)
+
+
+def _required_string(payload: Mapping[str, object], key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise RiotApiError(f"Riot match detail payload missing string field: {key}")
+    return value.strip()
+
+
+def _optional_string(payload: Mapping[str, object], key: str) -> str | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise RiotApiError(f"Riot match detail payload has invalid string field: {key}")
+    stripped_value = value.strip()
+    return stripped_value if stripped_value else None
+
+
+def _optional_string_from_keys(payload: Mapping[str, object], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        value = _optional_string(payload, key)
+        if value is not None:
+            return value
+    return None
+
+
+def _required_int(payload: Mapping[str, object], key: str) -> int:
+    value = payload.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise RiotApiError(f"Riot match detail payload missing integer field: {key}")
+    return value
+
+
+def _required_bool(payload: Mapping[str, object], key: str) -> bool:
+    value = payload.get(key)
+    if not isinstance(value, bool):
+        raise RiotApiError(f"Riot match detail payload missing boolean field: {key}")
+    return value
+
+
+def normalize_queue_scope(queue_id: int) -> MatchQueueScope:
+    queue_scope = QUEUE_SCOPE_BY_QUEUE_ID.get(queue_id)
+    if queue_scope is None:
+        raise RiotApiError("match detail is not from a supported ranked queue", status_code=422)
+    return queue_scope
+
+
+def normalized_row_id(*parts: object) -> str:
+    raw_key = "|".join(str(part).strip() for part in parts)
+    return sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def normalize_match_row(
+    *,
+    match_detail_payload: Mapping[str, object],
+    platform_route: RiotPlatformRoute,
+) -> NormalizedMatchRow:
+    metadata = _required_mapping(match_detail_payload, "metadata")
+    info = _required_mapping(match_detail_payload, "info")
+    riot_match_id = _required_string(metadata, "matchId")
+    regional_route = REGIONAL_ROUTE_BY_PLATFORM[platform_route]
+    queue_scope = normalize_queue_scope(_required_int(info, "queueId"))
+    game_creation_ms = _required_int(info, "gameCreation")
+    game_duration_seconds = _required_int(info, "gameDuration")
+    ended_at = datetime.fromtimestamp(
+        (game_creation_ms / 1000) + game_duration_seconds,
+        UTC,
+    ).isoformat()
+
+    return NormalizedMatchRow(
+        riot_match_id=riot_match_id,
+        platform_route=platform_route.value,
+        regional_route=regional_route.value,
+        queue_scope=queue_scope.value,
+        game_version=_optional_string(info, "gameVersion"),
+        game_creation_ms=game_creation_ms,
+        game_duration_seconds=game_duration_seconds,
+        ended_at=ended_at,
+    )
+
+
+def normalize_match_participants(
+    *,
+    match_detail_payload: Mapping[str, object],
+    riot_match_id: str,
+) -> tuple[NormalizedMatchParticipantRow, ...]:
+    info = _required_mapping(match_detail_payload, "info")
+    raw_participants = _required_list(info, "participants")
+    normalized_participants: list[NormalizedMatchParticipantRow] = []
+
+    for raw_participant in raw_participants:
+        if not isinstance(raw_participant, Mapping):
+            raise RiotApiError("Riot match detail participant must be an object")
+        participant = cast(Mapping[str, object], raw_participant)
+        participant_id = _required_int(participant, "participantId")
+        normalized_participants.append(
+            NormalizedMatchParticipantRow(
+                id=normalized_row_id("match-participant", riot_match_id, participant_id),
+                riot_match_id=riot_match_id,
+                participant_id=participant_id,
+                puuid=_required_string(participant, "puuid"),
+                riot_id_game_name=_optional_string_from_keys(
+                    participant,
+                    ("riotIdGameName", "gameName"),
+                ),
+                riot_id_tag_line=_optional_string_from_keys(
+                    participant,
+                    ("riotIdTagline", "riotIdTagLine", "tagLine"),
+                ),
+                team_id=_required_int(participant, "teamId"),
+                champion_id=_required_int(participant, "championId"),
+                champion_name=_required_string(participant, "championName"),
+                team_position=_required_string(participant, "teamPosition"),
+                individual_position=_required_string(participant, "individualPosition"),
+                win=_required_bool(participant, "win"),
+                kills=_required_int(participant, "kills"),
+                deaths=_required_int(participant, "deaths"),
+                assists=_required_int(participant, "assists"),
+            )
+        )
+
+    if not normalized_participants:
+        raise RiotApiError("Riot match detail did not include participants")
+    return tuple(normalized_participants)
+
+
+def build_user_match_subject_row(
+    *,
+    tenant_id: str,
+    user_id: str,
+    match_row: NormalizedMatchRow,
+    participant_row: NormalizedMatchParticipantRow,
+    verification_level: RiotVerificationLevel,
+    manual_lookup_session_id: str | None = None,
+    riot_account_profile_id: str | None = None,
+    riot_account_link_id: str | None = None,
+    requested_at: datetime | None = None,
+) -> NormalizedUserMatchSubjectRow:
+    timestamp = requested_at if requested_at is not None else datetime.now(UTC)
+    if verification_level is RiotVerificationLevel.MANUAL_PREVIEW:
+        policy = ManualPreviewPolicy()
+        subject_scope = UserMatchSubjectScope.MANUAL_PREVIEW_TARGET
+        retention_expires_at = (timestamp + timedelta(hours=24)).isoformat()
+        ownership_verified = False
+        ownership_claim_allowed = False
+        durable_features_allowed = policy.durable_features_allowed
+        memory_allowed = policy.memory_promotion_allowed
+        private_chat_allowed = policy.private_chat_allowed
+        paid_history_allowed = policy.paid_history_allowed
+        share_profile_allowed = policy.shareable_profile_allowed
+        normalized_account_link_id = None
+    else:
+        subject_scope = UserMatchSubjectScope.VERIFIED_USER
+        retention_expires_at = None
+        ownership_verified = True
+        ownership_claim_allowed = True
+        durable_features_allowed = True
+        memory_allowed = True
+        private_chat_allowed = True
+        paid_history_allowed = True
+        share_profile_allowed = True
+        normalized_account_link_id = riot_account_link_id
+
+    return NormalizedUserMatchSubjectRow(
+        id=normalized_row_id(
+            "user-match-subject",
+            tenant_id,
+            user_id,
+            match_row.riot_match_id,
+            participant_row.participant_id,
+            participant_row.puuid,
+            subject_scope.value,
+            verification_level.value,
+        ),
+        tenant_id=tenant_id,
+        user_id=user_id,
+        riot_account_profile_id=riot_account_profile_id,
+        riot_account_link_id=normalized_account_link_id,
+        manual_lookup_session_id=manual_lookup_session_id,
+        riot_match_id=match_row.riot_match_id,
+        participant_id=participant_row.participant_id,
+        puuid=participant_row.puuid,
+        subject_scope=subject_scope.value,
+        verification_level=verification_level.value,
+        ownership_verified=ownership_verified,
+        ownership_claim_allowed=ownership_claim_allowed,
+        durable_features_allowed=durable_features_allowed,
+        memory_allowed=memory_allowed,
+        private_chat_allowed=private_chat_allowed,
+        paid_history_allowed=paid_history_allowed,
+        share_profile_allowed=share_profile_allowed,
+        retention_expires_at=retention_expires_at,
+    )
+
+
+def normalize_match_detail_subject_rows(
+    *,
+    tenant_id: str,
+    user_id: str,
+    match_detail_payload: Mapping[str, object],
+    platform_route: RiotPlatformRoute,
+    subject_puuid: str,
+    verification_level: RiotVerificationLevel = RiotVerificationLevel.MANUAL_PREVIEW,
+    manual_lookup_session_id: str | None = None,
+    riot_account_profile_id: str | None = None,
+    riot_account_link_id: str | None = None,
+    requested_at: datetime | None = None,
+) -> NormalizedMatchSubjectRowsResult:
+    if not subject_puuid.strip():
+        raise RiotApiError("subject PUUID is required", status_code=422)
+
+    match_row = normalize_match_row(
+        match_detail_payload=match_detail_payload,
+        platform_route=platform_route,
+    )
+    participants = normalize_match_participants(
+        match_detail_payload=match_detail_payload,
+        riot_match_id=match_row.riot_match_id,
+    )
+    subject_participant = next(
+        (participant for participant in participants if participant.puuid == subject_puuid.strip()),
+        None,
+    )
+    if subject_participant is None:
+        raise RiotApiError("subject PUUID was not present in the match detail", status_code=422)
+
+    user_match_subject = build_user_match_subject_row(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        match_row=match_row,
+        participant_row=subject_participant,
+        verification_level=verification_level,
+        manual_lookup_session_id=manual_lookup_session_id,
+        riot_account_profile_id=riot_account_profile_id,
+        riot_account_link_id=riot_account_link_id,
+        requested_at=requested_at,
+    )
+    return NormalizedMatchSubjectRowsResult(
+        status="normalized",
+        match=match_row,
+        participants=participants,
+        user_match_subject=user_match_subject,
     )
 
 
