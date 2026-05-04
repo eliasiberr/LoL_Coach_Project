@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from hashlib import sha256
+from hmac import compare_digest
 from http.client import HTTPException as HttpClientException
 from http.client import HTTPSConnection
 from time import perf_counter
@@ -154,6 +155,12 @@ L2_TIMELINE_CANDIDATE_CLAIM_GATE_IDS: tuple[str, ...] = (
     "T-L2-UT-339",
     "T-L2-CT-009",
 )
+
+L2_TIMELINE_REPORT_SCHEMA_VERSION = "l2.timeline-coach-card.v1"
+L2_TIMELINE_FINDING_SCHEMA_VERSION = "l2.coaching-finding.v1"
+L2_TIMELINE_EVIDENCE_SCHEMA_VERSION = "l2.evidence-ref.v1"
+L2_TIMELINE_QUALITY_CHECK_SCHEMA_VERSION = "l2.quality-check.v1"
+L2_TIMELINE_REPORT_GENERATOR_VERSION = "timeline-coach-card-deterministic.v1"
 
 
 class RiotApiError(RuntimeError):
@@ -847,6 +854,12 @@ class PlayerMatchReportRow:
     user_id: str
     riot_match_id: str
     user_match_subject_id: str
+    report_schema_version: str
+    finding_schema_version: str
+    evidence_schema_version: str
+    quality_check_schema_version: str
+    input_digest: str
+    supersedes_report_id: str | None
     primary_finding_id: str
     finding_ids: tuple[str, ...]
     claim_ids: tuple[str, ...]
@@ -859,6 +872,16 @@ class PlayerMatchReportRow:
     memory_written: bool = False
     chat_enabled: bool = False
     future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineReportSchemaValidationResult:
+    ok: bool
+    errors: tuple[str, ...]
+    report_schema_version: str | None
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -3822,6 +3845,11 @@ def _timeline_player_match_report(
     positive_claim: CoachingClaimRow,
     claim_evidence_refs: tuple[ClaimEvidenceRefRow, ...],
 ) -> PlayerMatchReportRow:
+    input_digest = (
+        candidate.derived_result.derived_metrics[0].input_digest
+        if candidate.derived_result.derived_metrics
+        else ""
+    )
     habit = {
         "id": normalized_row_id("primary-next-game-habit", finding.id, primary_claim.id),
         "source_claim_id": primary_claim.id,
@@ -3833,10 +3861,14 @@ def _timeline_player_match_report(
         "memory_written": False,
     }
     payload: dict[str, object] = {
-        "report_schema_version": "l2.timeline-coach-card.v1",
-        "finding_schema_version": "l2.coaching-finding.v1",
-        "evidence_schema_version": "l2.evidence-ref.v1",
-        "generator_version": "timeline-coach-card-deterministic.v1",
+        "report_schema_version": L2_TIMELINE_REPORT_SCHEMA_VERSION,
+        "finding_schema_version": L2_TIMELINE_FINDING_SCHEMA_VERSION,
+        "evidence_schema_version": L2_TIMELINE_EVIDENCE_SCHEMA_VERSION,
+        "quality_check_schema_version": L2_TIMELINE_QUALITY_CHECK_SCHEMA_VERSION,
+        "generator_version": L2_TIMELINE_REPORT_GENERATOR_VERSION,
+        "input_digest": input_digest,
+        "supersedes_report_id": None,
+        "analysis_level": "timeline_supported_coach_card",
         "primary_finding_id": finding.id,
         "finding_ids": [finding.id],
         "claim_ids": list(finding.claim_ids),
@@ -3878,9 +3910,7 @@ def _timeline_player_match_report(
                     if ref.evidence_item_source_object_id is not None
                 }
             ),
-            "input_digest": candidate.derived_result.derived_metrics[0].input_digest
-            if candidate.derived_result.derived_metrics
-            else "",
+            "input_digest": input_digest,
         },
         "primary_next_game_habit": habit,
         "positive_behavior_status": "evidenced",
@@ -3894,6 +3924,12 @@ def _timeline_player_match_report(
         user_id=finding.user_id,
         riot_match_id=finding.riot_match_id,
         user_match_subject_id=finding.user_match_subject_id,
+        report_schema_version=L2_TIMELINE_REPORT_SCHEMA_VERSION,
+        finding_schema_version=L2_TIMELINE_FINDING_SCHEMA_VERSION,
+        evidence_schema_version=L2_TIMELINE_EVIDENCE_SCHEMA_VERSION,
+        quality_check_schema_version=L2_TIMELINE_QUALITY_CHECK_SCHEMA_VERSION,
+        input_digest=input_digest,
+        supersedes_report_id=None,
         primary_finding_id=finding.id,
         finding_ids=(finding.id,),
         claim_ids=finding.claim_ids,
@@ -3902,7 +3938,91 @@ def _timeline_player_match_report(
         report_payload=payload,
         publication_status="published",
         quality_status="passed",
-        generator_version="timeline-coach-card-deterministic.v1",
+        generator_version=L2_TIMELINE_REPORT_GENERATOR_VERSION,
+    )
+
+
+def validate_timeline_report_schema(
+    report: PlayerMatchReportRow,
+) -> TimelineReportSchemaValidationResult:
+    payload = report.report_payload
+    errors: list[str] = []
+    version_value = payload.get("report_schema_version")
+    report_schema_version = version_value if isinstance(version_value, str) else None
+
+    expected_pairs: tuple[tuple[str, object], ...] = (
+        ("report_schema_version", report.report_schema_version),
+        ("finding_schema_version", report.finding_schema_version),
+        ("evidence_schema_version", report.evidence_schema_version),
+        ("quality_check_schema_version", report.quality_check_schema_version),
+        ("generator_version", report.generator_version),
+        ("input_digest", report.input_digest),
+        ("supersedes_report_id", report.supersedes_report_id),
+        ("primary_finding_id", report.primary_finding_id),
+        ("finding_ids", list(report.finding_ids)),
+        ("claim_ids", list(report.claim_ids)),
+        ("claim_evidence_ref_ids", list(report.claim_evidence_ref_ids)),
+        ("publication_status", report.publication_status),
+        ("quality_status", report.quality_status),
+        ("future_surfaces_enabled", list(report.future_surfaces_enabled)),
+    )
+    for key, expected in expected_pairs:
+        if payload.get(key) != expected:
+            errors.append(f"{key}_mismatch")
+
+    if report.report_schema_version != L2_TIMELINE_REPORT_SCHEMA_VERSION:
+        errors.append("unsupported_report_schema_version")
+    if report.finding_schema_version != L2_TIMELINE_FINDING_SCHEMA_VERSION:
+        errors.append("unsupported_finding_schema_version")
+    if report.evidence_schema_version != L2_TIMELINE_EVIDENCE_SCHEMA_VERSION:
+        errors.append("unsupported_evidence_schema_version")
+    if report.quality_check_schema_version != L2_TIMELINE_QUALITY_CHECK_SCHEMA_VERSION:
+        errors.append("unsupported_quality_check_schema_version")
+    if not report.input_digest:
+        errors.append("missing_input_digest")
+    if report.supersedes_report_id is not None:
+        errors.append("l2_timeline_report_must_not_mutate_prior_revision")
+
+    data_receipt = payload.get("data_receipt")
+    if not isinstance(data_receipt, Mapping):
+        errors.append("missing_data_receipt")
+    else:
+        data_receipt_mapping = cast(Mapping[str, object], data_receipt)
+        receipt_digest = data_receipt_mapping.get("input_digest")
+        if not isinstance(receipt_digest, str) or not compare_digest(
+            receipt_digest, report.input_digest
+        ):
+            errors.append("data_receipt_input_digest_mismatch")
+
+    coach_card = payload.get("coach_card")
+    if not isinstance(coach_card, Mapping):
+        errors.append("missing_coach_card")
+    else:
+        coach_card_mapping = cast(Mapping[str, object], coach_card)
+        for section in ("coach_verdict", "primary_improvement", "positive_behavior"):
+            if section not in coach_card_mapping:
+                errors.append(f"missing_{section}")
+        primary_next_game_habit = coach_card_mapping.get("primary_next_game_habit")
+        if not isinstance(primary_next_game_habit, Mapping):
+            errors.append("missing_primary_next_game_habit")
+        else:
+            habit_mapping = cast(Mapping[str, object], primary_next_game_habit)
+            if habit_mapping.get("source_claim_id") not in report.claim_ids:
+                errors.append("primary_habit_claim_mismatch")
+
+    if len(report.finding_ids) != 1:
+        errors.append("l2_report_requires_one_primary_finding")
+    if report.primary_finding_id not in report.finding_ids:
+        errors.append("primary_finding_id_not_in_finding_ids")
+    if report.publication_status == "published" and report.quality_check_ids:
+        errors.append("published_report_has_blocking_quality_checks")
+    if report.memory_written or report.chat_enabled or report.future_surfaces_enabled:
+        errors.append("future_surface_enabled")
+
+    return TimelineReportSchemaValidationResult(
+        ok=not errors,
+        errors=tuple(errors),
+        report_schema_version=report_schema_version,
     )
 
 
