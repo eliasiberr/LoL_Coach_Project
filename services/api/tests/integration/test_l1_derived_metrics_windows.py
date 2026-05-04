@@ -3,7 +3,11 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
-def match_detail_payload(*, match_id: str = "NA1_1") -> dict[str, object]:
+def match_detail_payload(
+    *,
+    match_id: str = "NA1_1",
+    subject_position: str = "BOTTOM",
+) -> dict[str, object]:
     return {
         "metadata": {"matchId": match_id},
         "info": {
@@ -17,8 +21,8 @@ def match_detail_payload(*, match_id: str = "NA1_1") -> dict[str, object]:
                     "teamId": 100,
                     "championId": 222,
                     "championName": "Jinx",
-                    "teamPosition": "BOTTOM",
-                    "individualPosition": "BOTTOM",
+                    "teamPosition": subject_position,
+                    "individualPosition": subject_position,
                     "win": False,
                     "kills": 4,
                     "deaths": 5,
@@ -187,6 +191,11 @@ def test_eligible_match_picker_returns_compact_l1_picks__T_L1_UT_076() -> None:
         raise AssertionError("eligible match pick must stay compact and avoid raw row dumps")
     if pick["primary_window_type"] != "death_before_objective":
         raise AssertionError("eligible match picker must identify ranked ADC review windows")
+    filter_decisions = payload["filter_decisions"]
+    if len(filter_decisions) != 1:
+        raise AssertionError("eligible match picker must expose one ranked ADC filter decision")
+    if filter_decisions[0]["reason_code"] != "eligible_ranked_adc":
+        raise AssertionError("eligible match picker must confirm the ranked ADC filter reason")
     if payload["claims_generated"] is not False:
         raise AssertionError("eligible match picker must not generate coaching claims")
     if payload["report_generation_started"] is not False:
@@ -197,3 +206,59 @@ def test_eligible_match_picker_returns_compact_l1_picks__T_L1_UT_076() -> None:
         raise AssertionError("eligible match picker must not enable forbidden surfaces")
     if payload["secrets_exposed"] is not False:
         raise AssertionError("eligible match picker must report no secret exposure")
+
+
+def test_eligible_match_picker_rejects_non_adc_subject__T_L1_UT_077() -> None:
+    response = TestClient(app).post(
+        "/riot/eligible-match-picks",
+        headers={"x-tenant-id": "tenant-1", "x-user-id": "user-1"},
+        json={
+            "limit": 1,
+            "candidates": [
+                {
+                    "match_detail_payload": match_detail_payload(
+                        match_id="NA1_mid",
+                        subject_position="MIDDLE",
+                    ),
+                    "timeline_payload": timeline_payload(),
+                    "platform_route": "na1",
+                    "subject_puuid": "subject-puuid",
+                    "source_object_id": "timeline-source-1",
+                }
+            ],
+        },
+    )
+    payload = response.json()
+
+    if response.status_code != 202:
+        raise AssertionError("eligible match picker endpoint must accept scoped filter requests")
+    if payload["eligible_matches"] != []:
+        raise AssertionError("non-ADC subjects must not enter compact eligible picks")
+    if payload["rejected_match_ids"] != ["NA1_mid"]:
+        raise AssertionError("non-ADC subjects must be auditable as rejected match IDs")
+    filter_decisions = payload["filter_decisions"]
+    if len(filter_decisions) != 1:
+        raise AssertionError("eligible match picker must expose the ranked ADC filter decision")
+    if filter_decisions[0]["reason_code"] != "subject_not_bottom":
+        raise AssertionError("eligible match picker must explain non-ADC rejection")
+
+
+def test_eligible_match_picker_requires_tenant_scope__T_L1_CC_012() -> None:
+    response = TestClient(app).post(
+        "/riot/eligible-match-picks",
+        json={
+            "limit": 1,
+            "candidates": [
+                {
+                    "match_detail_payload": match_detail_payload(match_id="NA1_scope"),
+                    "timeline_payload": timeline_payload(),
+                    "platform_route": "na1",
+                    "subject_puuid": "subject-puuid",
+                    "source_object_id": "timeline-source-1",
+                }
+            ],
+        },
+    )
+
+    if response.status_code != 403:
+        raise AssertionError("eligible match picker endpoint must require tenant/user scope")

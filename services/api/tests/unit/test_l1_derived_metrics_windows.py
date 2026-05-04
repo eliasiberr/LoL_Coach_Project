@@ -1,9 +1,12 @@
 import unittest
+from dataclasses import replace
 
 from app.riot import (
     DerivedMatchCandidate,
+    RiotApiError,
     RiotPlatformRoute,
     derive_l1_metrics_and_review_windows,
+    filter_ranked_adc_match_candidate,
     normalize_match_detail_subject_rows,
     normalized_row_id,
     pick_compact_eligible_matches,
@@ -137,10 +140,12 @@ def derived_candidate(
     game_creation_ms: int = 1_766_000_000_000,
     subject_position: str = "BOTTOM",
     high_signal: bool = True,
+    tenant_id: str = "tenant-1",
+    user_id: str = "user-1",
 ) -> DerivedMatchCandidate:
     normalized = normalize_match_detail_subject_rows(
-        tenant_id="tenant-1",
-        user_id="user-1",
+        tenant_id=tenant_id,
+        user_id=user_id,
         match_detail_payload=match_detail_payload(
             match_id=match_id,
             game_creation_ms=game_creation_ms,
@@ -150,8 +155,8 @@ def derived_candidate(
         subject_puuid="subject-puuid",
     )
     derived_result = derive_l1_metrics_and_review_windows(
-        tenant_id="tenant-1",
-        user_id="user-1",
+        tenant_id=tenant_id,
+        user_id=user_id,
         match_row=normalized.match,
         participants=normalized.participants,
         user_match_subject=normalized.user_match_subject,
@@ -256,9 +261,71 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         self.assertEqual("death_before_objective", pick.primary_window_type)
         self.assertIsNotNone(pick.primary_evidence_item_id)
         self.assertGreaterEqual(pick.candidate_window_count, 1)
+        self.assertEqual(2, len(result.filter_decisions))
+        self.assertTrue(result.filter_decisions[0].eligible)
+        self.assertEqual("eligible_ranked_adc", result.filter_decisions[0].reason_code)
         self.assertFalse(result.claims_generated)
         self.assertFalse(result.report_generation_started)
         self.assertEqual((), result.future_surfaces_enabled)
+
+    def test_filters_ranked_adc_matches__T_L1_UT_077(self) -> None:
+        eligible_candidate = derived_candidate(match_id="NA1_adc")
+        eligible_decision = filter_ranked_adc_match_candidate(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=eligible_candidate,
+        )
+
+        mid_candidate = derived_candidate(
+            match_id="NA1_mid",
+            subject_position="MIDDLE",
+            high_signal=True,
+        )
+        mid_decision = filter_ranked_adc_match_candidate(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=mid_candidate,
+        )
+        unranked_candidate = DerivedMatchCandidate(
+            match=replace(eligible_candidate.match, queue_scope="normal_draft"),
+            participants=eligible_candidate.participants,
+            user_match_subject=eligible_candidate.user_match_subject,
+            derived_result=eligible_candidate.derived_result,
+        )
+        unranked_decision = filter_ranked_adc_match_candidate(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=unranked_candidate,
+        )
+
+        self.assertTrue(eligible_decision.eligible)
+        self.assertEqual("eligible_ranked_adc", eligible_decision.reason_code)
+        self.assertEqual("BOTTOM", eligible_decision.subject_position)
+        self.assertFalse(mid_decision.eligible)
+        self.assertEqual("subject_not_bottom", mid_decision.reason_code)
+        self.assertEqual("MIDDLE", mid_decision.subject_position)
+        self.assertFalse(unranked_decision.eligible)
+        self.assertEqual("unsupported_queue", unranked_decision.reason_code)
+        self.assertTrue(unranked_decision.post_game_only)
+        self.assertFalse(unranked_decision.claims_generated)
+        self.assertFalse(unranked_decision.report_generation_started)
+
+    def test_ranked_adc_filter_blocks_cross_tenant_candidates__T_L1_CC_012(self) -> None:
+        candidate = derived_candidate(
+            match_id="NA1_cross",
+            tenant_id="tenant-2",
+            user_id="user-1",
+        )
+
+        with self.assertRaises(RiotApiError) as exc:
+            filter_ranked_adc_match_candidate(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                candidate=candidate,
+            )
+
+        self.assertEqual(403, exc.exception.status_code)
+        self.assertIn("crossed tenant scope", str(exc.exception))
 
     def test_picker_rejects_non_bottom_subjects__T_L1_UX_016(self) -> None:
         result = pick_compact_eligible_matches(
@@ -275,6 +342,8 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
 
         self.assertEqual((), result.eligible_matches)
         self.assertEqual(("NA1_mid",), result.rejected_match_ids)
+        self.assertEqual(1, len(result.filter_decisions))
+        self.assertEqual("subject_not_bottom", result.filter_decisions[0].reason_code)
 
     def test_evidence_items_use_canonical_support_labels__T_L1_UT_073(self) -> None:
         normalized = normalize_match_detail_subject_rows(

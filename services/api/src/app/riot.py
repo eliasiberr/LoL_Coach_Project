@@ -498,6 +498,26 @@ class DerivedMatchCandidate:
 
 
 @dataclass(frozen=True, slots=True)
+class RankedAdcMatchFilterDecision:
+    riot_match_id: str
+    tenant_id: str
+    user_id: str
+    eligible: bool
+    reason_code: str
+    reason: str
+    queue_scope: str
+    subject_position: str
+    champion_name: str
+    post_game_only: bool = True
+    claims_generated: bool = False
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class CompactEligibleMatchPick:
     id: str
     tenant_id: str
@@ -524,6 +544,7 @@ class CompactEligibleMatchPickerResult:
     status: str
     eligible_matches: tuple[CompactEligibleMatchPick, ...]
     rejected_match_ids: tuple[str, ...]
+    filter_decisions: tuple[RankedAdcMatchFilterDecision, ...]
     post_game_only: bool = True
     claims_generated: bool = False
     report_generation_started: bool = False
@@ -1580,10 +1601,16 @@ def pick_compact_eligible_matches(
 
     picks: list[CompactEligibleMatchPick] = []
     rejected_match_ids: list[str] = []
+    filter_decisions: list[RankedAdcMatchFilterDecision] = []
 
     for candidate in candidates:
-        _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
-        if not _is_ranked_bottom_candidate(candidate):
+        filter_decision = filter_ranked_adc_match_candidate(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            candidate=candidate,
+        )
+        filter_decisions.append(filter_decision)
+        if not filter_decision.eligible:
             rejected_match_ids.append(candidate.match.riot_match_id)
             continue
 
@@ -1653,6 +1680,62 @@ def pick_compact_eligible_matches(
         status="picked",
         eligible_matches=sorted_picks,
         rejected_match_ids=tuple(rejected_match_ids),
+        filter_decisions=tuple(filter_decisions),
+    )
+
+
+def filter_ranked_adc_match_candidate(
+    *,
+    tenant_id: str,
+    user_id: str,
+    candidate: DerivedMatchCandidate,
+) -> RankedAdcMatchFilterDecision:
+    _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+
+    subject_participant = _subject_participant(
+        candidate.participants,
+        candidate.user_match_subject.participant_id,
+    )
+    subject_position = _ranked_adc_subject_position(subject_participant)
+    if candidate.match.queue_scope not in {
+        MatchQueueScope.RANKED_SOLO_DUO.value,
+        MatchQueueScope.RANKED_FLEX.value,
+    }:
+        return RankedAdcMatchFilterDecision(
+            riot_match_id=candidate.match.riot_match_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            eligible=False,
+            reason_code="unsupported_queue",
+            reason="Only ranked solo/duo and ranked flex matches enter the L1 ADC picker.",
+            queue_scope=candidate.match.queue_scope,
+            subject_position=subject_position,
+            champion_name=subject_participant.champion_name,
+        )
+
+    if subject_position != "BOTTOM":
+        return RankedAdcMatchFilterDecision(
+            riot_match_id=candidate.match.riot_match_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            eligible=False,
+            reason_code="subject_not_bottom",
+            reason="The selected participant is not the ranked bottom-lane subject.",
+            queue_scope=candidate.match.queue_scope,
+            subject_position=subject_position,
+            champion_name=subject_participant.champion_name,
+        )
+
+    return RankedAdcMatchFilterDecision(
+        riot_match_id=candidate.match.riot_match_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        eligible=True,
+        reason_code="eligible_ranked_adc",
+        reason="Ranked bottom-lane subject is eligible for the L1 ADC reviewed-moment picker.",
+        queue_scope=candidate.match.queue_scope,
+        subject_position=subject_position,
+        champion_name=subject_participant.champion_name,
     )
 
 
@@ -1675,23 +1758,6 @@ def _assert_candidate_scope(
         raise RiotApiError("eligible match candidate crossed tenant scope", status_code=403)
 
 
-def _is_ranked_bottom_candidate(candidate: DerivedMatchCandidate) -> bool:
-    if candidate.match.queue_scope not in {
-        MatchQueueScope.RANKED_SOLO_DUO.value,
-        MatchQueueScope.RANKED_FLEX.value,
-    }:
-        return False
-
-    subject_participant = _subject_participant(
-        candidate.participants,
-        candidate.user_match_subject.participant_id,
-    )
-    return (
-        subject_participant.team_position == "BOTTOM"
-        or subject_participant.individual_position == "BOTTOM"
-    )
-
-
 def _subject_participant(
     participants: tuple[NormalizedMatchParticipantRow, ...],
     participant_id: int,
@@ -1707,6 +1773,12 @@ def _subject_participant(
     if subject_participant is None:
         raise RiotApiError("eligible match candidate is missing the subject participant")
     return subject_participant
+
+
+def _ranked_adc_subject_position(participant: NormalizedMatchParticipantRow) -> str:
+    if participant.team_position == "BOTTOM" or participant.individual_position == "BOTTOM":
+        return "BOTTOM"
+    return participant.team_position or participant.individual_position or "UNKNOWN"
 
 
 def parse_retry_after_seconds(value: str | None) -> int:

@@ -70,6 +70,10 @@ export default function Home() {
       value: "Ranked Solo/Duo · Bottom · Jinx"
     },
     {
+      label: "Eligibility filter",
+      value: "Ranked ADC candidate"
+    },
+    {
       label: "Why these details are shown",
       value: "They explain the death_before_objective window at 10:20-11:10."
     }

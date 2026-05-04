@@ -62,6 +62,8 @@ test("T-L1-UX-017 T-L1-UX-018 shows supporting match details for the selected wi
   await expect(drawer).toContainText("ArcBolt#NA1");
   await expect(drawer).toContainText("PUUID status");
   await expect(drawer).toContainText("Resolved server-side for this import");
+  await expect(drawer).toContainText("Eligibility filter");
+  await expect(drawer).toContainText("Ranked ADC candidate");
   await expect(drawer).toContainText("death_before_objective window");
   await expect(page.locator('[data-ui="match-detail-drawer"]')).toHaveCount(1);
   await expect(page.locator('[data-ui="selected-review-window"] [data-ui="match-detail-drawer"]')).toHaveCount(
