@@ -40,10 +40,67 @@ def test_privacy_surfaces_return_l0_shells_and_disclaimer__T_L0_SEC_048_T_L0_CC_
         assert control["retrieval_disablement"] == "synchronous"  # nosec B101
         if control["polished_sharing_export"] is not False:
             raise AssertionError("L0 privacy shell must not expose polished sharing/export")
+        if control["id"] == "request_report_export":
+            if control["request_type"] != "generated_reports":
+                raise AssertionError("report export shell must be scoped to generated reports")
+            if control["artifact_generation"] != "not_started_l0_shell":
+                raise AssertionError("L0 report export shell must not generate artifacts yet")
     if "RIOT_API_KEY" in response.text:
         raise AssertionError("privacy payload leaked Riot secret key name")
     if "SUPABASE_SERVICE_ROLE_KEY" in response.text:
         raise AssertionError("privacy payload leaked Supabase service key name")
+
+
+def test_report_export_shell_queues_generated_report_scope__T_L0_SEC_048() -> None:
+    response = TestClient(app).post(
+        "/privacy/report-exports",
+        headers={"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"},
+        json={"export_request_id": "export-1", "report_ids": [" report-1 ", "report-2"]},
+    )
+
+    if response.status_code != 202:
+        raise AssertionError("report export shell must queue accepted requests")
+    payload = response.json()
+    if payload["status"] != "queued":
+        raise AssertionError("report export shell must be queued")
+    if payload["layer"] != "L0":
+        raise AssertionError("report export shell must stay in Layer 0")
+    if not payload["post_game_only"]:
+        raise AssertionError("report export shell must stay post-game only")
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("report export shell must echo resolved tenant scope")
+    if payload["request_type"] != "generated_reports":
+        raise AssertionError("report export shell must be generated-report scoped")
+    if payload["report_ids"] != ["report-1", "report-2"]:
+        raise AssertionError("report export shell must normalize generated report ids")
+    if payload["artifact_generation"] != "not_started_l0_shell":
+        raise AssertionError("L0 report export shell must not generate artifacts yet")
+    if payload["download_url"] is not None:
+        raise AssertionError("L0 report export shell must not expose download URLs")
+    if payload["signed_url_allowed"]:
+        raise AssertionError("L0 report export shell must not allow signed URLs")
+    if payload["share_link_allowed"]:
+        raise AssertionError("L0 report export shell must not allow share links")
+    if payload["polished_sharing_export"]:
+        raise AssertionError("L0 report export shell must not expose polished export")
+    if payload["forbidden_surfaces_enabled"] != []:
+        raise AssertionError("report export shell must not enable later-layer surfaces")
+    if "RIOT_API_KEY" in response.text:
+        raise AssertionError("report export shell leaked Riot secret key name")
+    if "SUPABASE_SERVICE_ROLE_KEY" in response.text:
+        raise AssertionError("report export shell leaked Supabase service key name")
+
+
+def test_report_export_shell_requires_tenant_scope__T_L0_SEC_048() -> None:
+    response = TestClient(app).post(
+        "/privacy/report-exports",
+        json={"export_request_id": "export-1", "report_ids": ["report-1"]},
+    )
+
+    if response.status_code != 403:
+        raise AssertionError("report export shell must reject missing tenant scope")
+    if response.json()["detail"]["error_code"] != "tenant_scope_required":
+        raise AssertionError("report export shell must fail closed without tenant scope")
 
 
 def test_source_deletion_shell_disables_retrieval_synchronously__T_CC_SEC_034() -> None:

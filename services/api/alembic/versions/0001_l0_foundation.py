@@ -107,6 +107,17 @@ STORAGE_DELETE_STATUSES: Final[tuple[str, ...]] = (
     "delete_failed",
 )
 
+EXPORT_REQUEST_TYPES: Final[tuple[str, ...]] = ("generated_reports",)
+
+EXPORT_REQUEST_STATUSES: Final[tuple[str, ...]] = (
+    "queued",
+    "processing",
+    "ready",
+    "failed",
+    "cancelled",
+    "source_deleted",
+)
+
 ANALYSIS_JOB_TYPES: Final[tuple[str, ...]] = (
     "riot_import",
     "deterministic_metrics",
@@ -242,8 +253,29 @@ def upgrade() -> None:
         sa.Column("id", sa.String(length=64), primary_key=True),
         sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
         sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("request_type", sa.String(length=80), nullable=False),
         sa.Column("status", sa.String(length=32), nullable=False),
+        sa.Column("requested_report_ids", sa.JSON(), nullable=False),
+        sa.Column("artifact_generation", sa.String(length=80), nullable=False),
+        sa.Column("download_url", sa.String(length=512), nullable=True),
+        sa.Column("signed_url_allowed", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("share_link_allowed", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
         *_timestamps(),
+        sa.CheckConstraint(
+            "request_type in ("
+            + ", ".join(f"'{request_type}'" for request_type in EXPORT_REQUEST_TYPES)
+            + ")",
+            name="ck_export_requests_type",
+        ),
+        sa.CheckConstraint(
+            "status in (" + ", ".join(f"'{status}'" for status in EXPORT_REQUEST_STATUSES) + ")",
+            name="ck_export_requests_status",
+        ),
+        sa.CheckConstraint(
+            "signed_url_allowed = false and share_link_allowed = false",
+            name="ck_export_requests_l0_no_share_or_signed_url",
+        ),
     )
     op.create_table(
         "deletion_requests",

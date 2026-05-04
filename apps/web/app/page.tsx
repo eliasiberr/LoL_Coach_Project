@@ -47,7 +47,7 @@ export default function Home() {
     {
       label: "Request report export",
       status: "queued" as const,
-      description: "Queues generated report data for account review."
+      description: "Queues generated Coach Card and report data; download artifacts stay off until later gates."
     },
     {
       label: "Privacy settings",

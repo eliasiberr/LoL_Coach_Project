@@ -26,6 +26,11 @@ class SourceDeletionRequest(BaseModel):
     descendants: list[SourceDeletionObjectInput] = Field(default_factory=lambda: [])
 
 
+class ReportExportRequest(BaseModel):
+    export_request_id: str = Field(min_length=1)
+    report_ids: list[str] = Field(min_length=1, max_length=25)
+
+
 app = FastAPI(
     title="AI LoL Coach API",
     summary="Post-game reviewed moment coaching API shell.",
@@ -66,6 +71,8 @@ def privacy_surfaces() -> dict[str, object]:
                 "id": "request_report_export",
                 "label": "Request report export",
                 "status": "queued_shell",
+                "request_type": "generated_reports",
+                "artifact_generation": "not_started_l0_shell",
                 "retrieval_disablement": "synchronous",
                 "polished_sharing_export": False,
             },
@@ -81,6 +88,43 @@ def privacy_surfaces() -> dict[str, object]:
             "AI LoL Coach is not endorsed by Riot Games and does not reflect Riot Games "
             "or anyone officially involved in League of Legends."
         ),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post("/privacy/report-exports", status_code=status.HTTP_202_ACCEPTED, tags=["privacy"])
+def request_report_export(
+    request: ReportExportRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    normalized_report_ids = [
+        report_id.strip() for report_id in request.report_ids if report_id.strip()
+    ]
+    if not normalized_report_ids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "error_code": "report_export_scope_required",
+                "reason": "at least one generated report id is required for the export shell",
+                "blocked_resource": "export_requests",
+            },
+        )
+
+    return {
+        "status": "queued",
+        "layer": "L0",
+        "post_game_only": True,
+        "export_request_id": request.export_request_id,
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "request_type": "generated_reports",
+        "report_ids": normalized_report_ids,
+        "artifact_generation": "not_started_l0_shell",
+        "download_url": None,
+        "signed_url_allowed": False,
+        "share_link_allowed": False,
+        "polished_sharing_export": False,
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }

@@ -76,6 +76,43 @@ class TestL0MigrationBoundary(unittest.TestCase):
                 set(tuple_constant(migration, "L0_SHARED_SCHEMA_STUBS")).isdisjoint(tables)
             )
 
+    def test_export_requests_are_generated_report_shells_without_share_artifacts(self) -> None:
+        migration = load_l0_migration()
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            run_upgrade(migration, Operations(context))
+
+            inspector = inspect(connection)
+            export_columns = {column["name"] for column in inspector.get_columns("export_requests")}
+            export_checks = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints("export_requests")
+            }
+
+            self.assertTrue(
+                {
+                    "tenant_id",
+                    "user_id",
+                    "request_type",
+                    "status",
+                    "requested_report_ids",
+                    "artifact_generation",
+                    "download_url",
+                    "signed_url_allowed",
+                    "share_link_allowed",
+                    "completed_at",
+                }.issubset(export_columns)
+            )
+            self.assertEqual(
+                tuple_constant(migration, "EXPORT_REQUEST_TYPES"),
+                ("generated_reports",),
+            )
+            self.assertIn("ck_export_requests_type", export_checks)
+            self.assertIn("ck_export_requests_status", export_checks)
+            self.assertIn("ck_export_requests_l0_no_share_or_signed_url", export_checks)
+
     def test_source_session_table_carries_post_game_lifecycle_gate(self) -> None:
         migration = load_l0_migration()
         engine = create_engine("sqlite:///:memory:")
