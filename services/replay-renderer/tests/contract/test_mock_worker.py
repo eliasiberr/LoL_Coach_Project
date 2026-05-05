@@ -13,6 +13,7 @@ from replay_renderer.render_host import (
     RenderJobMetricSample,
     RenderPhase,
     ReplayControlOperation,
+    build_lease_expiry_decision,
     build_redacted_diagnostic_log,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
@@ -189,6 +190,56 @@ def test_render_host_contract_endpoints__T_L3B_IT_024_T_L3B_UX_027() -> None:
         raise AssertionError("heartbeat must emit canonical phase values")
     if heartbeat["worker_id_ref"] != "mock-worker-ref":
         raise AssertionError("heartbeat must use a worker reference, not a secret")
+
+    expiry = client.get("/render-host/leases/expiry-preview").json()
+    if expiry["next_status"] != "queued" or expiry["retry_allowed"] is not True:
+        raise AssertionError("lease expiry should requeue retryable render jobs")
+    if expiry["lease_released"] is not True:
+        raise AssertionError("lease expiry must release the worker lease")
+    if expiry["billing_decision_allowed"] or expiry["secrets_exposed"]:
+        raise AssertionError("lease expiry previews must not decide billing or expose secrets")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_lease_expiry_decision_retries_or_fails_without_billing__T_L3B_UX_027() -> None:
+    retryable = build_lease_expiry_decision(
+        job_id="job-preview",
+        lease_id="lease:job-preview:mock_replay_control",
+        current_status="rendering",
+        attempt_count=1,
+        max_attempts=3,
+    )
+    exhausted = build_lease_expiry_decision(
+        job_id="job-preview",
+        lease_id="lease:job-preview:mock_replay_control",
+        current_status="rendering",
+        attempt_count=3,
+        max_attempts=3,
+    )
+    deleted = build_lease_expiry_decision(
+        job_id="job-preview",
+        lease_id="lease:job-preview:mock_replay_control",
+        current_status="rendering",
+        attempt_count=1,
+        max_attempts=3,
+        source_deleted=True,
+    )
+
+    if retryable.next_status != "queued" or not retryable.retry_allowed:
+        raise AssertionError("non-exhausted expired leases should be retryable")
+    if not retryable.lease_released:
+        raise AssertionError("expired leases must be released before retry")
+    if exhausted.next_status != "failed_final" or exhausted.retry_allowed:
+        raise AssertionError("exhausted lease attempts should fail finally")
+    if exhausted.fallback_options != (FallbackOption.MANUAL_VIDEO_UPLOAD,):
+        raise AssertionError("exhausted render jobs should expose manual video fallback")
+    if deleted.next_status != "source_deleted" or deleted.retry_allowed:
+        raise AssertionError("source-deleted leases must not retry")
+    if retryable.billing_decision_allowed or exhausted.billing_decision_allowed:
+        raise AssertionError("render workers must never decide billing on lease expiry")
+    if retryable.secrets_exposed or exhausted.secrets_exposed or deleted.secrets_exposed:
+        raise AssertionError("lease expiry decisions must not expose secrets")
 
 
 @pytest.mark.layer_3b

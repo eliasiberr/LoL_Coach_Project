@@ -12,12 +12,14 @@ from replay_renderer.render_host import (
     RenderHeartbeatEvent,
     RenderHostCapabilities,
     RenderJobMetricSample,
+    RenderLeaseExpiryDecision,
     RenderLeasePreview,
     RenderPhase,
     RenderQueueAgeMetric,
     RenderSuccessRateMetric,
     SelectedWindowRenderControlPlan,
     build_heartbeat_event,
+    build_lease_expiry_decision,
     build_redacted_diagnostic_log,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
@@ -85,6 +87,25 @@ def render_host_heartbeat(
         lease_id=lease_id,
         phase=phase,
         worker_id_ref="mock-worker-ref",
+    )
+
+
+@app.get("/render-host/leases/expiry-preview")
+def render_host_lease_expiry_preview(
+    job_id: str = "job-preview",
+    lease_id: str = "lease:job-preview:mock_replay_control",
+    current_status: str = "rendering",
+    attempt_count: int = 1,
+    max_attempts: int = 3,
+    source_deleted: bool = False,
+) -> RenderLeaseExpiryDecision:
+    return build_lease_expiry_decision(
+        job_id=job_id,
+        lease_id=lease_id,
+        current_status=current_status,
+        attempt_count=attempt_count,
+        max_attempts=max_attempts,
+        source_deleted=source_deleted,
     )
 
 

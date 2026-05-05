@@ -144,6 +144,22 @@ class RenderLeasePreview(BaseModel):
     fallback_options: tuple[FallbackOption, ...]
 
 
+class RenderLeaseExpiryDecision(BaseModel):
+    job_id: str
+    lease_id: str
+    expired_at: datetime
+    attempt_count: int
+    max_attempts: int
+    current_status: str
+    next_status: Literal["queued", "failed_final", "source_deleted"]
+    retry_allowed: bool
+    lease_released: bool
+    fallback_options: tuple[FallbackOption, ...]
+    post_game_only: bool = True
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+
 class RenderHeartbeatEvent(BaseModel):
     job_id: str
     lease_id: str
@@ -370,6 +386,47 @@ def build_heartbeat_event(
         worker_id_ref=worker_id_ref,
         emitted_at=timestamp,
         lease_expires_at=timestamp + timedelta(minutes=2),
+    )
+
+
+def build_lease_expiry_decision(
+    *,
+    job_id: str,
+    lease_id: str,
+    current_status: str,
+    attempt_count: int,
+    max_attempts: int = 3,
+    source_deleted: bool = False,
+    now: datetime | None = None,
+) -> RenderLeaseExpiryDecision:
+    timestamp = now if now is not None else datetime.now(UTC)
+    if attempt_count < 0:
+        raise ValueError("attempt_count must be zero or greater")
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least one")
+
+    retry_allowed = (not source_deleted) and attempt_count < max_attempts
+    next_status: Literal["queued", "failed_final", "source_deleted"]
+    if source_deleted:
+        next_status = "source_deleted"
+    elif retry_allowed:
+        next_status = "queued"
+    else:
+        next_status = "failed_final"
+
+    return RenderLeaseExpiryDecision(
+        job_id=_portable_ref(job_id, field_name="job_id"),
+        lease_id=_portable_ref(lease_id, field_name="lease_id"),
+        expired_at=timestamp,
+        attempt_count=attempt_count,
+        max_attempts=max_attempts,
+        current_status=_portable_ref(current_status, field_name="current_status"),
+        next_status=next_status,
+        retry_allowed=retry_allowed,
+        lease_released=True,
+        fallback_options=()
+        if retry_allowed or source_deleted
+        else (FallbackOption.MANUAL_VIDEO_UPLOAD,),
     )
 
 
