@@ -112,6 +112,74 @@ def test_l3b_queue_admission_api_enforces_cap_and_saturation_metric__T_L3B_PERF_
         raise AssertionError("over-cap rejection must expose the canonical error code")
 
 
+def test_l3b_patch_client_compatibility_api_is_current_patch_only__T_L3B_UT_027() -> None:
+    client = TestClient(app)
+    headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}
+    capabilities = {
+        "worker_id_ref": "mock-worker-ref",
+        "environment_family": "mock_replay_control",
+        "supported_client_versions": ["current_patch", "previous_patch"],
+        "supported_profiles": ["current_patch_720p30"],
+        "max_concurrency": 2,
+        "health": "ready",
+        "replay_control_enabled": True,
+        "replay_api_reachable": True,
+        "replay_api_schema_compatible": True,
+    }
+
+    current_patch = client.post(
+        "/vod-replay/render-patch-client-compatibility",
+        headers=headers,
+        json={
+            "required_client_version": "current_patch",
+            "render_profile_id": "current_patch_720p30",
+            "capabilities": [capabilities],
+            "requested_environment_family": "mock_replay_control",
+        },
+    )
+    previous_patch = client.post(
+        "/vod-replay/render-patch-client-compatibility",
+        headers=headers,
+        json={
+            "required_client_version": "previous_patch",
+            "render_profile_id": "current_patch_720p30",
+            "capabilities": [capabilities],
+        },
+    )
+
+    if current_patch.status_code != 202:
+        raise AssertionError(f"expected compatibility 202, got {current_patch.status_code}")
+    current_payload = current_patch.json()
+    if current_payload["tenant_id"] != "tenant-a" or current_payload["user_id"] != "user-a":
+        raise AssertionError("compatibility endpoint must remain tenant scoped")
+    if not current_payload["compatible"] or current_payload["status"] != "compatible":
+        raise AssertionError("current-patch compatible worker should pass compatibility detection")
+    if current_payload["compatible_worker_refs"] != ["mock-worker-ref"]:
+        raise AssertionError("compatibility endpoint must expose compatible worker refs")
+    if not current_payload["current_patch_only"] or current_payload["old_patch_archive_allowed"]:
+        raise AssertionError("L3B compatibility must stay current-patch only")
+    if current_payload["public_sla_promise_allowed"] or current_payload["secrets_exposed"]:
+        raise AssertionError("compatibility endpoint must not promise SLA or expose secrets")
+    if current_payload["forbidden_surfaces_enabled"]:
+        raise AssertionError("compatibility endpoint must not enable future-layer surfaces")
+
+    if previous_patch.status_code != 202:
+        raise AssertionError("unsupported patch detection should return a preview, not hard fail")
+    previous_payload = previous_patch.json()
+    if previous_payload["compatible"]:
+        raise AssertionError("old-patch compatibility must not be accepted in L3B")
+    if previous_payload["blocked_reason"] != "unsupported_patch_or_client":
+        raise AssertionError("old-patch rejection must expose the canonical blocked reason")
+    if previous_payload["status"] != "waiting_for_supported_environment":
+        raise AssertionError("old-patch requests must wait for supported environment/fallback")
+    if previous_payload["fallback_options"] != [
+        "timeline_only_review",
+        "manual_video_upload",
+        "retry_compatible_environment",
+    ]:
+        raise AssertionError("unsupported patch must expose honest fallback options")
+
+
 def test_l3b_render_job_orchestration_api_is_post_game_selected_window_only__T_L3B_IT_023() -> None:
     client = TestClient(app)
     headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}

@@ -15,6 +15,7 @@ from app.render_status import (
     RenderWorkerHealth,
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
+    detect_patch_client_compatibility,
     plan_render_worker_pool_environment,
     plan_replay_render_job_orchestration,
     preview_render_queue_admission,
@@ -185,6 +186,61 @@ def test_render_queue_admission_queues_when_concurrency_is_saturated__T_L3B_PERF
 
 
 @pytest.mark.layer_3b
+def test_patch_client_compatibility_accepts_current_patch_ready_worker__T_L3B_UT_027() -> None:
+    compatibility = detect_patch_client_compatibility(
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=(compatible_capabilities(),),
+        requested_environment_family="mock_replay_control",
+    )
+    payload = compatibility.as_dict()
+
+    expect_true(compatibility.compatible, "current-patch ready workers should be compatible")
+    expect_equal(compatibility.status, "compatible")
+    expect_equal(compatibility.blocked_reason, None)
+    expect_equal(payload["compatible_worker_refs"], ["mock-worker-ref"])
+    expect_equal(payload["fallback_options"], [])
+    expect_true(payload["current_patch_only"], "L3B must stay current-patch only")
+    expect_false(payload["old_patch_archive_allowed"], "old-patch archives stay unavailable")
+    expect_true(payload["selected_window_only"], "compatibility is for selected-window renders")
+    expect_false(payload["public_sla_promise_allowed"], "compatibility must not imply an SLA")
+    expect_false(payload["secrets_exposed"], "compatibility payload must not expose secrets")
+
+
+@pytest.mark.layer_3b
+def test_patch_client_compatibility_waits_for_unsupported_patch__T_L3B_UT_027() -> None:
+    worker = register_render_worker_capabilities(
+        worker_id_ref="old-patch-capable-worker",
+        environment_family="mock_replay_control",
+        supported_client_versions=("previous_patch",),
+        supported_profiles=(PRIVATE_BETA_RENDER_PROFILE_ID,),
+        max_concurrency=1,
+        health=RenderWorkerHealth.READY,
+        replay_control_enabled=True,
+        replay_api_reachable=True,
+        replay_api_schema_compatible=True,
+    )
+
+    compatibility = detect_patch_client_compatibility(
+        required_client_version="previous_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=(worker,),
+    )
+    payload = compatibility.as_dict()
+
+    expect_false(compatibility.compatible, "L3B must not serve old patch archives")
+    expect_equal(compatibility.status, "waiting_for_supported_environment")
+    expect_equal(compatibility.blocked_reason, "unsupported_patch_or_client")
+    expect_equal(payload["compatible_worker_refs"], [])
+    expect_equal(payload["incompatible_worker_refs"], ["old-patch-capable-worker"])
+    expect_equal(
+        payload["fallback_options"],
+        ["timeline_only_review", "manual_video_upload", "retry_compatible_environment"],
+    )
+    expect_false(payload["old_patch_archive_allowed"], "old patch support must remain false")
+
+
+@pytest.mark.layer_3b
 def test_render_job_orchestration_queues_selected_window_post_game_jobs__T_L3B_IT_023() -> None:
     plan = plan_replay_render_job_orchestration(
         scope=require_tenant_scope("tenant-a", "user-a"),
@@ -220,12 +276,46 @@ def test_render_job_orchestration_queues_selected_window_post_game_jobs__T_L3B_I
     expect_false(plan.model_context_allowed, "planning must not assemble model context")
     expect_false(plan.billing_decision_allowed, "planning must not decide billing")
     expect_false(plan.secrets_exposed, "planning payload must not expose secrets")
+    if plan.patch_client_compatibility is None:
+        raise AssertionError("orchestration must include patch/client compatibility")
+    expect_true(
+        plan.patch_client_compatibility.compatible,
+        "orchestration must use compatible patch/client detection",
+    )
     if plan.queue_admission is None:
         raise AssertionError("queued orchestration must include queue admission metrics")
     expect_true(
         plan.queue_admission.accepted_for_lease,
         "unsaturated queue admission should allow lease preview",
     )
+
+
+@pytest.mark.layer_3b
+def test_render_job_orchestration_waits_for_unsupported_patch__T_L3B_UT_027() -> None:
+    plan = plan_replay_render_job_orchestration(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="post_game_eligible",
+        replay_asset_id="replay-asset-1",
+        review_window_id="review-window-1",
+        match_id="match-1",
+        target_participant_puuid="subject-puuid",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        required_client_version="previous_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        active_render_jobs=0,
+        queued_render_jobs=0,
+    )
+
+    expect_equal(plan.status, "waiting_for_supported_environment")
+    expect_false(plan.lease_preview_allowed, "unsupported patches must not advance to lease")
+    if plan.patch_client_compatibility is None:
+        raise AssertionError("waiting orchestration must expose compatibility details")
+    expect_equal(plan.patch_client_compatibility.blocked_reason, "unsupported_patch_or_client")
 
 
 @pytest.mark.layer_3b
@@ -373,6 +463,12 @@ def test_render_worker_pool_plan_selects_one_environment_under_private_cap__T_L3
     expect_false(plan.billing_decision_allowed, "pool plan must not decide billing")
     expect_false(plan.secrets_exposed, "pool plan must not expose secrets")
     expect_equal(payload["selected_worker_refs"], ["mock-worker-ref", "mock-worker-ref-2"])
+    if plan.patch_client_compatibility is None:
+        raise AssertionError("worker pool plan must include patch/client compatibility")
+    expect_equal(
+        plan.patch_client_compatibility.compatible_worker_refs,
+        ("mock-worker-ref", "mock-worker-ref-2"),
+    )
     if plan.queue_admission is None:
         raise AssertionError("ready pool must include queue admission")
     expect_equal(plan.queue_admission.metric_name, "render_queue_saturation")

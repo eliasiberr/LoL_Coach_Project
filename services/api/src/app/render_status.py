@@ -24,6 +24,7 @@ MAX_RENDER_LEASE_TTL_SECONDS: Final[int] = 120
 LEASEABLE_RENDER_JOB_STATES: Final[frozenset[str]] = frozenset({"queued"})
 PORTABLE_WORKER_BINDING_KIND: Final[str] = "portable_render_worker"
 PRIVATE_BETA_RENDER_PROFILE_ID: Final[str] = "current_patch_720p30"
+PRIVATE_BETA_CLIENT_VERSION: Final[str] = "current_patch"
 PRIVATE_BETA_MAX_RENDER_CONCURRENCY: Final[int] = 2
 PRIVATE_BETA_DEFAULT_RENDER_CONCURRENCY: Final[int] = 2
 
@@ -154,6 +155,7 @@ class RenderJobOrchestrationPlan:
     signed_url_allowed: bool
     evidence_writes_allowed: bool
     model_context_allowed: bool
+    patch_client_compatibility: RenderPatchClientCompatibility | None = None
     post_game_only: bool = True
     selected_window_only: bool = True
     billing_decision_allowed: bool = False
@@ -183,6 +185,11 @@ class RenderJobOrchestrationPlan:
             "signed_url_allowed": self.signed_url_allowed,
             "evidence_writes_allowed": self.evidence_writes_allowed,
             "model_context_allowed": self.model_context_allowed,
+            "patch_client_compatibility": (
+                self.patch_client_compatibility.as_dict()
+                if self.patch_client_compatibility is not None
+                else None
+            ),
             "post_game_only": self.post_game_only,
             "selected_window_only": self.selected_window_only,
             "billing_decision_allowed": self.billing_decision_allowed,
@@ -212,6 +219,7 @@ class RenderWorkerPoolPlan:
     lease_preview_allowed: bool
     fallback_options: tuple[RenderFallbackOption, ...]
     tenant_filters: dict[str, str]
+    patch_client_compatibility: RenderPatchClientCompatibility | None = None
     post_game_only: bool = True
     selected_window_only: bool = True
     single_environment_active: bool = True
@@ -243,6 +251,11 @@ class RenderWorkerPoolPlan:
             "lease_preview_allowed": self.lease_preview_allowed,
             "fallback_options": [option.value for option in self.fallback_options],
             "tenant_filters": self.tenant_filters,
+            "patch_client_compatibility": (
+                self.patch_client_compatibility.as_dict()
+                if self.patch_client_compatibility is not None
+                else None
+            ),
             "post_game_only": self.post_game_only,
             "selected_window_only": self.selected_window_only,
             "single_environment_active": self.single_environment_active,
@@ -293,6 +306,44 @@ class RenderWorkerCapabilities:
         payload["secrets_exposed"] = False
         payload["hard_concurrency_cap"] = PRIVATE_BETA_MAX_RENDER_CONCURRENCY
         return payload
+
+
+@dataclass(frozen=True, slots=True)
+class RenderPatchClientCompatibility:
+    required_client_version: str
+    render_profile_id: str
+    environment_family: str
+    compatible: bool
+    status: str
+    blocked_reason: str | None
+    compatible_worker_refs: tuple[str, ...]
+    incompatible_worker_refs: tuple[str, ...]
+    preflight_blocked_worker_refs: tuple[str, ...]
+    fallback_options: tuple[RenderFallbackOption, ...]
+    current_patch_only: bool = True
+    old_patch_archive_allowed: bool = False
+    selected_window_only: bool = True
+    public_sla_promise_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "required_client_version": self.required_client_version,
+            "render_profile_id": self.render_profile_id,
+            "environment_family": self.environment_family,
+            "compatible": self.compatible,
+            "status": self.status,
+            "blocked_reason": self.blocked_reason,
+            "compatible_worker_refs": list(self.compatible_worker_refs),
+            "incompatible_worker_refs": list(self.incompatible_worker_refs),
+            "preflight_blocked_worker_refs": list(self.preflight_blocked_worker_refs),
+            "fallback_options": [option.value for option in self.fallback_options],
+            "current_patch_only": self.current_patch_only,
+            "old_patch_archive_allowed": self.old_patch_archive_allowed,
+            "selected_window_only": self.selected_window_only,
+            "public_sla_promise_allowed": self.public_sla_promise_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,6 +518,85 @@ def private_beta_render_notice() -> RenderPrivateBetaNotice:
     )
 
 
+def detect_patch_client_compatibility(
+    *,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: tuple[RenderWorkerCapabilities, ...],
+    requested_environment_family: str | None = None,
+) -> RenderPatchClientCompatibility:
+    required_client_version = _portable_ref(
+        required_client_version,
+        field_name="required_client_version",
+    )
+    render_profile_id = _portable_ref(render_profile_id, field_name="render_profile_id")
+    if not capabilities:
+        raise RenderStatusContractError(
+            error_code="render_worker_pool_required",
+            reason="patch/client compatibility detection requires at least one worker capability",
+            blocked_resource="render_worker_capabilities",
+        )
+    if render_profile_id != PRIVATE_BETA_RENDER_PROFILE_ID:
+        raise RenderStatusContractError(
+            error_code="unsupported_render_profile",
+            reason="L3B compatibility detection only supports the private beta profile",
+            blocked_resource="render_profile_id",
+        )
+
+    environment_family = _single_environment_family(
+        capabilities,
+        requested_environment_family=requested_environment_family,
+    )
+    preflight_blocked_worker_refs = tuple(
+        capability.worker_id_ref
+        for capability in capabilities
+        if not capability.preflight_ready or capability.health != RenderWorkerHealth.READY
+    )
+
+    if required_client_version != PRIVATE_BETA_CLIENT_VERSION:
+        return RenderPatchClientCompatibility(
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+            environment_family=environment_family,
+            compatible=False,
+            status="waiting_for_supported_environment",
+            blocked_reason="unsupported_patch_or_client",
+            compatible_worker_refs=(),
+            incompatible_worker_refs=tuple(capability.worker_id_ref for capability in capabilities),
+            preflight_blocked_worker_refs=preflight_blocked_worker_refs,
+            fallback_options=_render_fallback_options(),
+        )
+
+    compatible_workers = tuple(
+        capability
+        for capability in capabilities
+        if capability.can_accept_lease_for(
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+        )
+    )
+    compatible_worker_refs = tuple(worker.worker_id_ref for worker in compatible_workers)
+    incompatible_worker_refs = tuple(
+        capability.worker_id_ref
+        for capability in capabilities
+        if capability.worker_id_ref not in compatible_worker_refs
+    )
+    compatible = bool(compatible_worker_refs)
+
+    return RenderPatchClientCompatibility(
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        environment_family=environment_family,
+        compatible=compatible,
+        status="compatible" if compatible else "waiting_for_supported_environment",
+        blocked_reason=None if compatible else "render_environment_not_compatible_or_ready",
+        compatible_worker_refs=compatible_worker_refs,
+        incompatible_worker_refs=incompatible_worker_refs,
+        preflight_blocked_worker_refs=preflight_blocked_worker_refs,
+        fallback_options=() if compatible else _render_fallback_options(),
+    )
+
+
 def preview_render_queue_admission(
     *,
     capabilities: RenderWorkerCapabilities,
@@ -581,6 +711,11 @@ def plan_replay_render_job_orchestration(
             reason="L3B orchestration only supports the private beta selected-window profile",
             blocked_resource="render_profile_id",
         )
+    patch_client_compatibility = detect_patch_client_compatibility(
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        capabilities=(capabilities,),
+    )
 
     assert_state_transition(
         STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
@@ -593,10 +728,7 @@ def plan_replay_render_job_orchestration(
         "waiting_for_supported_environment",
     )
 
-    if not capabilities.can_accept_lease_for(
-        required_client_version=required_client_version,
-        render_profile_id=render_profile_id,
-    ):
+    if not patch_client_compatibility.compatible:
         return RenderJobOrchestrationPlan(
             render_job_id=render_job_id,
             source_session_id=source_session_id,
@@ -616,16 +748,13 @@ def plan_replay_render_job_orchestration(
                 "waiting_for_supported_environment",
             ),
             lease_preview_allowed=False,
-            fallback_options=(
-                RenderFallbackOption.TIMELINE_ONLY_REVIEW,
-                RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
-                RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
-            ),
+            fallback_options=patch_client_compatibility.fallback_options,
             tenant_filters=scope.identity_filters(),
             retrieval_allowed=True,
             signed_url_allowed=True,
             evidence_writes_allowed=False,
             model_context_allowed=False,
+            patch_client_compatibility=patch_client_compatibility,
         )
 
     admission = preview_render_queue_admission(
@@ -664,6 +793,7 @@ def plan_replay_render_job_orchestration(
         signed_url_allowed=True,
         evidence_writes_allowed=False,
         model_context_allowed=False,
+        patch_client_compatibility=patch_client_compatibility,
     )
 
 
@@ -717,6 +847,12 @@ def plan_render_worker_pool_environment(
         capabilities,
         requested_environment_family=requested_environment_family,
     )
+    patch_client_compatibility = detect_patch_client_compatibility(
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        capabilities=capabilities,
+        requested_environment_family=requested_environment_family,
+    )
     pool_id = _stable_pool_id(
         scope=scope,
         source_session_id=source_session_id,
@@ -726,10 +862,7 @@ def plan_render_worker_pool_environment(
     ready_workers = tuple(
         capability
         for capability in capabilities
-        if capability.can_accept_lease_for(
-            required_client_version=required_client_version,
-            render_profile_id=render_profile_id,
-        )
+        if capability.worker_id_ref in patch_client_compatibility.compatible_worker_refs
     )
     degraded_worker_count = sum(
         1 for capability in capabilities if capability.health == RenderWorkerHealth.DEGRADED
@@ -757,6 +890,7 @@ def plan_render_worker_pool_environment(
             status="source_deleted",
             lease_preview_allowed=False,
             fallback_options=(),
+            patch_client_compatibility=patch_client_compatibility,
         )
 
     if not ready_workers:
@@ -777,11 +911,8 @@ def plan_render_worker_pool_environment(
             queue_admission=None,
             status="waiting_for_supported_environment",
             lease_preview_allowed=False,
-            fallback_options=(
-                RenderFallbackOption.TIMELINE_ONLY_REVIEW,
-                RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
-                RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
-            ),
+            fallback_options=patch_client_compatibility.fallback_options,
+            patch_client_compatibility=patch_client_compatibility,
         )
 
     pool_capacity = min(
@@ -822,6 +953,7 @@ def plan_render_worker_pool_environment(
         status="ready",
         lease_preview_allowed=admission.accepted_for_lease,
         fallback_options=(),
+        patch_client_compatibility=patch_client_compatibility,
     )
 
 
@@ -995,11 +1127,15 @@ def _blocked_lease(
         expires_at=None,
         lease_ttl_seconds=lease_ttl_seconds,
         blocked_reason=blocked_reason,
-        fallback_options=(
-            RenderFallbackOption.TIMELINE_ONLY_REVIEW,
-            RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
-            RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
-        ),
+        fallback_options=_render_fallback_options(),
+    )
+
+
+def _render_fallback_options() -> tuple[RenderFallbackOption, ...]:
+    return (
+        RenderFallbackOption.TIMELINE_ONLY_REVIEW,
+        RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
+        RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
     )
 
 
@@ -1157,6 +1293,7 @@ def _pool_plan(
     status: str,
     lease_preview_allowed: bool,
     fallback_options: tuple[RenderFallbackOption, ...],
+    patch_client_compatibility: RenderPatchClientCompatibility | None = None,
 ) -> RenderWorkerPoolPlan:
     return RenderWorkerPoolPlan(
         pool_id=pool_id,
@@ -1181,6 +1318,7 @@ def _pool_plan(
         lease_preview_allowed=lease_preview_allowed,
         fallback_options=fallback_options,
         tenant_filters=scope.identity_filters(),
+        patch_client_compatibility=patch_client_compatibility,
     )
 
 
