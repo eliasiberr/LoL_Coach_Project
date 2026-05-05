@@ -6,15 +6,18 @@ from fastapi.testclient import TestClient
 from replay_renderer.mock_worker import app
 from replay_renderer.render_host import (
     CURRENT_PATCH_LINE,
+    REQUIRED_RENDER_FAILURE_CODES,
     SUPPORTED_PLATFORM_ROUTE,
     SUPPORTED_REGIONAL_ROUTE,
     FallbackOption,
+    RenderFailureCode,
     RenderHostHealth,
     RenderJobMetricSample,
     RenderPhase,
     ReplayControlOperation,
     build_lease_expiry_decision,
     build_redacted_diagnostic_log,
+    build_render_failure_report,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
     build_rendered_output_upload_plan,
@@ -240,6 +243,103 @@ def test_lease_expiry_decision_retries_or_fails_without_billing__T_L3B_UX_027() 
         raise AssertionError("render workers must never decide billing on lease expiry")
     if retryable.secrets_exposed or exhausted.secrets_exposed or deleted.secrets_exposed:
         raise AssertionError("lease expiry decisions must not expose secrets")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_failure_report_emits_required_enum_without_evidence_or_billing() -> None:
+    expected_codes = {
+        "invalid_replay",
+        "replay_hash_mismatch",
+        "replay_upload_incomplete",
+        "replay_metadata_unreadable",
+        "match_link_failed",
+        "target_participant_not_found",
+        "unsupported_patch",
+        "patch_environment_missing",
+        "client_install_unavailable",
+        "client_launch_failed",
+        "client_auth_required",
+        "client_terms_or_update_blocked",
+        "client_update_in_progress",
+        "anti_cheat_or_policy_blocked",
+        "replay_api_disabled",
+        "replay_api_unavailable",
+        "replay_api_schema_changed",
+        "replay_load_failed",
+        "replay_seek_failed",
+        "recording_start_failed",
+        "recording_poll_timeout",
+        "recording_output_missing",
+        "recording_codec_unsupported",
+        "render_output_corrupt",
+        "render_output_too_large",
+        "upload_failed",
+        "checksum_mismatch",
+        "alignment_low",
+        "capacity_unavailable",
+        "worker_preempted",
+        "worker_unhealthy",
+        "budget_exceeded",
+        "user_cancelled",
+        "source_deleted",
+    }
+
+    if {code.value for code in REQUIRED_RENDER_FAILURE_CODES} != expected_codes:
+        raise AssertionError("mock render worker must emit the full required L3B failure enum")
+
+    for failure_code in REQUIRED_RENDER_FAILURE_CODES:
+        report = build_render_failure_report(failure_code)
+        if report.failure_code != failure_code:
+            raise AssertionError("failure report must preserve the exact backend failure code")
+        if report.review_unit_consumed:
+            raise AssertionError("render workers must not consume review units on failure")
+        if report.vod_evidence_available or report.evidence_writes_allowed:
+            raise AssertionError("failure reports must not fabricate VOD evidence")
+        if report.model_context_allowed or report.billing_decision_allowed:
+            raise AssertionError("workers must not build model context or decide billing")
+        if not report.post_game_only or not report.selected_window_only:
+            raise AssertionError("failure reports must stay post-game and selected-window scoped")
+        if report.secrets_exposed:
+            raise AssertionError("failure reports must not expose secrets")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_failure_mapping_endpoint_exposes_user_actions() -> None:
+    client = TestClient(app)
+
+    unsupported_patch = client.get(
+        "/render-host/failure-mapping",
+        params={"failure_code": RenderFailureCode.UNSUPPORTED_PATCH.value},
+    ).json()
+    capacity = client.get(
+        "/render-host/failure-mapping",
+        params={"failure_code": RenderFailureCode.CAPACITY_UNAVAILABLE.value},
+    ).json()
+    alignment = client.get(
+        "/render-host/failure-mapping",
+        params={"failure_code": RenderFailureCode.ALIGNMENT_LOW.value},
+    ).json()
+
+    if unsupported_patch["failure_code"] != "unsupported_patch":
+        raise AssertionError("endpoint must preserve unsupported_patch as the backend code")
+    if unsupported_patch["render_job_status"] != "needs_supported_environment":
+        raise AssertionError("unsupported patch should wait for a supported environment")
+    if "manual_video_upload" not in unsupported_patch["fallback_options"]:
+        raise AssertionError("unsupported patch may offer optional fallback video")
+    if unsupported_patch["review_unit_consumed"]:
+        raise AssertionError("unsupported patch must not consume a review unit")
+
+    if capacity["render_job_status"] != "queued":
+        raise AssertionError("capacity unavailable should keep the job queued")
+    if not capacity["retry_allowed"] or not capacity["wait_for_capacity_allowed"]:
+        raise AssertionError("capacity unavailable should allow wait/retry")
+
+    if alignment["render_job_status"] != "completed_partial":
+        raise AssertionError("low alignment should report a partial result")
+    if alignment["vod_evidence_available"]:
+        raise AssertionError("low alignment must not create VOD evidence")
 
 
 @pytest.mark.layer_3b

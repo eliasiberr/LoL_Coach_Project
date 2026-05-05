@@ -9,6 +9,8 @@ from pydantic import BaseModel
 from replay_renderer.render_host import (
     RedactedDiagnosticLog,
     RenderedOutputUploadPlan,
+    RenderFailureCode,
+    RenderFailureReport,
     RenderHeartbeatEvent,
     RenderHostCapabilities,
     RenderJobMetricSample,
@@ -21,6 +23,7 @@ from replay_renderer.render_host import (
     build_heartbeat_event,
     build_lease_expiry_decision,
     build_redacted_diagnostic_log,
+    build_render_failure_report,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
     build_rendered_output_upload_plan,
@@ -107,6 +110,13 @@ def render_host_lease_expiry_preview(
         max_attempts=max_attempts,
         source_deleted=source_deleted,
     )
+
+
+@app.get("/render-host/failure-mapping")
+def render_host_failure_mapping(
+    failure_code: RenderFailureCode = RenderFailureCode.UNSUPPORTED_PATCH,
+) -> RenderFailureReport:
+    return build_render_failure_report(failure_code)
 
 
 @app.get("/render-host/selected-window-control-preview")

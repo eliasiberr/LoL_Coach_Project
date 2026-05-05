@@ -59,6 +59,92 @@ class RenderFallbackOption(StrEnum):
     RETRY_COMPATIBLE_ENVIRONMENT = "retry_compatible_environment"
 
 
+class RenderFailureCode(StrEnum):
+    INVALID_REPLAY = "invalid_replay"
+    REPLAY_HASH_MISMATCH = "replay_hash_mismatch"
+    REPLAY_UPLOAD_INCOMPLETE = "replay_upload_incomplete"
+    REPLAY_METADATA_UNREADABLE = "replay_metadata_unreadable"
+    MATCH_LINK_FAILED = "match_link_failed"
+    TARGET_PARTICIPANT_NOT_FOUND = "target_participant_not_found"
+    UNSUPPORTED_PATCH = "unsupported_patch"
+    PATCH_ENVIRONMENT_MISSING = "patch_environment_missing"
+    CLIENT_INSTALL_UNAVAILABLE = "client_install_unavailable"
+    CLIENT_LAUNCH_FAILED = "client_launch_failed"
+    CLIENT_AUTH_REQUIRED = "client_auth_required"
+    CLIENT_TERMS_OR_UPDATE_BLOCKED = "client_terms_or_update_blocked"
+    CLIENT_UPDATE_IN_PROGRESS = "client_update_in_progress"
+    ANTI_CHEAT_OR_POLICY_BLOCKED = "anti_cheat_or_policy_blocked"
+    REPLAY_API_DISABLED = "replay_api_disabled"
+    REPLAY_API_UNAVAILABLE = "replay_api_unavailable"
+    REPLAY_API_SCHEMA_CHANGED = "replay_api_schema_changed"
+    REPLAY_LOAD_FAILED = "replay_load_failed"
+    REPLAY_SEEK_FAILED = "replay_seek_failed"
+    RECORDING_START_FAILED = "recording_start_failed"
+    RECORDING_POLL_TIMEOUT = "recording_poll_timeout"
+    RECORDING_OUTPUT_MISSING = "recording_output_missing"
+    RECORDING_CODEC_UNSUPPORTED = "recording_codec_unsupported"
+    RENDER_OUTPUT_CORRUPT = "render_output_corrupt"
+    RENDER_OUTPUT_TOO_LARGE = "render_output_too_large"
+    UPLOAD_FAILED = "upload_failed"
+    CHECKSUM_MISMATCH = "checksum_mismatch"
+    ALIGNMENT_LOW = "alignment_low"
+    CAPACITY_UNAVAILABLE = "capacity_unavailable"
+    WORKER_PREEMPTED = "worker_preempted"
+    WORKER_UNHEALTHY = "worker_unhealthy"
+    BUDGET_EXCEEDED = "budget_exceeded"
+    USER_CANCELLED = "user_cancelled"
+    SOURCE_DELETED = "source_deleted"
+
+
+REQUIRED_RENDER_FAILURE_CODES: Final[tuple[RenderFailureCode, ...]] = tuple(RenderFailureCode)
+_INPUT_FAILURE_CODES: Final[frozenset[RenderFailureCode]] = frozenset(
+    {
+        RenderFailureCode.INVALID_REPLAY,
+        RenderFailureCode.REPLAY_HASH_MISMATCH,
+        RenderFailureCode.REPLAY_UPLOAD_INCOMPLETE,
+        RenderFailureCode.REPLAY_METADATA_UNREADABLE,
+        RenderFailureCode.MATCH_LINK_FAILED,
+        RenderFailureCode.TARGET_PARTICIPANT_NOT_FOUND,
+    }
+)
+_ENVIRONMENT_FAILURE_CODES: Final[frozenset[RenderFailureCode]] = frozenset(
+    {
+        RenderFailureCode.UNSUPPORTED_PATCH,
+        RenderFailureCode.PATCH_ENVIRONMENT_MISSING,
+        RenderFailureCode.CLIENT_INSTALL_UNAVAILABLE,
+        RenderFailureCode.CLIENT_AUTH_REQUIRED,
+        RenderFailureCode.CLIENT_TERMS_OR_UPDATE_BLOCKED,
+        RenderFailureCode.ANTI_CHEAT_OR_POLICY_BLOCKED,
+    }
+)
+_RETRYABLE_RENDER_FAILURE_CODES: Final[frozenset[RenderFailureCode]] = frozenset(
+    {
+        RenderFailureCode.CLIENT_LAUNCH_FAILED,
+        RenderFailureCode.CLIENT_UPDATE_IN_PROGRESS,
+        RenderFailureCode.REPLAY_API_DISABLED,
+        RenderFailureCode.REPLAY_API_UNAVAILABLE,
+        RenderFailureCode.REPLAY_API_SCHEMA_CHANGED,
+        RenderFailureCode.REPLAY_LOAD_FAILED,
+        RenderFailureCode.REPLAY_SEEK_FAILED,
+        RenderFailureCode.RECORDING_START_FAILED,
+        RenderFailureCode.RECORDING_POLL_TIMEOUT,
+        RenderFailureCode.RECORDING_OUTPUT_MISSING,
+        RenderFailureCode.RECORDING_CODEC_UNSUPPORTED,
+        RenderFailureCode.RENDER_OUTPUT_CORRUPT,
+        RenderFailureCode.UPLOAD_FAILED,
+        RenderFailureCode.CHECKSUM_MISMATCH,
+        RenderFailureCode.WORKER_PREEMPTED,
+        RenderFailureCode.WORKER_UNHEALTHY,
+    }
+)
+_FINAL_RENDER_FAILURE_CODES: Final[frozenset[RenderFailureCode]] = frozenset(
+    {
+        RenderFailureCode.RENDER_OUTPUT_TOO_LARGE,
+        RenderFailureCode.BUDGET_EXCEEDED,
+    }
+)
+
+
 class RenderLeaseState(StrEnum):
     NOT_LEASED = "not_leased"
     LEASED = "leased"
@@ -676,6 +762,54 @@ class RenderStatusSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class RenderFailureMessageMapping:
+    failure_code: RenderFailureCode
+    render_job_status: str
+    title: str
+    message: str
+    next_actions: tuple[str, ...]
+    fallback_options: tuple[RenderFallbackOption, ...]
+    retry_allowed: bool
+    wait_for_capacity_allowed: bool
+    timeline_only_allowed: bool
+    fallback_video_allowed: bool
+    delete_source_allowed: bool
+    review_unit_consumed: bool
+    review_unit_restored: bool
+    vod_evidence_available: bool
+    evidence_writes_allowed: bool = False
+    model_context_allowed: bool = False
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "failure_code": self.failure_code.value,
+            "render_job_status": self.render_job_status,
+            "title": self.title,
+            "message": self.message,
+            "next_actions": list(self.next_actions),
+            "fallback_options": [option.value for option in self.fallback_options],
+            "retry_allowed": self.retry_allowed,
+            "wait_for_capacity_allowed": self.wait_for_capacity_allowed,
+            "timeline_only_allowed": self.timeline_only_allowed,
+            "fallback_video_allowed": self.fallback_video_allowed,
+            "delete_source_allowed": self.delete_source_allowed,
+            "review_unit_consumed": self.review_unit_consumed,
+            "review_unit_restored": self.review_unit_restored,
+            "vod_evidence_available": self.vod_evidence_available,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "model_context_allowed": self.model_context_allowed,
+            "post_game_only": self.post_game_only,
+            "selected_window_only": self.selected_window_only,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class RenderWorkerLifecycleEvent:
     event_type: str
     render_job_id: str
@@ -840,6 +974,141 @@ def private_beta_render_notice() -> RenderPrivateBetaNotice:
             "Fallback video upload is optional for the same selected window; you can "
             "also continue with a timeline-only review."
         ),
+    )
+
+
+def render_failure_code_values() -> tuple[str, ...]:
+    return tuple(code.value for code in REQUIRED_RENDER_FAILURE_CODES)
+
+
+def map_render_failure_to_user_message(
+    failure_code: RenderFailureCode | str,
+) -> RenderFailureMessageMapping:
+    code = _normalize_render_failure_code(failure_code)
+
+    if code in _INPUT_FAILURE_CODES:
+        return _render_failure_mapping(
+            failure_code=code,
+            render_job_status="needs_user_fallback_video",
+            title="Replay file could not be used",
+            message=(
+                "This replay input could not be verified for the selected match. The timeline "
+                "review can continue, and fallback video upload is optional for the same moment."
+            ),
+            next_actions=("continue_timeline_only", "upload_fallback_video", "delete_source"),
+            retry_allowed=False,
+            timeline_only_allowed=True,
+            fallback_video_allowed=True,
+            delete_source_allowed=True,
+        )
+    if code in _ENVIRONMENT_FAILURE_CODES:
+        title = "Replay environment is not supported"
+        message = (
+            "League replay playback is patch- and client-environment-bound. This render is "
+            "paused until a supported environment is available; fallback video or a "
+            "timeline-only review stay optional."
+        )
+        if code == RenderFailureCode.UNSUPPORTED_PATCH:
+            message = (
+                "League replay playback is patch-bound, and this replay is not compatible "
+                "with the current render environment. You can continue timeline-only or "
+                "optionally upload fallback video for the same selected moment."
+            )
+        return _render_failure_mapping(
+            failure_code=code,
+            render_job_status="needs_supported_environment",
+            title=title,
+            message=message,
+            next_actions=("continue_timeline_only", "upload_fallback_video"),
+            retry_allowed=False,
+            timeline_only_allowed=True,
+            fallback_video_allowed=True,
+        )
+    if code == RenderFailureCode.CAPACITY_UNAVAILABLE:
+        return _render_failure_mapping(
+            failure_code=code,
+            render_job_status="queued",
+            title="Render capacity is full",
+            message=(
+                "All compatible replay render workers are busy. The render can wait or retry "
+                "later without consuming a review unit."
+            ),
+            next_actions=("wait_for_capacity", "retry_render", "continue_timeline_only"),
+            retry_allowed=True,
+            wait_for_capacity_allowed=True,
+            timeline_only_allowed=True,
+        )
+    if code == RenderFailureCode.ALIGNMENT_LOW:
+        return _render_failure_mapping(
+            failure_code=code,
+            render_job_status="completed_partial",
+            title="Clip alignment was low",
+            message=(
+                "The rendered clip could not be aligned confidently enough for "
+                "vod_confirmed claims. Clip time and timeline facts must be cited separately, "
+                "and any visual finding is limited-data only."
+            ),
+            next_actions=("continue_limited_data", "retry_render", "upload_fallback_video"),
+            retry_allowed=True,
+            timeline_only_allowed=True,
+            fallback_video_allowed=True,
+        )
+    if code in _RETRYABLE_RENDER_FAILURE_CODES:
+        return _render_failure_mapping(
+            failure_code=code,
+            render_job_status="failed_retryable",
+            title="Replay render hit a technical problem",
+            message=(
+                "The render worker could not produce a trusted clip. Redacted diagnostics are "
+                "kept for retry, and the Coach Card must not fabricate VOD evidence."
+            ),
+            next_actions=("retry_render", "continue_timeline_only", "upload_fallback_video"),
+            retry_allowed=True,
+            timeline_only_allowed=True,
+            fallback_video_allowed=True,
+        )
+    if code in _FINAL_RENDER_FAILURE_CODES:
+        return _render_failure_mapping(
+            failure_code=code,
+            render_job_status="failed_final",
+            title="Replay render cannot finish within beta limits",
+            message=(
+                "This selected-window render exceeded the private beta safety or cost limits. "
+                "The timeline review can continue, and fallback video upload is optional."
+            ),
+            next_actions=("continue_timeline_only", "upload_fallback_video"),
+            retry_allowed=False,
+            timeline_only_allowed=True,
+            fallback_video_allowed=True,
+        )
+    if code == RenderFailureCode.USER_CANCELLED:
+        return _render_failure_mapping(
+            failure_code=code,
+            render_job_status="cancelled",
+            title="Replay render cancelled",
+            message=(
+                "The replay render was cancelled cleanly. The replay asset remains private "
+                "and deletable."
+            ),
+            next_actions=("continue_timeline_only", "delete_source"),
+            retry_allowed=False,
+            timeline_only_allowed=True,
+            delete_source_allowed=True,
+            review_unit_restored=False,
+        )
+    return _render_failure_mapping(
+        failure_code=code,
+        render_job_status="source_deleted",
+        title="Replay source deleted",
+        message=(
+            "The source was deleted, so retrieval, signed URLs, evidence writes, clips, and "
+            "model context are disabled immediately."
+        ),
+        next_actions=("continue_timeline_only",),
+        retry_allowed=False,
+        timeline_only_allowed=True,
+        delete_source_allowed=False,
+        review_unit_restored=False,
     )
 
 
@@ -2394,6 +2663,60 @@ def _assert_known_render_job_status(status: str) -> None:
             reason="render status must use the canonical replay_render_jobs state machine",
             blocked_resource="replay_render_jobs.status",
         )
+
+
+def _normalize_render_failure_code(failure_code: RenderFailureCode | str) -> RenderFailureCode:
+    if isinstance(failure_code, RenderFailureCode):
+        return failure_code
+    try:
+        return RenderFailureCode(failure_code)
+    except ValueError as exc:
+        raise RenderStatusContractError(
+            error_code="invalid_render_failure_code",
+            reason="render failures must use the required L3B render failure enum",
+            blocked_resource="replay_render_jobs.failure_code",
+        ) from exc
+
+
+def _render_failure_mapping(
+    *,
+    failure_code: RenderFailureCode,
+    render_job_status: str,
+    title: str,
+    message: str,
+    next_actions: tuple[str, ...],
+    retry_allowed: bool,
+    timeline_only_allowed: bool,
+    fallback_video_allowed: bool = False,
+    delete_source_allowed: bool = False,
+    wait_for_capacity_allowed: bool = False,
+    review_unit_restored: bool = True,
+) -> RenderFailureMessageMapping:
+    fallback_options: tuple[RenderFallbackOption, ...] = tuple(
+        option
+        for option, enabled in (
+            (RenderFallbackOption.TIMELINE_ONLY_REVIEW, timeline_only_allowed),
+            (RenderFallbackOption.MANUAL_VIDEO_UPLOAD, fallback_video_allowed),
+            (RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT, retry_allowed),
+        )
+        if enabled
+    )
+    return RenderFailureMessageMapping(
+        failure_code=failure_code,
+        render_job_status=render_job_status,
+        title=title,
+        message=message,
+        next_actions=next_actions,
+        fallback_options=fallback_options,
+        retry_allowed=retry_allowed,
+        wait_for_capacity_allowed=wait_for_capacity_allowed,
+        timeline_only_allowed=timeline_only_allowed,
+        fallback_video_allowed=fallback_video_allowed,
+        delete_source_allowed=delete_source_allowed,
+        review_unit_consumed=False,
+        review_unit_restored=review_unit_restored,
+        vod_evidence_available=False,
+    )
 
 
 def _non_empty_tuple(values: tuple[str, ...], *, field_name: str) -> tuple[str, ...]:

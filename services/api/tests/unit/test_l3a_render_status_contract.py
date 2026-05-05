@@ -8,6 +8,7 @@ from app.render_status import (
     MAX_RENDER_LEASE_TTL_SECONDS,
     PRIVATE_BETA_MAX_RENDER_CONCURRENCY,
     PRIVATE_BETA_RENDER_PROFILE_ID,
+    RenderFailureCode,
     RenderLeasePhase,
     RenderLeaseState,
     RenderStatusContractError,
@@ -17,6 +18,7 @@ from app.render_status import (
     build_render_status_snapshot,
     detect_patch_client_compatibility,
     evaluate_replay_control_readiness,
+    map_render_failure_to_user_message,
     plan_render_worker_pool_environment,
     plan_rendered_replay_output_upload,
     plan_replay_render_job_orchestration,
@@ -27,6 +29,7 @@ from app.render_status import (
     private_beta_render_notice,
     private_beta_render_profile,
     register_render_worker_capabilities,
+    render_failure_code_values,
 )
 from app.tenant import require_tenant_scope
 
@@ -134,6 +137,99 @@ def test_private_beta_render_notice_avoids_instant_or_sla_promises__T_L3B_UT_022
         raise AssertionError("private beta copy must say fallback video is optional")
     expect_false(notice.instant_processing_promised, "copy must not promise instant processing")
     expect_false(notice.public_sla_promise_allowed, "copy must not promise a public SLA")
+
+
+@pytest.mark.layer_3b
+def test_required_render_failure_enum_maps_every_code__T_L3B_CT_010_to_T_L3B_CT_044() -> None:
+    expected_codes = {
+        "invalid_replay",
+        "replay_hash_mismatch",
+        "replay_upload_incomplete",
+        "replay_metadata_unreadable",
+        "match_link_failed",
+        "target_participant_not_found",
+        "unsupported_patch",
+        "patch_environment_missing",
+        "client_install_unavailable",
+        "client_launch_failed",
+        "client_auth_required",
+        "client_terms_or_update_blocked",
+        "client_update_in_progress",
+        "anti_cheat_or_policy_blocked",
+        "replay_api_disabled",
+        "replay_api_unavailable",
+        "replay_api_schema_changed",
+        "replay_load_failed",
+        "replay_seek_failed",
+        "recording_start_failed",
+        "recording_poll_timeout",
+        "recording_output_missing",
+        "recording_codec_unsupported",
+        "render_output_corrupt",
+        "render_output_too_large",
+        "upload_failed",
+        "checksum_mismatch",
+        "alignment_low",
+        "capacity_unavailable",
+        "worker_preempted",
+        "worker_unhealthy",
+        "budget_exceeded",
+        "user_cancelled",
+        "source_deleted",
+    }
+
+    expect_equal(set(render_failure_code_values()), expected_codes)
+    for failure_code in RenderFailureCode:
+        mapping = map_render_failure_to_user_message(failure_code)
+        payload = mapping.as_dict()
+
+        expect_equal(mapping.failure_code, failure_code)
+        expect_false(mapping.review_unit_consumed, "failed renders must not consume review units")
+        expect_false(mapping.vod_evidence_available, "failed renders must not create VOD evidence")
+        expect_false(mapping.evidence_writes_allowed, "failure mapping must not write evidence")
+        expect_false(mapping.model_context_allowed, "failure mapping must not build model context")
+        expect_true(mapping.post_game_only, "failure mapping must remain post-game only")
+        expect_true(mapping.selected_window_only, "failure mapping stays selected-window scoped")
+        expect_false(mapping.billing_decision_allowed, "workers must not decide billing")
+        expect_false(mapping.secrets_exposed, "failure mapping must not expose secrets")
+        if not payload["message"] or not payload["next_actions"]:
+            raise AssertionError(f"{failure_code.value} must include copy and next actions")
+
+
+@pytest.mark.layer_3b
+def test_render_failure_mapping_exposes_honest_next_actions__T_L3B_PERF_017() -> None:
+    unsupported_patch = map_render_failure_to_user_message(RenderFailureCode.UNSUPPORTED_PATCH)
+    capacity = map_render_failure_to_user_message(RenderFailureCode.CAPACITY_UNAVAILABLE)
+    alignment = map_render_failure_to_user_message(RenderFailureCode.ALIGNMENT_LOW)
+    policy_block = map_render_failure_to_user_message(
+        RenderFailureCode.ANTI_CHEAT_OR_POLICY_BLOCKED
+    )
+
+    expect_equal(unsupported_patch.render_job_status, "needs_supported_environment")
+    expect_true(
+        unsupported_patch.timeline_only_allowed,
+        "unsupported patches must allow timeline-only review",
+    )
+    expect_true(
+        unsupported_patch.fallback_video_allowed,
+        "unsupported patches may offer optional fallback video",
+    )
+    if "patch-bound" not in unsupported_patch.message:
+        raise AssertionError("unsupported patch copy must explain patch-bound playback")
+
+    expect_equal(capacity.render_job_status, "queued")
+    expect_true(capacity.retry_allowed, "capacity failures should be retryable")
+    expect_true(capacity.wait_for_capacity_allowed, "capacity failures should allow waiting")
+    expect_true(capacity.review_unit_restored, "capacity failures must restore review units")
+
+    expect_equal(alignment.render_job_status, "completed_partial")
+    expect_false(alignment.vod_evidence_available, "low alignment must not create VOD evidence")
+    if "vod_confirmed" not in alignment.message:
+        raise AssertionError("low alignment copy must block vod_confirmed certainty")
+
+    expect_equal(policy_block.render_job_status, "needs_supported_environment")
+    expect_false(policy_block.retry_allowed, "policy/client blocks must pause render expansion")
+    expect_true(policy_block.review_unit_restored, "policy/client blocks restore review units")
 
 
 @pytest.mark.layer_3b

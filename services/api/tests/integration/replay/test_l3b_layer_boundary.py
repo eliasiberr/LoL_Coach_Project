@@ -61,6 +61,79 @@ def test_l3b_private_beta_render_policy_api_contract() -> None:
         raise AssertionError("L3B policy must not enable future-layer surfaces")
 
 
+def test_l3b_render_failure_mapping_api_exposes_required_enum_and_actions() -> None:
+    """Covers T-L3B-CT-010..044 and T-L3B-PERF-017."""
+    client = TestClient(app)
+    headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}
+
+    unsupported_patch = client.post(
+        "/vod-replay/render-failures/mapping",
+        headers=headers,
+        json={"failure_code": "unsupported_patch"},
+    )
+    capacity = client.post(
+        "/vod-replay/render-failures/mapping",
+        headers=headers,
+        json={"failure_code": "capacity_unavailable"},
+    )
+    alignment = client.post(
+        "/vod-replay/render-failures/mapping",
+        headers=headers,
+        json={"failure_code": "alignment_low"},
+    )
+
+    if unsupported_patch.status_code != 202:
+        raise AssertionError(f"expected failure mapping 202, got {unsupported_patch.status_code}")
+    payload = unsupported_patch.json()
+    required_codes = set(payload["required_failure_codes"])
+    if len(required_codes) != 34:
+        raise AssertionError("failure mapping endpoint must expose every required L3B enum value")
+    for required in {
+        "client_auth_required",
+        "client_terms_or_update_blocked",
+        "anti_cheat_or_policy_blocked",
+        "replay_api_unavailable",
+        "user_cancelled",
+        "source_deleted",
+    }:
+        if required not in required_codes:
+            raise AssertionError(f"missing required render failure code {required}")
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("failure mapping endpoint must remain tenant scoped")
+    if payload["failure_code"] != "unsupported_patch":
+        raise AssertionError("failure mapping must preserve the exact backend failure code")
+    if payload["render_job_status"] != "needs_supported_environment":
+        raise AssertionError("unsupported patches should wait for a supported environment")
+    if not payload["timeline_only_allowed"] or not payload["fallback_video_allowed"]:
+        raise AssertionError(
+            "unsupported patch must allow timeline-only and optional fallback video"
+        )
+    if payload["review_unit_consumed"] or not payload["review_unit_restored"]:
+        raise AssertionError("unsupported patch must not consume the review unit")
+    if payload["vod_evidence_available"] or payload["evidence_writes_allowed"]:
+        raise AssertionError("failed renders must not fabricate VOD evidence")
+    if payload["model_context_allowed"] or payload["billing_decision_allowed"]:
+        raise AssertionError("failure mapping must not build model context or decide billing")
+    if payload["forbidden_surfaces_enabled"] or payload["secrets_exposed"]:
+        raise AssertionError("failure mapping must not expose future surfaces or secrets")
+
+    capacity_payload = capacity.json()
+    if capacity_payload["render_job_status"] != "queued":
+        raise AssertionError("capacity unavailable should keep the job queued/waiting")
+    if not capacity_payload["retry_allowed"] or not capacity_payload["wait_for_capacity_allowed"]:
+        raise AssertionError("capacity unavailable must allow wait/retry")
+    if "wait_for_capacity" not in capacity_payload["next_actions"]:
+        raise AssertionError("capacity unavailable must disclose wait action")
+
+    alignment_payload = alignment.json()
+    if alignment_payload["render_job_status"] != "completed_partial":
+        raise AssertionError("low alignment should downgrade to partial/limited result")
+    if alignment_payload["vod_evidence_available"]:
+        raise AssertionError("low alignment must not create vod_confirmed evidence")
+    if "vod_confirmed" not in alignment_payload["message"]:
+        raise AssertionError("low alignment copy must explicitly block vod_confirmed claims")
+
+
 def test_l3b_queue_admission_api_enforces_cap_and_saturation_metric__T_L3B_PERF_014() -> None:
     client = TestClient(app)
     headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}

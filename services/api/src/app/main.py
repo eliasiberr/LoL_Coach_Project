@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.render_status import (
+    RenderFailureCode,
     RenderLeasePhase,
     RenderStatusContractError,
     RenderWorkerHealth,
@@ -12,6 +13,7 @@ from app.render_status import (
     build_render_status_snapshot,
     detect_patch_client_compatibility,
     evaluate_replay_control_readiness,
+    map_render_failure_to_user_message,
     plan_render_worker_pool_environment,
     plan_rendered_replay_output_upload,
     plan_replay_render_job_orchestration,
@@ -22,6 +24,7 @@ from app.render_status import (
     private_beta_render_notice,
     private_beta_render_profile,
     register_render_worker_capabilities,
+    render_failure_code_values,
 )
 from app.review_window_selection import (
     MAX_REVIEW_WINDOW_CANDIDATES,
@@ -258,6 +261,10 @@ class RenderStatusSnapshotRequest(BaseModel):
     source_deleted_at: datetime | None = None
     lease_expires_at: datetime | None = None
     phase_heartbeat_at: datetime | None = None
+
+
+class RenderFailureMappingRequest(BaseModel):
+    failure_code: RenderFailureCode
 
 
 class RenderWorkerLifecyclePreviewRequest(BaseModel):
@@ -1739,6 +1746,34 @@ def create_vod_replay_render_status_snapshot(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **snapshot.as_dict(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-failures/mapping",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def map_vod_replay_render_failure(
+    request: RenderFailureMappingRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        mapping = map_render_failure_to_user_message(request.failure_code)
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "render_failure_mapped",
+        "layer": "L3B",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "required_failure_codes": list(render_failure_code_values()),
+        **mapping.as_dict(),
         "forbidden_surfaces_enabled": [],
     }
 
