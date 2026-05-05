@@ -35,5 +35,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 markers = [
-  "l3b: replay render-host readiness and contract tests"
+  "l3b: replay render-host readiness and contract tests",
+  "layer_3b: Layer 3B replay render canary contract tests",
+  "real_render: tests requiring a real replay render host"
 ]

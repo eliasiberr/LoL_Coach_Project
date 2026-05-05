@@ -32,6 +32,26 @@ class FallbackOption(StrEnum):
     RETRY_COMPATIBLE_ENVIRONMENT = "retry_compatible_environment"
 
 
+class ReplayControlOperation(StrEnum):
+    GET_PLAYBACK_STATE = "get_playback_state"
+    SEEK_TO_TIMESTAMP = "seek_to_timestamp"
+    SET_CAMERA_RENDER_SETTINGS = "set_camera_render_settings"
+
+
+CURRENT_PATCH_LINE = "current_patch"
+SUPPORTED_PLATFORM_ROUTE = "na1"
+SUPPORTED_REGIONAL_ROUTE = "americas"
+SUPPORTED_ENVIRONMENT_FAMILY = "mock_replay_control"
+ACTIVE_RENDER_ENVIRONMENT_IMAGE = "lol-coach-replay-renderer:current-patch-na1"
+ACTIVE_RENDER_ENVIRONMENT_VERSION = "current-patch-na1-v1"
+REPLAY_API_BASE_URL = "https://127.0.0.1:2999/replay"
+SELECTED_WINDOW_REPLAY_CONTROL_OPERATIONS: tuple[ReplayControlOperation, ...] = (
+    ReplayControlOperation.GET_PLAYBACK_STATE,
+    ReplayControlOperation.SEEK_TO_TIMESTAMP,
+    ReplayControlOperation.SET_CAMERA_RENDER_SETTINGS,
+)
+
+
 class RenderProfile(BaseModel):
     profile_id: str
     resolution: str
@@ -47,9 +67,14 @@ class ReplayControlPreflight(BaseModel):
     replay_control_enabled: bool
     replay_api_reachable: bool
     replay_api_schema_compatible: bool
+    playback_state_detection_supported: bool
+    seek_to_timestamp_supported: bool
+    camera_render_settings_supported: bool
     recording_path_writable: bool
     local_recording_path_ref: str
+    replay_api_base_url: str
     replay_api_schema_hash: str
+    supported_operations: tuple[ReplayControlOperation, ...]
 
     @property
     def ready_for_lease(self) -> bool:
@@ -57,6 +82,9 @@ class ReplayControlPreflight(BaseModel):
             self.replay_control_enabled
             and self.replay_api_reachable
             and self.replay_api_schema_compatible
+            and self.playback_state_detection_supported
+            and self.seek_to_timestamp_supported
+            and self.camera_render_settings_supported
             and self.recording_path_writable
         )
 
@@ -65,6 +93,14 @@ class RenderHostCapabilities(BaseModel):
     service: Literal["mock-render-worker"] = "mock-render-worker"
     layer: Literal["L3B"] = "L3B"
     environment_family: str
+    supported_environment_families: tuple[str, ...]
+    platform_route: str
+    regional_route: str
+    supported_platform_routes: tuple[str, ...]
+    supported_regional_routes: tuple[str, ...]
+    active_environment_image: str
+    active_environment_version: str
+    active_environment_slots: int
     supported_client_versions: tuple[str, ...]
     supported_patch_lines: tuple[str, ...]
     supported_profiles: tuple[str, ...]
@@ -78,11 +114,21 @@ class RenderHostCapabilities(BaseModel):
         *,
         required_client_version: str,
         render_profile_id: str,
+        required_patch_line: str = CURRENT_PATCH_LINE,
+        platform_route: str = SUPPORTED_PLATFORM_ROUTE,
+        regional_route: str = SUPPORTED_REGIONAL_ROUTE,
+        environment_family: str | None = None,
     ) -> bool:
+        requested_environment_family = environment_family or self.environment_family
         return (
             self.health == RenderHostHealth.READY
             and self.preflight.ready_for_lease
+            and self.active_environment_slots == 1
+            and requested_environment_family in self.supported_environment_families
+            and platform_route in self.supported_platform_routes
+            and regional_route in self.supported_regional_routes
             and required_client_version in self.supported_client_versions
+            and required_patch_line in self.supported_patch_lines
             and render_profile_id in self.supported_profiles
         )
 
@@ -138,14 +184,27 @@ def default_render_host_capabilities() -> RenderHostCapabilities:
         replay_control_enabled=True,
         replay_api_reachable=True,
         replay_api_schema_compatible=True,
+        playback_state_detection_supported=True,
+        seek_to_timestamp_supported=True,
+        camera_render_settings_supported=True,
         recording_path_writable=True,
         local_recording_path_ref="render_worker_local_review_folder",
+        replay_api_base_url=REPLAY_API_BASE_URL,
         replay_api_schema_hash="replay-api-schema-v1",
+        supported_operations=SELECTED_WINDOW_REPLAY_CONTROL_OPERATIONS,
     )
     return RenderHostCapabilities(
-        environment_family="mock_replay_control",
-        supported_client_versions=("current_patch",),
-        supported_patch_lines=("current_patch",),
+        environment_family=SUPPORTED_ENVIRONMENT_FAMILY,
+        supported_environment_families=(SUPPORTED_ENVIRONMENT_FAMILY,),
+        platform_route=SUPPORTED_PLATFORM_ROUTE,
+        regional_route=SUPPORTED_REGIONAL_ROUTE,
+        supported_platform_routes=(SUPPORTED_PLATFORM_ROUTE,),
+        supported_regional_routes=(SUPPORTED_REGIONAL_ROUTE,),
+        active_environment_image=ACTIVE_RENDER_ENVIRONMENT_IMAGE,
+        active_environment_version=ACTIVE_RENDER_ENVIRONMENT_VERSION,
+        active_environment_slots=1,
+        supported_client_versions=(CURRENT_PATCH_LINE,),
+        supported_patch_lines=(CURRENT_PATCH_LINE,),
         supported_profiles=(profile.profile_id,),
         render_profiles=(profile,),
         max_concurrency=1,
@@ -160,11 +219,17 @@ def preview_lease(
     job_id: str,
     required_client_version: str,
     render_profile_id: str,
+    required_patch_line: str = CURRENT_PATCH_LINE,
+    platform_route: str = SUPPORTED_PLATFORM_ROUTE,
+    regional_route: str = SUPPORTED_REGIONAL_ROUTE,
     now: datetime | None = None,
 ) -> RenderLeasePreview:
     timestamp = now if now is not None else datetime.now(UTC)
     if capabilities.can_accept_lease_for(
         required_client_version=required_client_version,
+        required_patch_line=required_patch_line,
+        platform_route=platform_route,
+        regional_route=regional_route,
         render_profile_id=render_profile_id,
     ):
         return RenderLeasePreview(

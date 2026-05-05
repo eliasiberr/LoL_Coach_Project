@@ -3,9 +3,13 @@ from fastapi.testclient import TestClient
 
 from replay_renderer.mock_worker import app
 from replay_renderer.render_host import (
+    CURRENT_PATCH_LINE,
+    SUPPORTED_PLATFORM_ROUTE,
+    SUPPORTED_REGIONAL_ROUTE,
     FallbackOption,
     RenderHostHealth,
     RenderPhase,
+    ReplayControlOperation,
     build_redacted_diagnostic_log,
     default_render_host_capabilities,
     preview_lease,
@@ -28,6 +32,7 @@ def test_mock_worker_health_and_capabilities__T_L0_IT_903() -> None:
     assert capabilities["supported_profiles"] == ["current_patch_720p30"]  # nosec B101
 
 
+@pytest.mark.layer_3b
 @pytest.mark.l3b
 def test_render_host_capabilities_gate_job_leases__T_L3B_CT_001_T_L3B_CT_002() -> None:
     capabilities = default_render_host_capabilities()
@@ -49,6 +54,72 @@ def test_render_host_capabilities_gate_job_leases__T_L3B_CT_001_T_L3B_CT_002() -
         raise AssertionError("compatible current-patch jobs should be leaseable")
 
 
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_environment_is_single_region_current_patch__T_L3B_UT_016_017_019_020() -> None:
+    capabilities = default_render_host_capabilities()
+
+    if capabilities.supported_platform_routes != (SUPPORTED_PLATFORM_ROUTE,):
+        raise AssertionError("L3B canary must support exactly one platform route")
+    if capabilities.supported_regional_routes != (SUPPORTED_REGIONAL_ROUTE,):
+        raise AssertionError("L3B canary must support exactly one regional route")
+    if capabilities.supported_patch_lines != (CURRENT_PATCH_LINE,):
+        raise AssertionError("L3B canary must support only the current patch line")
+    if capabilities.supported_client_versions != (CURRENT_PATCH_LINE,):
+        raise AssertionError("L3B canary must support only the current client version")
+    if capabilities.supported_environment_families != (capabilities.environment_family,):
+        raise AssertionError("L3B canary must expose one supported environment family")
+    if capabilities.can_accept_lease_for(
+        required_client_version=CURRENT_PATCH_LINE,
+        required_patch_line="13.24",
+        platform_route=SUPPORTED_PLATFORM_ROUTE,
+        regional_route=SUPPORTED_REGIONAL_ROUTE,
+        render_profile_id="current_patch_720p30",
+    ):
+        raise AssertionError("non-current patch lines must not be leaseable")
+    if capabilities.can_accept_lease_for(
+        required_client_version=CURRENT_PATCH_LINE,
+        required_patch_line=CURRENT_PATCH_LINE,
+        platform_route="euw1",
+        regional_route=SUPPORTED_REGIONAL_ROUTE,
+        render_profile_id="current_patch_720p30",
+    ):
+        raise AssertionError("unsupported platform routes must not be leaseable")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_active_environment_has_one_image_version__T_L3B_CT_008() -> None:
+    capabilities = default_render_host_capabilities()
+
+    if capabilities.active_environment_slots != 1:
+        raise AssertionError("only one render environment image/version may be active")
+    if capabilities.active_environment_image != "lol-coach-replay-renderer:current-patch-na1":
+        raise AssertionError("active environment image must be explicit")
+    if capabilities.active_environment_version != "current-patch-na1-v1":
+        raise AssertionError("active environment version must be explicit")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_replay_control_preflight_covers_selected_window_operations__T_L3B_IT_001_002_003() -> None:
+    capabilities = default_render_host_capabilities()
+
+    if capabilities.preflight.replay_api_base_url != "https://127.0.0.1:2999/replay":
+        raise AssertionError("Replay API base URL must point at the replay-control endpoint")
+    if capabilities.preflight.supported_operations != (
+        ReplayControlOperation.GET_PLAYBACK_STATE,
+        ReplayControlOperation.SEEK_TO_TIMESTAMP,
+        ReplayControlOperation.SET_CAMERA_RENDER_SETTINGS,
+    ):
+        raise AssertionError(
+            "selected-window render leases require state, seek, and camera control"
+        )
+    if not capabilities.preflight.ready_for_lease:
+        raise AssertionError("state detection, seek, and camera settings must pass preflight")
+
+
+@pytest.mark.layer_3b
 @pytest.mark.l3b
 def test_lease_preview_falls_back_for_incompatible_patch__T_L3B_CT_003() -> None:
     lease = preview_lease(
@@ -70,6 +141,7 @@ def test_lease_preview_falls_back_for_incompatible_patch__T_L3B_CT_003() -> None
         raise AssertionError("incompatible replays must expose all fallback options")
 
 
+@pytest.mark.layer_3b
 @pytest.mark.l3b
 def test_render_host_contract_endpoints__T_L3B_IT_024_T_L3B_UX_027() -> None:
     client = TestClient(app)
@@ -83,6 +155,18 @@ def test_render_host_contract_endpoints__T_L3B_IT_024_T_L3B_UX_027() -> None:
         raise AssertionError("preflight must verify Replay API reachability")
     if capabilities["preflight"]["recording_path_writable"] is not True:
         raise AssertionError("preflight must verify local recording path writability")
+    if capabilities["supported_platform_routes"] != ["na1"]:
+        raise AssertionError("endpoint must expose the one supported platform route")
+    if capabilities["supported_patch_lines"] != ["current_patch"]:
+        raise AssertionError("endpoint must expose only the current patch line")
+    if capabilities["active_environment_slots"] != 1:
+        raise AssertionError("endpoint must expose one active render environment")
+    if capabilities["preflight"]["supported_operations"] != [
+        "get_playback_state",
+        "seek_to_timestamp",
+        "set_camera_render_settings",
+    ]:
+        raise AssertionError("endpoint must expose selected-window replay-control operations")
 
     lease = client.get("/render-host/leases/preview").json()
     if lease["accepted"] is not True:
@@ -100,6 +184,7 @@ def test_render_host_contract_endpoints__T_L3B_IT_024_T_L3B_UX_027() -> None:
         raise AssertionError("heartbeat must use a worker reference, not a secret")
 
 
+@pytest.mark.layer_3b
 @pytest.mark.l3b
 def test_render_diagnostics_redact_secret_material__T_L3A_CC_007_T_L3A_SEC_020() -> None:
     log = build_redacted_diagnostic_log(

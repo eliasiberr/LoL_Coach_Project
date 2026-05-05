@@ -48,12 +48,18 @@ def render_host_capabilities() -> RenderHostCapabilities:
 def render_host_lease_preview(
     job_id: str = "job-preview",
     required_client_version: str = "current_patch",
+    required_patch_line: str = "current_patch",
+    platform_route: str = "na1",
+    regional_route: str = "americas",
     render_profile_id: str = "current_patch_720p30",
 ) -> RenderLeasePreview:
     return preview_lease(
         default_render_host_capabilities(),
         job_id=job_id,
         required_client_version=required_client_version,
+        required_patch_line=required_patch_line,
+        platform_route=platform_route,
+        regional_route=regional_route,
         render_profile_id=render_profile_id,
     )
 
