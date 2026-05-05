@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from typing import cast
 
 import pytest
 
@@ -12,12 +13,14 @@ from workers.vod_segments import (
     PersistedVodSegment,
     PlannedVodSegment,
     ReviewScope,
+    SelectedWindowExtractionRequest,
     VodSegmentPlanningInput,
     VodSegmentRetryAction,
     VodSegmentState,
     build_vod_segment_idempotency_key,
     build_vod_segment_key,
     decide_vod_segment_retry,
+    extract_selected_window_segments,
     plan_vod_segments,
 )
 
@@ -81,6 +84,50 @@ def segment_input(
 
 def planned_segment() -> tuple[PlannedVodSegment, ...]:
     return plan_vod_segments([segment_input()], now=NOW)
+
+
+def extraction_request(
+    *,
+    source_session_state: str = "processing",
+    source_lifecycle_status: str = "published",
+    retrieval_allowed: bool = True,
+    model_context_allowed: bool = True,
+    selected_review_window_id: str = "review-window-1",
+    requested_review_scope: ReviewScope = "selected_window",
+    requested_review_window_id: str | None = None,
+    requested_timestamp_ms: int | None = None,
+    video_duration_ms: int = 95_000,
+    selected_video_start_ms: int = 25_000,
+    selected_video_end_ms: int = 70_000,
+    allow_full_game_analysis: bool = False,
+    allow_multi_window_bundle: bool = False,
+    allow_user_requested_timestamp: bool = False,
+) -> SelectedWindowExtractionRequest:
+    return SelectedWindowExtractionRequest(
+        tenant_id="tenant-a",
+        user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state=source_session_state,
+        source_object_id="source-object-1",
+        source_lifecycle_status=source_lifecycle_status,
+        retrieval_allowed=retrieval_allowed,
+        model_context_allowed=model_context_allowed,
+        vod_analysis_job_id="vod-job-1",
+        vod_asset_id="vod-asset-1",
+        asset_origin=VodAssetOrigin.UPLOADED_PLAYER_POV_VOD,
+        selected_review_window_id=selected_review_window_id,
+        requested_review_scope=requested_review_scope,
+        requested_review_window_id=requested_review_window_id,
+        requested_timestamp_ms=requested_timestamp_ms,
+        video_duration_ms=video_duration_ms,
+        selected_video_start_ms=selected_video_start_ms,
+        selected_video_end_ms=selected_video_end_ms,
+        selected_game_start_ms=815_000,
+        selected_game_end_ms=860_000,
+        allow_full_game_analysis=allow_full_game_analysis,
+        allow_multi_window_bundle=allow_multi_window_bundle,
+        allow_user_requested_timestamp=allow_user_requested_timestamp,
+    )
 
 
 def test_segment_keys_are_deterministic_and_idempotency_uses_job_plus_key__T_L3A_SEC_027() -> None:
@@ -212,6 +259,107 @@ def test_invalid_alignment_policy_blocks_exact_game_time_claims__T_L3A_UT_101() 
             ],
             now=NOW,
         )
+
+
+def test_selected_window_extraction_returns_exactly_one_planned_segment__T_L3A_UT_102() -> None:
+    plan = extract_selected_window_segments([extraction_request()], now=NOW)
+
+    if plan.review_scope != "selected_window":
+        raise AssertionError("selected-window extraction plan must stay in selected_window scope")
+    assert plan.selected_window_only
+    assert not plan.full_game_extraction_allowed
+    assert not plan.multi_window_bundle_allowed
+    assert not plan.user_requested_timestamp_allowed
+    assert len(plan.extracted_segments) == 1
+
+    segment = plan.extracted_segments[0]
+    assert segment.review_window_id == "review-window-1"
+    if segment.review_scope != "selected_window":
+        raise AssertionError(
+            "selected-window extraction segment must stay in selected_window scope"
+        )
+    assert segment.selection_reason == "selected_window_extraction"
+    assert segment.segment_kind == "selected_review_window"
+    assert segment.video_start_ms == 25_000
+    assert segment.video_end_ms == 70_000
+    assert segment.game_start_ms == 815_000
+    assert segment.game_end_ms == 860_000
+    assert segment.analysis_allowed
+
+
+def test_selected_window_extraction_rejects_future_scopes__T_L3A_UT_102() -> None:
+    with pytest.raises(ValueError, match="exactly one selected review window"):
+        extract_selected_window_segments(
+            [extraction_request(), extraction_request(selected_review_window_id="review-window-2")],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="selected-window review scope"):
+        extract_selected_window_segments(
+            [extraction_request(requested_review_scope=cast(ReviewScope, "full_game"))],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="full-game analysis"):
+        extract_selected_window_segments(
+            [extraction_request(allow_full_game_analysis=True)],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="multi-window bundles"):
+        extract_selected_window_segments(
+            [extraction_request(allow_multi_window_bundle=True)],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="arbitrary user timestamps"):
+        extract_selected_window_segments(
+            [
+                extraction_request(
+                    allow_user_requested_timestamp=True,
+                    requested_timestamp_ms=42_000,
+                )
+            ],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="must match the selected reviewed moment"):
+        extract_selected_window_segments(
+            [extraction_request(requested_review_window_id="review-window-other")],
+            now=NOW,
+        )
+
+
+def test_selected_window_extraction_rejects_out_of_bounds_video_ranges__T_L3A_UT_102() -> None:
+    with pytest.raises(ValueError, match="positive video duration"):
+        extract_selected_window_segments([extraction_request(video_duration_ms=0)], now=NOW)
+    with pytest.raises(ValueError, match="fit inside the probed VOD duration"):
+        extract_selected_window_segments(
+            [extraction_request(video_duration_ms=60_000, selected_video_end_ms=70_000)],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="fit inside the probed VOD duration"):
+        extract_selected_window_segments(
+            [extraction_request(selected_video_start_ms=70_000, selected_video_end_ms=70_000)],
+            now=NOW,
+        )
+
+
+def test_selected_window_extraction_blocks_active_or_deleted_sources__T_L3A_UT_102() -> None:
+    with pytest.raises(WorkerActiveMatchLockoutError) as active_error:
+        extract_selected_window_segments(
+            [extraction_request(source_session_state="unfinalized")],
+            now=NOW,
+        )
+    assert active_error.value.violation.error_code == "not_yet_post_game"
+
+    with pytest.raises(WorkerSourceLifecycleError) as deleted_error:
+        extract_selected_window_segments(
+            [
+                extraction_request(
+                    source_lifecycle_status="retrieval_disabled",
+                    retrieval_allowed=False,
+                    model_context_allowed=False,
+                )
+            ],
+            now=NOW,
+        )
+    assert deleted_error.value.violation.error_code == "source_retrieval_disabled"
 
 
 def test_segment_planning_deduplicates_same_window_before_processing__T_L3A_SEC_027() -> None:

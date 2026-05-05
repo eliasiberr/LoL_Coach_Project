@@ -107,6 +107,71 @@ class VodSegmentPlanningInput:
 
 
 @dataclass(frozen=True, slots=True)
+class SelectedWindowExtractionRequest:
+    tenant_id: str
+    user_id: str
+    source_session_id: str
+    source_session_state: str
+    source_object_id: str
+    source_lifecycle_status: str
+    retrieval_allowed: bool
+    model_context_allowed: bool
+    vod_analysis_job_id: str
+    vod_asset_id: str
+    asset_origin: VodAssetOrigin
+    selected_review_window_id: str
+    video_duration_ms: int
+    selected_video_start_ms: int
+    selected_video_end_ms: int
+    selected_game_start_ms: int | None = None
+    selected_game_end_ms: int | None = None
+    alignment_source: AlignmentSource = AlignmentSource.RENDER_WORKER
+    alignment_status: AlignmentStatus = AlignmentStatus.HIGH
+    alignment_error_ms: int | None = 1_000
+    alignment_confidence: float = 0.95
+    citation_mode: CitationMode = CitationMode.GAME_AND_VIDEO_TIME
+    requested_review_scope: ReviewScope = "selected_window"
+    requested_review_window_id: str | None = None
+    requested_timestamp_ms: int | None = None
+    allow_full_game_analysis: bool = False
+    allow_multi_window_bundle: bool = False
+    allow_user_requested_timestamp: bool = False
+    priority: int = 1
+    max_attempts: int = 3
+
+    def to_segment_input(self) -> VodSegmentPlanningInput:
+        return VodSegmentPlanningInput(
+            tenant_id=self.tenant_id,
+            user_id=self.user_id,
+            source_session_id=self.source_session_id,
+            source_session_state=self.source_session_state,
+            source_object_id=self.source_object_id,
+            source_lifecycle_status=self.source_lifecycle_status,
+            retrieval_allowed=self.retrieval_allowed,
+            model_context_allowed=self.model_context_allowed,
+            vod_analysis_job_id=self.vod_analysis_job_id,
+            vod_asset_id=self.vod_asset_id,
+            asset_origin=self.asset_origin,
+            review_window_id=self.selected_review_window_id,
+            review_scope="selected_window",
+            selection_reason="selected_window_extraction",
+            priority=self.priority,
+            video_start_ms=self.selected_video_start_ms,
+            video_end_ms=self.selected_video_end_ms,
+            game_start_ms=self.selected_game_start_ms,
+            game_end_ms=self.selected_game_end_ms,
+            alignment_source=self.alignment_source,
+            alignment_status=self.alignment_status,
+            alignment_error_ms=self.alignment_error_ms,
+            alignment_confidence=self.alignment_confidence,
+            citation_mode=self.citation_mode,
+            segment_kind="selected_review_window",
+            allow_full_game_analysis=False,
+            max_attempts=self.max_attempts,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class PlannedVodSegment:
     tenant_id: str
     user_id: str
@@ -153,6 +218,38 @@ class PlannedVodSegment:
         payload["retry_action"] = self.retry_action.value
         payload["created_at"] = self.created_at.isoformat()
         return payload
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedWindowExtractionPlan:
+    tenant_id: str
+    user_id: str
+    vod_analysis_job_id: str
+    vod_asset_id: str
+    review_scope: ReviewScope
+    selected_review_window_id: str
+    selected_window_only: bool
+    full_game_extraction_allowed: bool
+    multi_window_bundle_allowed: bool
+    user_requested_timestamp_allowed: bool
+    video_duration_ms: int
+    extracted_segments: tuple[PlannedVodSegment, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+            "vod_analysis_job_id": self.vod_analysis_job_id,
+            "vod_asset_id": self.vod_asset_id,
+            "review_scope": self.review_scope,
+            "selected_review_window_id": self.selected_review_window_id,
+            "selected_window_only": self.selected_window_only,
+            "full_game_extraction_allowed": self.full_game_extraction_allowed,
+            "multi_window_bundle_allowed": self.multi_window_bundle_allowed,
+            "user_requested_timestamp_allowed": self.user_requested_timestamp_allowed,
+            "video_duration_ms": self.video_duration_ms,
+            "extracted_segments": tuple(segment.as_dict() for segment in self.extracted_segments),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +366,32 @@ def plan_vod_segments(
         )
 
     return tuple(segments)
+
+
+def extract_selected_window_segments(
+    extraction_requests: Sequence[SelectedWindowExtractionRequest],
+    *,
+    now: datetime | None = None,
+) -> SelectedWindowExtractionPlan:
+    if len(extraction_requests) != 1:
+        raise ValueError("L3A extraction requires exactly one selected review window")
+    request = extraction_requests[0]
+    _validate_selected_window_extraction_request(request)
+    extracted_segments = plan_vod_segments((request.to_segment_input(),), now=now)
+    return SelectedWindowExtractionPlan(
+        tenant_id=request.tenant_id,
+        user_id=request.user_id,
+        vod_analysis_job_id=request.vod_analysis_job_id,
+        vod_asset_id=request.vod_asset_id,
+        review_scope="selected_window",
+        selected_review_window_id=request.selected_review_window_id,
+        selected_window_only=True,
+        full_game_extraction_allowed=False,
+        multi_window_bundle_allowed=False,
+        user_requested_timestamp_allowed=False,
+        video_duration_ms=request.video_duration_ms,
+        extracted_segments=extracted_segments,
+    )
 
 
 def decide_vod_segment_retry(
@@ -437,6 +560,42 @@ def _validate_selected_window(segment_input: VodSegmentPlanningInput) -> None:
     if segment_input.max_attempts < 1:
         raise ValueError("VOD segment retry policy must allow at least one attempt")
     _validate_alignment_policy(segment_input)
+
+
+def _validate_selected_window_extraction_request(
+    request: SelectedWindowExtractionRequest,
+) -> None:
+    if request.requested_review_scope != "selected_window":
+        raise ValueError("L3A segment extraction only accepts selected-window review scope")
+    if request.allow_full_game_analysis:
+        raise ValueError("L3A segment extraction must not enable full-game analysis")
+    if request.allow_multi_window_bundle:
+        raise ValueError("L3A segment extraction must not enable multi-window bundles")
+    if request.allow_user_requested_timestamp or request.requested_timestamp_ms is not None:
+        raise ValueError("L3A segment extraction must not accept arbitrary user timestamps")
+    requested_review_window_id = request.requested_review_window_id
+    if (
+        requested_review_window_id is not None
+        and requested_review_window_id != request.selected_review_window_id
+    ):
+        raise ValueError("requested review window must match the selected reviewed moment")
+    if request.video_duration_ms <= 0:
+        raise ValueError("selected-window extraction requires positive video duration")
+    if (
+        request.selected_video_start_ms < 0
+        or request.selected_video_end_ms <= request.selected_video_start_ms
+        or request.selected_video_end_ms > request.video_duration_ms
+    ):
+        raise ValueError("selected-window video bounds must fit inside the probed VOD duration")
+    if (
+        request.selected_game_start_ms is not None
+        and request.selected_game_end_ms is not None
+        and (
+            request.selected_game_start_ms < 0
+            or request.selected_game_end_ms <= request.selected_game_start_ms
+        )
+    ):
+        raise ValueError("selected-window game bounds must be positive and ordered when present")
 
 
 def _validate_alignment_policy(segment_input: VodSegmentPlanningInput) -> None:
