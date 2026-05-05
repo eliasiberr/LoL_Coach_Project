@@ -32,6 +32,12 @@ from app.source_lifecycle import (
     SourceObjectRecord,
     deletion_propagation_object_kind_values,
 )
+from app.storage_contract import (
+    StorageContractError,
+    UploadIntentKind,
+    create_private_upload_intent,
+    private_bucket_policy_values,
+)
 from app.tenant import TenantScope, tenant_scope_from_headers
 
 
@@ -101,6 +107,17 @@ class DerivedReviewWindowsRequest(BaseModel):
 class CompactEligibleMatchPickerRequest(BaseModel):
     candidates: list[DerivedReviewWindowsRequest] = Field(min_length=1, max_length=10)
     limit: int = Field(default=3, ge=1, le=5)
+
+
+class VodReplayUploadIntentRequest(BaseModel):
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    intent_kind: UploadIntentKind
+    review_scope: str = Field(min_length=1, max_length=48)
+    original_filename: str = Field(min_length=1, max_length=260)
+    content_type: str = Field(min_length=1, max_length=160)
+    byte_size: int = Field(gt=0)
+    checksum_sha256: str = Field(min_length=64, max_length=64)
 
 
 app = FastAPI(
@@ -782,6 +799,44 @@ def create_compact_eligible_match_picks(
         **picker_result.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/vod-replay/upload-intents",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def create_vod_replay_upload_intent(
+    request: VodReplayUploadIntentRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        intent = create_private_upload_intent(
+            scope=scope,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            intent_kind=request.intent_kind,
+            review_scope=request.review_scope,
+            original_filename=request.original_filename,
+            content_type=request.content_type,
+            byte_size=request.byte_size,
+            checksum_sha256=request.checksum_sha256,
+        )
+    except StorageContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "upload_intent_created",
+        "layer": "L3A",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **intent.as_dict(),
+        "private_bucket_policies": private_bucket_policy_values(),
+        "forbidden_surfaces_enabled": [],
     }
 
 
