@@ -186,3 +186,41 @@ test("T-L3A-UX-043 evidence drawer shows clip timestamp support limits and priva
     await expect(page.getByText(copy)).toHaveCount(0);
   }
 });
+
+test("T-L3A-CT-018 partial and limited VOD reviews require acceptance before unit use", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const reviewUnitMessage = page.locator('[data-ui="provisional-review-unit-message"]');
+
+  await expect(reviewUnitMessage).toHaveAttribute(
+    "data-selected-window-completed-partial",
+    "true"
+  );
+  await expect(reviewUnitMessage).toHaveAttribute("data-limited-data", "true");
+  await expect(reviewUnitMessage).toHaveAttribute(
+    "data-partial-result-acceptance-required",
+    "true"
+  );
+  await expect(reviewUnitMessage).toHaveAttribute(
+    "data-review-unit-consumption",
+    "only_after_user_accepts_usable_partial"
+  );
+  await expect(reviewUnitMessage).toHaveAttribute(
+    "data-review-unit-restoration",
+    "automatic_for_technical_or_no_usable_review"
+  );
+  await expect(reviewUnitMessage).toHaveAttribute(
+    "data-partial-result-next-actions",
+    "accept_retry_fallback_timeline_or_release"
+  );
+  await expect(reviewUnitMessage).toContainText("failures restore it automatically");
+  await expect(reviewUnitMessage).toContainText(
+    "partial or limited usable reviews ask for acceptance"
+  );
+
+  for (const copy of forbiddenFutureCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
+  }
+});

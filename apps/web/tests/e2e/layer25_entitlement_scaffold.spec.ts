@@ -74,14 +74,15 @@ test("T-L2.5-UX-018 T-L2.5-UX-027 provisional review units stay private-beta pla
   await expect(reviewUnitMessage).toHaveAttribute("data-provisional-review-units", "1");
   await expect(reviewUnitMessage).toHaveAttribute(
     "data-review-unit-consumption",
-    "not_charged_or_consumed"
+    "only_after_user_accepts_usable_partial"
   );
   await expect(reviewUnitMessage).toHaveAttribute(
     "data-future-credit-mapping",
     "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
   );
   await expect(reviewUnitMessage).toContainText("Private beta review unit");
-  await expect(reviewUnitMessage).toContainText("not charged or consumed");
+  await expect(reviewUnitMessage).toContainText("failures restore it automatically");
+  await expect(reviewUnitMessage).toContainText("partial or limited usable reviews ask");
 
   await expect(
     page.getByText(/checkout|subscribe|payment|stripe|billing|pricing|buy VOD/i)

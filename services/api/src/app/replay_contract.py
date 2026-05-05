@@ -225,6 +225,32 @@ VOD_ANALYSIS_JOB_TERMINAL_STATES: Final[frozenset[str]] = frozenset(
     }
 )
 
+REVIEW_UNIT_STATES: Final[tuple[str, ...]] = (
+    "not_required_private_beta",
+    "hold_pending",
+    "held",
+    "released",
+    "consumed",
+    "refunded",
+    "expired",
+    "disputed",
+)
+
+VOD_ANALYSIS_PARTIAL_OR_LIMITED_STATES: Final[frozenset[str]] = frozenset(
+    {"awaiting_user_acceptance_for_partial", "completed_partial", "limited_data"}
+)
+
+VOD_ANALYSIS_RESTORE_REVIEW_UNIT_STATES: Final[frozenset[str]] = frozenset(
+    {
+        "needs_more_context",
+        "failed_retryable",
+        "failed_final",
+        "cancel_requested",
+        "cancelled",
+        "source_deleted",
+    }
+)
+
 VOD_ANALYSIS_JOB_TRANSITION_ANCHORS: Final[dict[tuple[str, str], str]] = {
     ("created", "credit_hold_pending"): "ST-§10.0-VAJ-001",
     ("credit_hold_pending", "queued"): "ST-§10.0-VAJ-002",
@@ -355,6 +381,22 @@ ReplayAssetTransition = StateTransition
 ReplayAssetStateTransitionError = StateTransitionError
 
 
+@dataclass(frozen=True, slots=True)
+class VodAnalysisReviewUnitResolution:
+    status: str
+    completed_partial: bool
+    limited_data: bool
+    usable_review: bool
+    user_acceptance_required: bool
+    publication_allowed: bool
+    credit_consumption_allowed: bool
+    review_unit_state: str
+    review_unit_action: str
+    next_status: str
+    user_visible_message_key: str
+    next_actions: tuple[str, ...]
+
+
 def describe_state_transition(family: str, from_state: str, to_state: str) -> StateTransition:
     _assert_known_family(family)
     _assert_known_state(family, from_state)
@@ -385,6 +427,107 @@ def assert_replay_asset_transition(from_state: str, to_state: str) -> ReplayAsse
     return assert_state_transition(STATE_MACHINE_FAMILY_REPLAY_ASSETS, from_state, to_state)
 
 
+def resolve_vod_analysis_review_unit(
+    *,
+    status: str,
+    completed_partial: bool = False,
+    limited_data: bool = False,
+    usable_review: bool = False,
+    user_accepted_partial: bool = False,
+    current_review_unit_state: str = "held",
+) -> VodAnalysisReviewUnitResolution:
+    _assert_known_state(STATE_MACHINE_FAMILY_VOD_ANALYSIS_JOBS, status)
+    _assert_review_unit_state(current_review_unit_state)
+    partial_or_limited = (
+        completed_partial or limited_data or status in VOD_ANALYSIS_PARTIAL_OR_LIMITED_STATES
+    )
+
+    if status == "completed":
+        return VodAnalysisReviewUnitResolution(
+            status=status,
+            completed_partial=False,
+            limited_data=False,
+            usable_review=True,
+            user_acceptance_required=False,
+            publication_allowed=True,
+            credit_consumption_allowed=current_review_unit_state != "not_required_private_beta",
+            review_unit_state=_consumed_or_beta_state(current_review_unit_state),
+            review_unit_action=_consume_or_beta_action(current_review_unit_state),
+            next_status="completed",
+            user_visible_message_key="vod_review_completed",
+            next_actions=(),
+        )
+
+    if status in VOD_ANALYSIS_RESTORE_REVIEW_UNIT_STATES or not usable_review:
+        return VodAnalysisReviewUnitResolution(
+            status=status,
+            completed_partial=completed_partial,
+            limited_data=limited_data,
+            usable_review=False,
+            user_acceptance_required=False,
+            publication_allowed=False,
+            credit_consumption_allowed=False,
+            review_unit_state=_released_or_current_state(current_review_unit_state),
+            review_unit_action="restore_review_unit",
+            next_status="needs_more_context" if status == "quality_checking" else status,
+            user_visible_message_key="vod_review_restored_no_usable_review",
+            next_actions=("retry", "upload_fallback_video", "continue_timeline_only"),
+        )
+
+    if partial_or_limited and not user_accepted_partial:
+        return VodAnalysisReviewUnitResolution(
+            status=status,
+            completed_partial=completed_partial or status == "completed_partial",
+            limited_data=limited_data or status == "limited_data",
+            usable_review=True,
+            user_acceptance_required=True,
+            publication_allowed=False,
+            credit_consumption_allowed=False,
+            review_unit_state=current_review_unit_state,
+            review_unit_action="hold_until_user_accepts_partial",
+            next_status="awaiting_user_acceptance_for_partial",
+            user_visible_message_key="vod_review_partial_acceptance_required",
+            next_actions=(
+                "accept_partial_result",
+                "retry",
+                "upload_fallback_video",
+                "continue_timeline_only",
+                "release_review_unit",
+            ),
+        )
+
+    if partial_or_limited and user_accepted_partial:
+        return VodAnalysisReviewUnitResolution(
+            status=status,
+            completed_partial=completed_partial or status == "completed_partial",
+            limited_data=limited_data or status == "limited_data",
+            usable_review=True,
+            user_acceptance_required=False,
+            publication_allowed=True,
+            credit_consumption_allowed=current_review_unit_state != "not_required_private_beta",
+            review_unit_state=_consumed_or_beta_state(current_review_unit_state),
+            review_unit_action=_consume_or_beta_action(current_review_unit_state),
+            next_status="publishing",
+            user_visible_message_key="vod_review_partial_accepted",
+            next_actions=(),
+        )
+
+    return VodAnalysisReviewUnitResolution(
+        status=status,
+        completed_partial=False,
+        limited_data=False,
+        usable_review=True,
+        user_acceptance_required=False,
+        publication_allowed=True,
+        credit_consumption_allowed=current_review_unit_state != "not_required_private_beta",
+        review_unit_state=_consumed_or_beta_state(current_review_unit_state),
+        review_unit_action=_consume_or_beta_action(current_review_unit_state),
+        next_status="publishing",
+        user_visible_message_key="vod_review_ready_to_publish",
+        next_actions=(),
+    )
+
+
 def _assert_known_family(family: str) -> None:
     if family not in STATE_MACHINE_FAMILIES:
         allowed_families = ", ".join(STATE_MACHINE_FAMILIES)
@@ -395,3 +538,29 @@ def _assert_known_state(family: str, state: str) -> None:
     if state not in STATE_MACHINE_STATES[family]:
         allowed_states = ", ".join(STATE_MACHINE_STATES[family])
         raise ValueError(f"unknown {family} state {state!r}; expected one of {allowed_states}")
+
+
+def _assert_review_unit_state(state: str) -> None:
+    if state not in REVIEW_UNIT_STATES:
+        allowed_states = ", ".join(REVIEW_UNIT_STATES)
+        raise ValueError(f"unknown review unit state {state!r}; expected one of {allowed_states}")
+
+
+def _released_or_current_state(state: str) -> str:
+    if state in {"hold_pending", "held"}:
+        return "released"
+    if state == "consumed":
+        return "refunded"
+    return state
+
+
+def _consumed_or_beta_state(state: str) -> str:
+    if state == "not_required_private_beta":
+        return state
+    return "consumed"
+
+
+def _consume_or_beta_action(state: str) -> str:
+    if state == "not_required_private_beta":
+        return "record_private_beta_usage_without_consumption"
+    return "consume_review_unit"

@@ -62,6 +62,15 @@ const entitlementScaffold = {
   futureCreditMapping: "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
 } as const;
 
+const partialResultPolicy = {
+  completedPartial: true,
+  limitedData: true,
+  userAcceptanceRequired: true,
+  reviewUnitRestoration: "automatic_for_technical_or_no_usable_review",
+  reviewUnitConsumption: "only_after_user_accepts_usable_partial",
+  nextActions: "accept_retry_fallback_timeline_or_release"
+} as const;
+
 const missingEvidenceCopy = [
   "Timeline data alone cannot judge wave state. Treat it as an evidence gap until replay or uploaded VOD can show the wave.",
   "Timeline data alone cannot confirm spacing or target selection. Keep those claims limited until visual evidence exists.",
@@ -289,16 +298,24 @@ export default function Home() {
             aria-labelledby="review-unit-title"
             className="habit-panel"
             data-future-credit-mapping={entitlementScaffold.futureCreditMapping}
+            data-limited-data={String(partialResultPolicy.limitedData)}
+            data-partial-result-acceptance-required={String(
+              partialResultPolicy.userAcceptanceRequired
+            )}
+            data-partial-result-next-actions={partialResultPolicy.nextActions}
+            data-review-unit-restoration={partialResultPolicy.reviewUnitRestoration}
             data-provisional-review-units={String(entitlementScaffold.reviewUnitRequired)}
-            data-review-unit-consumption="not_charged_or_consumed"
+            data-review-unit-consumption={partialResultPolicy.reviewUnitConsumption}
             data-review-unit-state={entitlementScaffold.reviewUnitState}
+            data-selected-window-completed-partial={String(partialResultPolicy.completedPartial)}
             data-ui="provisional-review-unit-message"
           >
             <h2 id="review-unit-title">Private beta review unit</h2>
             <p>
-              One provisional review unit is reserved as an internal placeholder
-              for future selected-window VOD review. It is not charged or consumed
-              by this timeline Coach Card.
+              One provisional review unit is reserved for selected-window VOD
+              review. Technical or no-usable-review failures restore it
+              automatically; partial or limited usable reviews ask for acceptance
+              before the unit is consumed.
             </p>
           </section>
         </section>
