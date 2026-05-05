@@ -567,6 +567,36 @@ export const coachCardQualityGateTestIdRegistry = [
     title: "Quality gate class: chat_answer",
     status: "active",
     replacement_id: null
+  },
+  {
+    test_id: "T-L2-UT-311",
+    title: "Claim/evidence compatibility before synthesis and publication",
+    status: "active",
+    replacement_id: null
+  },
+  {
+    test_id: "T-L2-SEC-019",
+    title: "Chat retrieval deterministic DB/service gate",
+    status: "active",
+    replacement_id: null
+  },
+  {
+    test_id: "T-L2-CC-047",
+    title: "Quality gate order is deterministic",
+    status: "active",
+    replacement_id: null
+  },
+  {
+    test_id: "T-L2-IT-900",
+    title: "Missing evidence retry/downgrade flow",
+    status: "active",
+    replacement_id: null
+  },
+  {
+    test_id: "T-L2-IT-904",
+    title: "Live-advice fail-closed flow",
+    status: "active",
+    replacement_id: null
   }
 ] as const;
 
@@ -1420,22 +1450,27 @@ export function runPublicationQualityGateChain(
   probes: PublicationQualityGateProbeMap = {}
 ): PublicationQualityGateChainResult {
   const firstCoachCardResult = validateFirstCoachCardQualityGate(report);
+  const decisions: PublicationQualityGateDecision[] = [];
 
-  const decisions = publicationQualityGateStages.map((stage) => {
+  for (const stage of publicationQualityGateStages) {
     const probe = probes[stage.gate_id] ?? defaultPublicationQualityGateProbe(stage, firstCoachCardResult);
     const check = createPublicationQualityGateCheck(report, stage, probe);
     const blocksPublication = check.status === "blocked" || check.blocking;
     const recoveryAction = probe.recovery_action ?? stage.default_recovery_action;
 
-    return {
+    decisions.push({
       gate_id: stage.gate_id,
       check,
       recovery_action: recoveryAction,
       blocks_publication: blocksPublication,
       blocks_memory: blocksPublication,
       blocks_chat: blocksPublication
-    };
-  });
+    });
+
+    if (blocksPublication) {
+      break;
+    }
+  }
 
   const blockingChecks = decisions
     .filter((decision) => decision.blocks_publication)

@@ -714,7 +714,12 @@ describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
       "T-L2-UT-274",
       "T-CC-IT-012",
       "T-CC-CT-900",
-      ...publicationQualityGateStages.map((stage) => stage.test_id)
+      ...publicationQualityGateStages.map((stage) => stage.test_id),
+      "T-L2-UT-311",
+      "T-L2-SEC-019",
+      "T-L2-CC-047",
+      "T-L2-IT-900",
+      "T-L2-IT-904"
     ]);
     expect(new Set(testIds).size).toBe(testIds.length);
     expect(coachCardQualityGateTestIdRegistry.every((entry) => entry.status === "active")).toBe(
@@ -960,6 +965,99 @@ describe("T-L2-CC-032..046 deterministic publication validator chain", () => {
       expect(result.blocking_checks[0]?.check_id).toBe(stage.test_id);
       expect(result.blocking_checks[0]?.error_code).toBe(`${stage.gate_id}_fixture`);
       expect(result.blocking_checks[0]?.blocked_resource).toBe(stage.blocked_resource);
+      expect(result.decisions.at(-1)?.gate_id).toBe(stage.gate_id);
+      expect(result.decisions).toHaveLength(publicationQualityGateStages.indexOf(stage) + 1);
+    }
+  });
+
+  it("T-L2-UT-311/T-L2-CC-047 stops later gates after claim/evidence compatibility fails", () => {
+    const compatibilityIndex = publicationQualityGateStages.findIndex(
+      (stage) => stage.gate_id === "claim_evidence_compatibility"
+    );
+    const result = runPublicationQualityGateChain(report(), {
+      claim_evidence_compatibility: {
+        status: "blocked",
+        error_code: "claim_evidence_ref_compatibility_mismatch",
+        reason: "Claim/evidence compatibility failed before publication.",
+        recovery_action: "downgrade"
+      }
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.decisions.map((decision) => decision.gate_id)).toEqual(
+      publicationQualityGateStages.slice(0, compatibilityIndex + 1).map((stage) => stage.gate_id)
+    );
+    expect(result.decisions.map((decision) => decision.gate_id)).not.toContain("final_prose");
+    expect(result.decisions.map((decision) => decision.gate_id)).not.toContain("publication");
+    expect(result.decisions.map((decision) => decision.gate_id)).not.toContain("chat_retrieval");
+    expect(result.blocking_checks[0]?.check_id).toBe("T-L2-CC-036");
+    expect(result.blocking_checks[0]?.error_code).toBe(
+      "claim_evidence_ref_compatibility_mismatch"
+    );
+  });
+
+  it("T-L2-SEC-019 blocks chat retrieval before chat answer execution", () => {
+    const result = runPublicationQualityGateChain(report(), {
+      chat_retrieval: {
+        status: "blocked",
+        error_code: "chat_retrieval_scope_violation",
+        reason: "Chat retrieval attempted outside the reviewed evidence scope."
+      }
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.chat_allowed).toBe(false);
+    expect(result.blocking_checks[0]?.check_id).toBe("T-L2-CC-045");
+    expect(result.blocking_checks[0]?.blocked_resource).toBe("coach_chat_messages");
+    expect(result.decisions.at(-1)?.gate_id).toBe("chat_retrieval");
+    expect(result.decisions.map((decision) => decision.gate_id)).not.toContain("chat_answer");
+  });
+
+  it("T-L2-IT-900 records missing evidence as retryable before publication", () => {
+    const result = runPublicationQualityGateChain(report(), {
+      claim_evidence_compatibility: {
+        status: "blocked",
+        error_code: "missing_primary_evidence",
+        reason: "Candidate claim has no primary evidence refs; retry evidence attachment.",
+        blocked_resource: "claim_evidence_refs",
+        recovery_action: "retry"
+      }
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.publication_allowed).toBe(false);
+    expect(result.decisions.at(-1)?.gate_id).toBe("claim_evidence_compatibility");
+    expect(result.decisions.at(-1)?.recovery_action).toBe("retry");
+    expect(result.blocking_checks[0]?.error_code).toBe("missing_primary_evidence");
+    expect(result.decisions.map((decision) => decision.gate_id)).not.toContain("publication");
+  });
+
+  it("T-L2-IT-904 fails closed for live advice and hidden-information fixtures", () => {
+    for (const errorCode of [
+      "live_advice_language",
+      "hidden_information_risk_claim",
+      "cross_user_evidence",
+      "deleted_source_evidence",
+      "alternate_mmr_language"
+    ]) {
+      const result = runPublicationQualityGateChain(report(), {
+        final_prose: {
+          status: "blocked",
+          error_code: errorCode,
+          reason: `${errorCode} must fail closed before publication.`,
+          blocked_resource: "player_match_reports",
+          recovery_action: "block"
+        }
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.publication_allowed).toBe(false);
+      expect(result.memory_allowed).toBe(false);
+      expect(result.chat_allowed).toBe(false);
+      expect(result.decisions.at(-1)?.gate_id).toBe("final_prose");
+      expect(result.decisions.at(-1)?.recovery_action).toBe("block");
+      expect(result.decisions.map((decision) => decision.gate_id)).not.toContain("publication");
+      expect(result.blocking_checks[0]?.error_code).toBe(errorCode);
     }
   });
 
@@ -988,6 +1086,11 @@ describe("T-L2-CC-032..046 deterministic publication validator chain", () => {
     for (const stage of publicationQualityGateStages) {
       expect(registeredIds.has(stage.test_id)).toBe(true);
     }
+    expect(registeredIds.has("T-L2-UT-311")).toBe(true);
+    expect(registeredIds.has("T-L2-SEC-019")).toBe(true);
+    expect(registeredIds.has("T-L2-CC-047")).toBe(true);
+    expect(registeredIds.has("T-L2-IT-900")).toBe(true);
+    expect(registeredIds.has("T-L2-IT-904")).toBe(true);
   });
 });
 
