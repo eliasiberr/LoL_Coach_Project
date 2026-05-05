@@ -13,6 +13,12 @@ from app.render_status import (
     preview_render_worker_lease,
     register_render_worker_capabilities,
 )
+from app.review_window_selection import (
+    MAX_REVIEW_WINDOW_CANDIDATES,
+    ReviewWindowCandidate,
+    ReviewWindowSelectionContractError,
+    select_review_window_for_vod_processing,
+)
 from app.riot import (
     DerivedMatchCandidate,
     RiotApiError,
@@ -143,6 +149,52 @@ class FallbackVideoUploadPathRequest(BaseModel):
     checksum_sha256: str = Field(min_length=64, max_length=64)
     parent_replay_render_job_id: str | None = Field(default=None, max_length=128)
     parent_replay_render_status: str | None = Field(default=None, max_length=64)
+
+
+class ReviewWindowSelectionCandidateRequest(BaseModel):
+    review_window_id: str = Field(min_length=1, max_length=128)
+    tenant_id: str = Field(min_length=1, max_length=128)
+    user_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=128)
+    match_id: str = Field(min_length=1, max_length=128)
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(gt=0)
+    selection_reason: str = Field(min_length=1, max_length=400)
+    support_label: str = Field(min_length=1, max_length=64)
+    evidence_scope: str = Field(min_length=1, max_length=64)
+    primary_evidence_item_id: str = Field(min_length=1, max_length=128)
+    priority: int = Field(ge=0, le=100)
+    status: str = Field(default="candidate", min_length=1, max_length=48)
+
+    def as_candidate(self) -> ReviewWindowCandidate:
+        return ReviewWindowCandidate(
+            review_window_id=self.review_window_id,
+            tenant_id=self.tenant_id,
+            user_id=self.user_id,
+            source_session_id=self.source_session_id,
+            match_id=self.match_id,
+            start_ms=self.start_ms,
+            end_ms=self.end_ms,
+            selection_reason=self.selection_reason,
+            support_label=self.support_label,
+            evidence_scope=self.evidence_scope,
+            primary_evidence_item_id=self.primary_evidence_item_id,
+            priority=self.priority,
+            status=self.status,
+        )
+
+
+class ReviewWindowSelectionRequest(BaseModel):
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    candidates: list[ReviewWindowSelectionCandidateRequest] = Field(
+        min_length=1,
+        max_length=MAX_REVIEW_WINDOW_CANDIDATES,
+    )
+    requested_review_window_id: str | None = Field(default=None, max_length=128)
+    requested_review_scope: str = Field(default="selected_window", min_length=1, max_length=48)
+    full_game_rendering_requested: bool = False
+    native_capture_requested: bool = False
 
 
 class RenderWorkerCapabilitiesRequest(BaseModel):
@@ -941,6 +993,40 @@ def create_vod_replay_fallback_video_upload_path(
         "user_id": scope.user_id,
         **fallback_path.as_dict(),
         "private_bucket_policies": private_bucket_policy_values(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/review-window-selections",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def create_vod_replay_review_window_selection(
+    request: ReviewWindowSelectionRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        selection = select_review_window_for_vod_processing(
+            scope=scope,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            candidates=tuple(candidate.as_candidate() for candidate in request.candidates),
+            requested_review_window_id=request.requested_review_window_id,
+            requested_review_scope=request.requested_review_scope,
+            full_game_rendering_requested=request.full_game_rendering_requested,
+            native_capture_requested=request.native_capture_requested,
+        )
+    except ReviewWindowSelectionContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "review_window_selection_created",
+        "layer": "L3A",
+        **selection.as_dict(),
         "forbidden_surfaces_enabled": [],
     }
 

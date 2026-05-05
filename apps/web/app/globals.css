@@ -611,6 +611,46 @@ select {
   line-height: 1.45;
 }
 
+.candidate-window-list {
+  display: grid;
+  gap: 10px;
+}
+
+.candidate-window-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.candidate-window-option[data-selected="true"] {
+  border-color: #99c9bf;
+  background: #f2fbf7;
+}
+
+.candidate-window-option input {
+  margin-top: 3px;
+}
+
+.candidate-window-option span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.candidate-window-option strong {
+  line-height: 1.35;
+}
+
+.candidate-window-option small {
+  color: var(--muted);
+  line-height: 1.35;
+}
+
 .upload-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

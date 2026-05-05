@@ -2,15 +2,42 @@ import { LayerZeroScope } from "@lol-coach/shared";
 import { AuthPlaceholder, RiotDisclaimer, SectionLabel } from "@lol-coach/ui";
 
 const selectedWindow = {
+  id: "review-window-dragon-setup",
   match: "ArcBolt#NA1 on Jinx",
   queue: "Ranked Solo/Duo",
   window: "18:20-19:05",
+  startMs: 1100000,
+  endMs: 1145000,
   reason: "Dragon setup after support reset",
-  reviewScope: "selected_window"
+  reviewScope: "selected_window",
+  selectionSource: "system_recommended",
+  reviewWindowSetDigest: "review-window-set-demo-l3a-001"
 } as const;
+
+const candidateWindows = [
+  {
+    id: selectedWindow.id,
+    window: selectedWindow.window,
+    label: selectedWindow.reason,
+    priority: "Primary"
+  },
+  {
+    id: "review-window-reset-timing",
+    window: "14:35-15:05",
+    label: "Reset timing before Herald trade",
+    priority: "Candidate"
+  },
+  {
+    id: "review-window-farm-drop",
+    window: "21:40-22:15",
+    label: "Mid-wave farm drop before Baron vision",
+    priority: "Candidate"
+  }
+] as const;
 
 const signedUploadFlow = {
   endpoint: "/api/vod-replay/upload-intents",
+  reviewWindowSelectionEndpoint: "/api/vod-replay/review-window-selections",
   fallbackPathEndpoint: "/api/vod-replay/fallback-video-upload-paths",
   method: "POST",
   expiryMinutes: 15,
@@ -18,7 +45,7 @@ const signedUploadFlow = {
   providerState: "storage_provider_wiring_next",
   replayIntent: "replay_asset_pending_signed_upload",
   fallbackIntent: "vod_asset_pending_signed_upload",
-  fallbackReason: "unsupported_render_case"
+  fallbackReason: "pipeline_validation"
 } as const;
 
 const consentItems = [
@@ -49,7 +76,14 @@ export default function ReplayUploadPage() {
         data-full-game-rendering="absent"
         data-native-capture="absent"
         data-normal-input="rofl_replay"
+        data-candidate-count={String(candidateWindows.length)}
+        data-render-window-count="1"
+        data-review-window-selection="single_selected_window"
+        data-review-window-selection-endpoint={signedUploadFlow.reviewWindowSelectionEndpoint}
         data-review-scope={selectedWindow.reviewScope}
+        data-review-window-set-digest={selectedWindow.reviewWindowSetDigest}
+        data-selected-review-window-id={selectedWindow.id}
+        data-selection-source={selectedWindow.selectionSource}
         data-signed-upload-endpoint={signedUploadFlow.endpoint}
         data-fallback-upload-path-endpoint={signedUploadFlow.fallbackPathEndpoint}
         data-fallback-upload-path="pipeline_validation_or_unsupported_render"
@@ -99,7 +133,47 @@ export default function ReplayUploadPage() {
               <dt>Scope</dt>
               <dd>One selected window only</dd>
             </div>
+            <div>
+              <dt>Render plan</dt>
+              <dd>One window prepared</dd>
+            </div>
           </dl>
+        </section>
+
+        <section
+          aria-labelledby="candidate-window-title"
+          className="privacy-panel"
+          data-candidate-count={String(candidateWindows.length)}
+          data-render-window-count="1"
+          data-ui="review-window-candidate-set"
+        >
+          <div>
+            <SectionLabel className="eyebrow">Reviewed moment candidates</SectionLabel>
+            <h2 id="candidate-window-title">Choose the VOD window</h2>
+          </div>
+          <div className="candidate-window-list" role="radiogroup" aria-label="Review windows">
+            {candidateWindows.map((candidate) => (
+              <label
+                className="candidate-window-option"
+                data-selected={candidate.id === selectedWindow.id ? "true" : "false"}
+                data-ui="review-window-candidate"
+                key={candidate.id}
+              >
+                <input
+                  defaultChecked={candidate.id === selectedWindow.id}
+                  name="review_window_choice"
+                  type="radio"
+                  value={candidate.id}
+                />
+                <span>
+                  <strong>{candidate.label}</strong>
+                  <small>
+                    {candidate.window} · {candidate.priority}
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
         </section>
 
         <section className="upload-grid" aria-label="Replay and fallback video inputs">
@@ -127,6 +201,12 @@ export default function ReplayUploadPage() {
               <input id="rofl-file" name="rofl-file" type="file" accept=".rofl" />
             </label>
             <input name="review_scope" type="hidden" value={selectedWindow.reviewScope} />
+            <input name="review_window_id" type="hidden" value={selectedWindow.id} />
+            <input
+              name="review_window_set_digest"
+              type="hidden"
+              value={selectedWindow.reviewWindowSetDigest}
+            />
             <input name="input_kind" type="hidden" value="rofl_replay" />
             <button className="secondary-action" type="button">
               Request replay upload URL
@@ -165,6 +245,12 @@ export default function ReplayUploadPage() {
               />
             </label>
             <input name="review_scope" type="hidden" value={selectedWindow.reviewScope} />
+            <input name="review_window_id" type="hidden" value={selectedWindow.id} />
+            <input
+              name="review_window_set_digest"
+              type="hidden"
+              value={selectedWindow.reviewWindowSetDigest}
+            />
             <input name="input_kind" type="hidden" value="fallback_video" />
             <input
               name="fallback_reason"

@@ -34,6 +34,15 @@ test("T-L3A-UX-041 signed upload flow is scoped to replay and fallback video int
   await expect(pageShell).toHaveAttribute("data-signed-url-expires-minutes", "15");
   await expect(pageShell).toHaveAttribute("data-storage-privacy", "private_object_storage");
   await expect(pageShell).toHaveAttribute("data-review-scope", "selected_window");
+  await expect(pageShell).toHaveAttribute(
+    "data-review-window-selection-endpoint",
+    "/api/vod-replay/review-window-selections"
+  );
+  await expect(pageShell).toHaveAttribute(
+    "data-selected-review-window-id",
+    "review-window-dragon-setup"
+  );
+  await expect(pageShell).toHaveAttribute("data-render-window-count", "1");
 
   await expect(replayInput).toHaveAttribute(
     "data-signed-upload-intent",
@@ -45,6 +54,13 @@ test("T-L3A-UX-041 signed upload flow is scoped to replay and fallback video int
     "value",
     "rofl_replay"
   );
+  await expect(replayInput.locator('input[name="review_window_id"]')).toHaveAttribute(
+    "value",
+    "review-window-dragon-setup"
+  );
+  await expect(
+    replayInput.locator('input[name="review_window_set_digest"]')
+  ).toHaveAttribute("value", "review-window-set-demo-l3a-001");
   await expect(
     replayInput.getByRole("button", { name: "Request replay upload URL" })
   ).toBeEnabled();
@@ -60,11 +76,15 @@ test("T-L3A-UX-041 signed upload flow is scoped to replay and fallback video int
   await expect(fallbackInput).toHaveAttribute("method", "post");
   await expect(fallbackInput).toHaveAttribute(
     "data-fallback-reason",
-    "unsupported_render_case"
+    "pipeline_validation"
   );
   await expect(fallbackInput.locator('input[name="input_kind"]')).toHaveAttribute(
     "value",
     "fallback_video"
+  );
+  await expect(fallbackInput.locator('input[name="review_window_id"]')).toHaveAttribute(
+    "value",
+    "review-window-dragon-setup"
   );
   await expect(
     fallbackInput.getByRole("button", { name: "Start fallback upload path" })
