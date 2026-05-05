@@ -18,6 +18,7 @@ from app.render_status import (
     detect_patch_client_compatibility,
     evaluate_replay_control_readiness,
     plan_render_worker_pool_environment,
+    plan_rendered_replay_output_upload,
     plan_replay_render_job_orchestration,
     plan_selected_window_replay_launch_control,
     preview_render_queue_admission,
@@ -871,6 +872,131 @@ def test_selected_window_replay_control_blocks_unready_full_game_deleted_inputs_
             full_game_rendering_requested=True,
         )
     expect_equal(full_game.value.error_code, "full_game_rendering_blocked")
+
+
+@pytest.mark.layer_3b
+def test_rendered_replay_output_upload_uses_private_storage_and_checksums__T_L3B_IT_027() -> None:
+    plan = plan_rendered_replay_output_upload(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        render_job_id="render-job-1",
+        lease_id="render-lease-1",
+        replay_asset_id="replay-asset-1",
+        review_window_id="review-window-1",
+        target_participant_puuid="subject-puuid",
+        rendered_output_object_ref="private-rendered-output-ref",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        recording_path_ref="worker-scratch-review-folder",
+        recording_path_writable=True,
+        content_type="video/webm",
+        byte_size=1_234_567,
+        checksum_sha256="a" * 64,
+    )
+    payload = plan.as_dict()
+
+    expect_equal(plan.status, "rendered_output_upload_ready")
+    expect_true(plan.vod_asset_id.startswith("rendered-vod-asset-"), "VOD asset id is opaque")
+    expect_equal(plan.storage_bucket, "rendered-assets")
+    expect_equal(plan.storage_privacy_class, "private_generated")
+    expect_equal(plan.content_type, "video/webm")
+    expect_equal(plan.container, "webm")
+    expect_equal(plan.byte_size, 1_234_567)
+    expect_equal(plan.checksum_sha256, "a" * 64)
+    expect_equal(
+        payload["upload_operations"],
+        [
+            "compute_rendered_output_sha256",
+            "upload_rendered_output_to_private_storage",
+            "verify_private_storage_checksum",
+        ],
+    )
+    expect_equal(
+        payload["planned_phases"], ["uploading_rendered_artifact", "verifying_rendered_artifact"]
+    )
+    expect_true(plan.upload_allowed, "ready rendered outputs may upload to private storage")
+    expect_true(plan.private_storage_write_allowed, "upload writes to private object storage")
+    expect_true(plan.checksum_verification_required, "rendered output upload must verify checksums")
+    expect_true(plan.private_by_default, "rendered VOD output must stay private by default")
+    expect_false(plan.public_acl_allowed, "rendered VOD output must never allow public ACLs")
+    expect_false(plan.share_link_allowed, "share links wait for later explicit review surfaces")
+    expect_false(plan.signed_put_url_exposed, "contract must not expose signed PUT URLs")
+    expect_false(plan.local_path_exposed, "contract must not expose worker host paths")
+    expect_false(plan.evidence_writes_allowed, "upload must not publish VOD evidence")
+    expect_false(plan.model_context_allowed, "upload must not assemble model context")
+    expect_false(plan.billing_decision_allowed, "workers must not decide billing")
+    expect_false(plan.secrets_exposed, "upload plan must not expose secrets")
+
+
+@pytest.mark.layer_3b
+def test_rendered_replay_output_upload_blocks_invalid_inputs__T_L3B_IT_027() -> None:
+    scope = require_tenant_scope("tenant-a", "user-a")
+
+    def make_plan(
+        *,
+        recording_path_writable: bool = True,
+        content_type: str = "video/mp4",
+        checksum_sha256: str = "b" * 64,
+        current_status: str = "rendering",
+        source_deleted: bool = False,
+    ):
+        return plan_rendered_replay_output_upload(
+            scope=scope,
+            source_tenant_id="tenant-a",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="processing",
+            render_job_id="render-job-1",
+            lease_id="render-lease-1",
+            replay_asset_id="replay-asset-1",
+            review_window_id="review-window-1",
+            target_participant_puuid="subject-puuid",
+            rendered_output_object_ref="private-rendered-output-ref",
+            selected_window_start_ms=120_000,
+            selected_window_end_ms=150_000,
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=compatible_capabilities(),
+            recording_path_ref="worker-scratch-review-folder",
+            recording_path_writable=recording_path_writable,
+            content_type=content_type,
+            byte_size=1_234_567,
+            checksum_sha256=checksum_sha256,
+            current_status=current_status,
+            source_deleted=source_deleted,
+        )
+
+    deleted = make_plan(source_deleted=True)
+    unready = make_plan(recording_path_writable=False)
+
+    expect_equal(deleted.status, "source_deleted")
+    expect_false(deleted.retrieval_allowed, "deleted sources must disable retrieval")
+    expect_false(deleted.signed_url_allowed, "deleted sources must disable signed URLs")
+    expect_false(deleted.upload_allowed, "deleted sources must not upload rendered outputs")
+    expect_false(
+        deleted.private_storage_write_allowed,
+        "deleted sources must block private object writes",
+    )
+    expect_equal(unready.status, "worker_preflight_blocked")
+    expect_false(unready.upload_allowed, "unready workers must not upload rendered outputs")
+
+    with pytest.raises(RenderStatusContractError) as unsupported_type:
+        make_plan(content_type="video/quicktime")
+    expect_equal(unsupported_type.value.error_code, "unsupported_render_output_content_type")
+
+    with pytest.raises(RenderStatusContractError) as bad_checksum:
+        make_plan(checksum_sha256="z" * 64)
+    expect_equal(bad_checksum.value.error_code, "invalid_rendered_output_checksum")
+
+    with pytest.raises(RenderStatusContractError) as not_ready:
+        make_plan(current_status="queued")
+    expect_equal(not_ready.value.error_code, "render_output_not_ready")
 
 
 def test_non_portable_worker_bindings_are_rejected__T_L3A_CT_017() -> None:

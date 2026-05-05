@@ -555,3 +555,122 @@ def test_l3b_selected_window_replay_control_api_is_server_side_only__T_L3B_IT_02
         raise AssertionError("deleted source must block selected-window recording")
     if deleted_payload["retrieval_allowed"] or deleted_payload["signed_url_allowed"]:
         raise AssertionError("deleted source must disable replay retrieval and signed URLs")
+
+
+def test_l3b_rendered_output_upload_api_uses_private_object_storage__T_L3B_IT_027() -> None:
+    client = TestClient(app)
+    headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}
+    worker = {
+        "worker_id_ref": "mock-worker-ref",
+        "environment_family": "mock_replay_control",
+        "supported_client_versions": ["current_patch"],
+        "supported_profiles": ["current_patch_720p30"],
+        "max_concurrency": 1,
+        "health": "ready",
+        "replay_control_enabled": True,
+        "replay_api_reachable": True,
+        "replay_api_schema_compatible": True,
+    }
+    request = {
+        "source_tenant_id": "tenant-a",
+        "source_user_id": "user-a",
+        "source_session_id": "source-session-1",
+        "source_session_state": "processing",
+        "render_job_id": "render-job-1",
+        "lease_id": "render-lease-1",
+        "replay_asset_id": "replay-asset-1",
+        "review_window_id": "review-window-1",
+        "target_participant_puuid": "subject-puuid",
+        "rendered_output_object_ref": "private-rendered-output-ref",
+        "selected_window_start_ms": 120000,
+        "selected_window_end_ms": 150000,
+        "required_client_version": "current_patch",
+        "render_profile_id": "current_patch_720p30",
+        "capabilities": worker,
+        "recording_path_ref": "worker-scratch-review-folder",
+        "recording_path_writable": True,
+        "content_type": "video/webm",
+        "byte_size": 1234567,
+        "checksum_sha256": "a" * 64,
+    }
+
+    response = client.post(
+        "/vod-replay/render-outputs/upload-preview",
+        headers=headers,
+        json=request,
+    )
+    mp4_response = client.post(
+        "/vod-replay/render-outputs/upload-preview",
+        headers=headers,
+        json={**request, "content_type": "video/mp4", "checksum_sha256": "b" * 64},
+    )
+    unsupported_response = client.post(
+        "/vod-replay/render-outputs/upload-preview",
+        headers=headers,
+        json={**request, "content_type": "video/quicktime"},
+    )
+    deleted_response = client.post(
+        "/vod-replay/render-outputs/upload-preview",
+        headers=headers,
+        json={**request, "source_deleted": True},
+    )
+    active_response = client.post(
+        "/vod-replay/render-outputs/upload-preview",
+        headers=headers,
+        json={**request, "source_session_state": "active"},
+    )
+
+    if response.status_code != 202:
+        raise AssertionError(f"expected rendered output upload 202, got {response.status_code}")
+    payload = response.json()
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("rendered output upload endpoint must remain tenant scoped")
+    if payload["status"] != "rendered_output_upload_ready":
+        raise AssertionError("ready rendered output should be uploadable")
+    if payload["storage_bucket"] != "rendered-assets":
+        raise AssertionError("rendered output must upload into the private rendered-assets bucket")
+    if payload["storage_privacy_class"] != "private_generated":
+        raise AssertionError("rendered output storage privacy class must be private generated")
+    if payload["content_type"] != "video/webm" or payload["container"] != "webm":
+        raise AssertionError("WebM outputs must be preserved as WebM container uploads")
+    if payload["byte_size"] != 1234567 or payload["checksum_sha256"] != "a" * 64:
+        raise AssertionError("upload endpoint must preserve byte size and checksum evidence")
+    if not payload["upload_allowed"] or not payload["private_storage_write_allowed"]:
+        raise AssertionError("ready rendered output must allow private storage writes")
+    if not payload["checksum_verification_required"]:
+        raise AssertionError("rendered output upload must require checksum verification")
+    if not payload["private_by_default"]:
+        raise AssertionError("rendered outputs must be private by default")
+    if payload["public_acl_allowed"] or payload["share_link_allowed"]:
+        raise AssertionError("rendered output upload must not enable public ACLs or share links")
+    if payload["signed_put_url_exposed"] or payload["local_path_exposed"]:
+        raise AssertionError("upload contract must not expose signed URLs or host paths")
+    if payload["evidence_writes_allowed"] or payload["model_context_allowed"]:
+        raise AssertionError("upload contract must not publish evidence or model context")
+    if payload["billing_decision_allowed"] or payload["secrets_exposed"]:
+        raise AssertionError("upload contract must not decide billing or expose secrets")
+    if payload["forbidden_surfaces_enabled"]:
+        raise AssertionError("upload endpoint must not enable future-layer surfaces")
+
+    if mp4_response.status_code != 202:
+        raise AssertionError("MP4 compatibility output should be accepted")
+    if mp4_response.json()["container"] != "mp4":
+        raise AssertionError("MP4 output uploads must expose the mp4 container")
+    if unsupported_response.status_code != 409:
+        raise AssertionError("unsupported rendered output content types must be rejected")
+    if (
+        unsupported_response.json()["detail"]["error_code"]
+        != "unsupported_render_output_content_type"
+    ):
+        raise AssertionError("unsupported content type rejection must expose canonical code")
+    if deleted_response.status_code != 202:
+        raise AssertionError("deleted source should return a blocked upload preview")
+    deleted_payload = deleted_response.json()
+    if deleted_payload["status"] != "source_deleted" or deleted_payload["upload_allowed"]:
+        raise AssertionError("deleted source must block rendered output upload")
+    if deleted_payload["retrieval_allowed"] or deleted_payload["signed_url_allowed"]:
+        raise AssertionError("deleted source must synchronously disable retrieval and signed URLs")
+    if active_response.status_code != 409:
+        raise AssertionError("active source sessions must be rejected before rendered upload")
+    if active_response.json()["detail"]["error_code"] != "not_yet_post_game":
+        raise AssertionError("active rendered-upload rejection must use post-game lockout")

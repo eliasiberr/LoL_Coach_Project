@@ -27,6 +27,11 @@ PRIVATE_BETA_RENDER_PROFILE_ID: Final[str] = "current_patch_720p30"
 PRIVATE_BETA_CLIENT_VERSION: Final[str] = "current_patch"
 PRIVATE_BETA_MAX_RENDER_CONCURRENCY: Final[int] = 2
 PRIVATE_BETA_DEFAULT_RENDER_CONCURRENCY: Final[int] = 2
+RENDERED_OUTPUT_STORAGE_BUCKET: Final[str] = "rendered-assets"
+RENDERED_OUTPUT_CONTENT_TYPES: Final[dict[str, str]] = {
+    "video/webm": "webm",
+    "video/mp4": "mp4",
+}
 
 
 class RenderWorkerHealth(StrEnum):
@@ -472,6 +477,96 @@ class RenderSelectedWindowControlPlan:
             "live_client_control_allowed": self.live_client_control_allowed,
             "native_capture_required": self.native_capture_required,
             "user_local_recording_required": self.user_local_recording_required,
+            "local_path_exposed": self.local_path_exposed,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedReplayOutputUploadPlan:
+    render_job_id: str
+    lease_id: str
+    source_session_id: str
+    replay_asset_id: str
+    review_window_id: str
+    vod_asset_id: str
+    target_participant_puuid: str
+    rendered_output_object_ref: str
+    upload_intent_ref: str
+    storage_bucket: str
+    storage_privacy_class: str
+    content_type: str
+    container: str
+    byte_size: int
+    checksum_sha256: str
+    selected_window_start_ms: int
+    selected_window_end_ms: int
+    status: str
+    blocked_reason: str | None
+    upload_operations: tuple[str, ...]
+    planned_phases: tuple[RenderLeasePhase, ...]
+    readiness: RenderReplayControlReadiness
+    fallback_options: tuple[RenderFallbackOption, ...]
+    tenant_filters: dict[str, str]
+    retrieval_allowed: bool
+    signed_url_allowed: bool
+    upload_allowed: bool
+    private_storage_write_allowed: bool
+    checksum_verification_required: bool
+    post_game_only: bool = True
+    server_side_only: bool = True
+    selected_window_only: bool = True
+    private_by_default: bool = True
+    public_acl_allowed: bool = False
+    share_link_allowed: bool = False
+    evidence_writes_allowed: bool = False
+    model_context_allowed: bool = False
+    signed_put_url_exposed: bool = False
+    local_path_exposed: bool = False
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "render_job_id": self.render_job_id,
+            "lease_id": self.lease_id,
+            "source_session_id": self.source_session_id,
+            "replay_asset_id": self.replay_asset_id,
+            "review_window_id": self.review_window_id,
+            "vod_asset_id": self.vod_asset_id,
+            "target_participant_puuid": self.target_participant_puuid,
+            "rendered_output_object_ref": self.rendered_output_object_ref,
+            "upload_intent_ref": self.upload_intent_ref,
+            "storage_bucket": self.storage_bucket,
+            "storage_privacy_class": self.storage_privacy_class,
+            "content_type": self.content_type,
+            "container": self.container,
+            "byte_size": self.byte_size,
+            "checksum_sha256": self.checksum_sha256,
+            "selected_window_start_ms": self.selected_window_start_ms,
+            "selected_window_end_ms": self.selected_window_end_ms,
+            "status": self.status,
+            "blocked_reason": self.blocked_reason,
+            "upload_operations": list(self.upload_operations),
+            "planned_phases": [phase.value for phase in self.planned_phases],
+            "readiness": self.readiness.as_dict(),
+            "fallback_options": [option.value for option in self.fallback_options],
+            "tenant_filters": self.tenant_filters,
+            "retrieval_allowed": self.retrieval_allowed,
+            "signed_url_allowed": self.signed_url_allowed,
+            "upload_allowed": self.upload_allowed,
+            "private_storage_write_allowed": self.private_storage_write_allowed,
+            "checksum_verification_required": self.checksum_verification_required,
+            "post_game_only": self.post_game_only,
+            "server_side_only": self.server_side_only,
+            "selected_window_only": self.selected_window_only,
+            "private_by_default": self.private_by_default,
+            "public_acl_allowed": self.public_acl_allowed,
+            "share_link_allowed": self.share_link_allowed,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "model_context_allowed": self.model_context_allowed,
+            "signed_put_url_exposed": self.signed_put_url_exposed,
             "local_path_exposed": self.local_path_exposed,
             "billing_decision_allowed": self.billing_decision_allowed,
             "secrets_exposed": self.secrets_exposed,
@@ -1315,6 +1410,165 @@ def plan_selected_window_replay_launch_control(
     )
 
 
+def plan_rendered_replay_output_upload(
+    *,
+    scope: TenantScope,
+    source_tenant_id: str,
+    source_user_id: str,
+    source_session_id: str,
+    source_session_state: str,
+    render_job_id: str,
+    lease_id: str,
+    replay_asset_id: str,
+    review_window_id: str,
+    target_participant_puuid: str,
+    rendered_output_object_ref: str,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: RenderWorkerCapabilities,
+    recording_path_ref: str,
+    recording_path_writable: bool,
+    content_type: str,
+    byte_size: int,
+    checksum_sha256: str,
+    current_status: str = "rendering",
+    source_deleted: bool = False,
+    requested_review_scope: str = "selected_window",
+    full_game_rendering_requested: bool = False,
+    multi_window_bundle_requested: bool = False,
+) -> RenderedReplayOutputUploadPlan:
+    _require_post_game(source_session_state, blocked_resource="rendered_output_upload")
+    _require_same_scope(
+        scope,
+        source_tenant_id=source_tenant_id,
+        source_user_id=source_user_id,
+        blocked_resource="rendered_output_upload.source_session_id",
+    )
+    _assert_known_render_job_status(current_status)
+    if current_status not in {"rendering", "artifact_uploading"}:
+        raise RenderStatusContractError(
+            error_code="render_output_not_ready",
+            reason="rendered output upload requires a rendering or artifact-uploading job",
+            blocked_resource="replay_render_jobs.status",
+        )
+    _require_selected_window_request(
+        requested_review_scope=requested_review_scope,
+        full_game_rendering_requested=full_game_rendering_requested,
+        multi_window_bundle_requested=multi_window_bundle_requested,
+    )
+    _require_selected_window_bounds(
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+    )
+    source_session_id = _require_non_empty(source_session_id, field_name="source_session_id")
+    render_job_id = _portable_ref(render_job_id, field_name="render_job_id")
+    lease_id = _portable_ref(lease_id, field_name="lease_id")
+    replay_asset_id = _portable_ref(replay_asset_id, field_name="replay_asset_id")
+    review_window_id = _portable_ref(review_window_id, field_name="review_window_id")
+    target_participant_puuid = _require_non_empty(
+        target_participant_puuid,
+        field_name="target_participant_puuid",
+    )
+    rendered_output_object_ref = _portable_ref(
+        rendered_output_object_ref,
+        field_name="rendered_output_object_ref",
+    )
+    content_type, container = _require_rendered_output_content_type(content_type)
+    checksum_sha256 = _require_checksum_sha256(checksum_sha256)
+    _require_positive_byte_size(byte_size)
+
+    readiness = evaluate_replay_control_readiness(
+        scope=scope,
+        source_tenant_id=source_tenant_id,
+        source_user_id=source_user_id,
+        source_session_id=source_session_id,
+        source_session_state=source_session_state,
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        capabilities=capabilities,
+        recording_path_ref=recording_path_ref,
+        recording_path_writable=recording_path_writable,
+        source_deleted=source_deleted,
+    )
+    if not readiness.ready:
+        return _rendered_output_upload_plan(
+            scope=scope,
+            render_job_id=render_job_id,
+            lease_id=lease_id,
+            source_session_id=source_session_id,
+            replay_asset_id=replay_asset_id,
+            review_window_id=review_window_id,
+            target_participant_puuid=target_participant_puuid,
+            rendered_output_object_ref=rendered_output_object_ref,
+            content_type=content_type,
+            container=container,
+            byte_size=byte_size,
+            checksum_sha256=checksum_sha256,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            status=readiness.status,
+            blocked_reason=readiness.blocked_reason,
+            upload_operations=(),
+            planned_phases=(),
+            readiness=readiness,
+            fallback_options=readiness.fallback_options,
+            retrieval_allowed=not source_deleted,
+            signed_url_allowed=not source_deleted,
+            upload_allowed=False,
+            private_storage_write_allowed=False,
+        )
+
+    planned_phases = (
+        (RenderLeasePhase.UPLOADING_RENDERED_ARTIFACT, RenderLeasePhase.VERIFYING_RENDERED_ARTIFACT)
+        if current_status == "rendering"
+        else (RenderLeasePhase.VERIFYING_RENDERED_ARTIFACT,)
+    )
+    if current_status == "rendering":
+        assert_state_transition(
+            STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+            "rendering",
+            "artifact_uploading",
+        )
+    assert_state_transition(
+        STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+        "artifact_uploading",
+        "artifact_verifying",
+    )
+
+    return _rendered_output_upload_plan(
+        scope=scope,
+        render_job_id=render_job_id,
+        lease_id=lease_id,
+        source_session_id=source_session_id,
+        replay_asset_id=replay_asset_id,
+        review_window_id=review_window_id,
+        target_participant_puuid=target_participant_puuid,
+        rendered_output_object_ref=rendered_output_object_ref,
+        content_type=content_type,
+        container=container,
+        byte_size=byte_size,
+        checksum_sha256=checksum_sha256,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        status="rendered_output_upload_ready",
+        blocked_reason=None,
+        upload_operations=(
+            "compute_rendered_output_sha256",
+            "upload_rendered_output_to_private_storage",
+            "verify_private_storage_checksum",
+        ),
+        planned_phases=planned_phases,
+        readiness=readiness,
+        fallback_options=(),
+        retrieval_allowed=True,
+        signed_url_allowed=True,
+        upload_allowed=True,
+        private_storage_write_allowed=True,
+    )
+
+
 def preview_render_worker_lease(
     *,
     scope: TenantScope,
@@ -1680,6 +1934,77 @@ def _pool_plan(
     )
 
 
+def _rendered_output_upload_plan(
+    *,
+    scope: TenantScope,
+    render_job_id: str,
+    lease_id: str,
+    source_session_id: str,
+    replay_asset_id: str,
+    review_window_id: str,
+    target_participant_puuid: str,
+    rendered_output_object_ref: str,
+    content_type: str,
+    container: str,
+    byte_size: int,
+    checksum_sha256: str,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+    status: str,
+    blocked_reason: str | None,
+    upload_operations: tuple[str, ...],
+    planned_phases: tuple[RenderLeasePhase, ...],
+    readiness: RenderReplayControlReadiness,
+    fallback_options: tuple[RenderFallbackOption, ...],
+    retrieval_allowed: bool,
+    signed_url_allowed: bool,
+    upload_allowed: bool,
+    private_storage_write_allowed: bool,
+) -> RenderedReplayOutputUploadPlan:
+    return RenderedReplayOutputUploadPlan(
+        render_job_id=render_job_id,
+        lease_id=lease_id,
+        source_session_id=source_session_id,
+        replay_asset_id=replay_asset_id,
+        review_window_id=review_window_id,
+        vod_asset_id=_stable_rendered_vod_asset_id(
+            scope=scope,
+            source_session_id=source_session_id,
+            render_job_id=render_job_id,
+            review_window_id=review_window_id,
+            checksum_sha256=checksum_sha256,
+        ),
+        target_participant_puuid=target_participant_puuid,
+        rendered_output_object_ref=rendered_output_object_ref,
+        upload_intent_ref=_stable_rendered_output_upload_intent_ref(
+            scope=scope,
+            render_job_id=render_job_id,
+            rendered_output_object_ref=rendered_output_object_ref,
+            checksum_sha256=checksum_sha256,
+        ),
+        storage_bucket=RENDERED_OUTPUT_STORAGE_BUCKET,
+        storage_privacy_class="private_generated",
+        content_type=content_type,
+        container=container,
+        byte_size=byte_size,
+        checksum_sha256=checksum_sha256,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        status=status,
+        blocked_reason=blocked_reason,
+        upload_operations=upload_operations,
+        planned_phases=planned_phases,
+        readiness=readiness,
+        fallback_options=fallback_options,
+        tenant_filters=scope.identity_filters(),
+        retrieval_allowed=retrieval_allowed,
+        signed_url_allowed=signed_url_allowed,
+        upload_allowed=upload_allowed,
+        private_storage_write_allowed=private_storage_write_allowed,
+        checksum_verification_required=upload_allowed,
+    )
+
+
 def _replay_control_readiness(
     *,
     scope: TenantScope,
@@ -1779,6 +2104,37 @@ def _private_beta_concurrency(value: int) -> int:
     return value
 
 
+def _require_rendered_output_content_type(content_type: str) -> tuple[str, str]:
+    normalized = content_type.strip().lower()
+    if normalized not in RENDERED_OUTPUT_CONTENT_TYPES:
+        raise RenderStatusContractError(
+            error_code="unsupported_render_output_content_type",
+            reason="rendered replay outputs must be WebM or MP4 video files",
+            blocked_resource="rendered_output.content_type",
+        )
+    return normalized, RENDERED_OUTPUT_CONTENT_TYPES[normalized]
+
+
+def _require_checksum_sha256(checksum_sha256: str) -> str:
+    normalized = checksum_sha256.strip().lower()
+    if len(normalized) != 64 or any(char not in "0123456789abcdef" for char in normalized):
+        raise RenderStatusContractError(
+            error_code="invalid_rendered_output_checksum",
+            reason="rendered replay output checksum must be a SHA-256 hex digest",
+            blocked_resource="rendered_output.checksum_sha256",
+        )
+    return normalized
+
+
+def _require_positive_byte_size(byte_size: int) -> None:
+    if byte_size <= 0:
+        raise RenderStatusContractError(
+            error_code="invalid_rendered_output_size",
+            reason="rendered replay output byte_size must be positive",
+            blocked_resource="rendered_output.byte_size",
+        )
+
+
 def _portable_ref(value: str, *, field_name: str) -> str:
     normalized = _require_non_empty(value, field_name=field_name)
     if (
@@ -1867,3 +2223,47 @@ def _stable_pool_id(
         ).encode("utf-8")
     ).hexdigest()[:24]
     return f"render-worker-pool-{digest}"
+
+
+def _stable_rendered_vod_asset_id(
+    *,
+    scope: TenantScope,
+    source_session_id: str,
+    render_job_id: str,
+    review_window_id: str,
+    checksum_sha256: str,
+) -> str:
+    digest = sha256(
+        "|".join(
+            (
+                scope.tenant_id,
+                scope.user_id,
+                source_session_id,
+                render_job_id,
+                review_window_id,
+                checksum_sha256,
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    return f"rendered-vod-asset-{digest}"
+
+
+def _stable_rendered_output_upload_intent_ref(
+    *,
+    scope: TenantScope,
+    render_job_id: str,
+    rendered_output_object_ref: str,
+    checksum_sha256: str,
+) -> str:
+    digest = sha256(
+        "|".join(
+            (
+                scope.tenant_id,
+                scope.user_id,
+                render_job_id,
+                rendered_output_object_ref,
+                checksum_sha256,
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    return f"rendered-output-upload-{digest}"

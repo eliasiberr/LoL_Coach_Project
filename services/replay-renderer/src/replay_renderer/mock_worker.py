@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from replay_renderer.render_host import (
     RedactedDiagnosticLog,
+    RenderedOutputUploadPlan,
     RenderHeartbeatEvent,
     RenderHostCapabilities,
     RenderJobMetricSample,
@@ -20,6 +21,7 @@ from replay_renderer.render_host import (
     build_redacted_diagnostic_log,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
+    build_rendered_output_upload_plan,
     build_selected_window_render_control_plan,
     default_render_host_capabilities,
     preview_lease,
@@ -104,6 +106,27 @@ def render_host_selected_window_control_preview(
         target_participant_puuid=target_participant_puuid,
         selected_window_start_ms=selected_window_start_ms,
         selected_window_end_ms=selected_window_end_ms,
+    )
+
+
+@app.get("/render-host/rendered-output-upload-preview")
+def render_host_rendered_output_upload_preview(
+    job_id: str = "job-preview",
+    lease_id: str = "lease:job-preview:mock_replay_control",
+    rendered_output_ref: str = "worker-rendered-output-ref",
+    storage_object_ref: str = "private-rendered-output-object-ref",
+    content_type: str = "video/webm",
+    byte_size: int = 1234567,
+    checksum_sha256: str = "a" * 64,
+) -> RenderedOutputUploadPlan:
+    return build_rendered_output_upload_plan(
+        job_id=job_id,
+        lease_id=lease_id,
+        rendered_output_ref=rendered_output_ref,
+        storage_object_ref=storage_object_ref,
+        content_type=content_type,
+        byte_size=byte_size,
+        checksum_sha256=checksum_sha256,
     )
 
 

@@ -16,6 +16,7 @@ from replay_renderer.render_host import (
     build_redacted_diagnostic_log,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
+    build_rendered_output_upload_plan,
     build_selected_window_render_control_plan,
     default_render_host_capabilities,
     preview_lease,
@@ -261,6 +262,80 @@ def test_selected_window_control_endpoint__T_L3B_IT_026() -> None:
         raise AssertionError("mock endpoint must not require native/user recording")
     if plan["local_path_exposed"] or plan["secrets_exposed"]:
         raise AssertionError("mock endpoint must not expose local paths or secrets")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_rendered_output_upload_plan_uses_private_storage__T_L3B_IT_027() -> None:
+    plan = build_rendered_output_upload_plan(
+        job_id="job-preview",
+        lease_id="lease:job-preview:mock_replay_control",
+        rendered_output_ref="worker-rendered-output-ref",
+        storage_object_ref="private-rendered-output-object-ref",
+        content_type="video/webm",
+        byte_size=1234567,
+        checksum_sha256="a" * 64,
+    )
+
+    if plan.storage_bucket != "rendered-assets":
+        raise AssertionError("rendered outputs must upload to the private rendered-assets bucket")
+    if plan.storage_privacy_class != "private_generated":
+        raise AssertionError("rendered outputs must use the private generated storage class")
+    if plan.content_type != "video/webm" or plan.container != "webm":
+        raise AssertionError("WebM rendered outputs must retain their content type/container")
+    if plan.byte_size != 1234567 or plan.checksum_sha256 != "a" * 64:
+        raise AssertionError("rendered output upload must carry byte size and checksum")
+    if plan.upload_operations != (
+        "compute_rendered_output_sha256",
+        "upload_rendered_output_to_private_storage",
+        "verify_private_storage_checksum",
+    ):
+        raise AssertionError("render worker must expose the checksum-gated upload sequence")
+    if plan.phases != (
+        RenderPhase.UPLOADING_RENDERED_ARTIFACT,
+        RenderPhase.VERIFYING_RENDERED_ARTIFACT,
+    ):
+        raise AssertionError("render worker must emit canonical upload/verification phases")
+    if not plan.upload_allowed or not plan.private_storage_write_allowed:
+        raise AssertionError("ready rendered output should upload to private storage")
+    if not plan.private_by_default or not plan.checksum_verification_required:
+        raise AssertionError("rendered output upload must be private and checksum verified")
+    if plan.public_acl_allowed or plan.share_link_allowed:
+        raise AssertionError("render worker must not allow public ACLs or share links")
+    if plan.signed_put_url_exposed or plan.local_path_exposed or plan.secrets_exposed:
+        raise AssertionError("upload plan must not expose signed URLs, host paths, or secrets")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_rendered_output_upload_endpoint__T_L3B_IT_027() -> None:
+    client = TestClient(app)
+    plan = client.get("/render-host/rendered-output-upload-preview").json()
+    mp4_plan = client.get(
+        "/render-host/rendered-output-upload-preview",
+        params={"content_type": "video/mp4", "checksum_sha256": "b" * 64},
+    ).json()
+
+    if plan["storage_bucket"] != "rendered-assets":
+        raise AssertionError("mock endpoint must expose private rendered output storage bucket")
+    if plan["storage_privacy_class"] != "private_generated":
+        raise AssertionError("mock endpoint must expose private generated storage class")
+    if plan["content_type"] != "video/webm" or plan["container"] != "webm":
+        raise AssertionError("mock endpoint should default to WebM output")
+    if plan["upload_operations"] != [
+        "compute_rendered_output_sha256",
+        "upload_rendered_output_to_private_storage",
+        "verify_private_storage_checksum",
+    ]:
+        raise AssertionError("mock endpoint must expose checksum-gated upload operations")
+    if plan["phases"] != ["uploading_rendered_artifact", "verifying_rendered_artifact"]:
+        raise AssertionError("mock endpoint must expose canonical upload phases")
+    if plan["public_acl_allowed"] or plan["share_link_allowed"]:
+        raise AssertionError("mock endpoint must not expose public sharing controls")
+    if plan["signed_put_url_exposed"] or plan["local_path_exposed"] or plan["secrets_exposed"]:
+        raise AssertionError("mock endpoint must not expose URLs, local paths, or secrets")
+    if mp4_plan["container"] != "mp4":
+        raise AssertionError("mock endpoint must allow MP4 compatibility outputs")
 
 
 @pytest.mark.layer_3b

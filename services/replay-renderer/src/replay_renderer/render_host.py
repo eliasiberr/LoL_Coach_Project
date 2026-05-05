@@ -51,6 +51,8 @@ SELECTED_WINDOW_REPLAY_CONTROL_OPERATIONS: tuple[ReplayControlOperation, ...] = 
     ReplayControlOperation.SEEK_TO_TIMESTAMP,
     ReplayControlOperation.SET_CAMERA_RENDER_SETTINGS,
 )
+RENDERED_OUTPUT_STORAGE_BUCKET = "rendered-assets"
+RENDERED_OUTPUT_CONTENT_TYPES = {"video/webm": "webm", "video/mp4": "mp4"}
 
 
 class RenderProfile(BaseModel):
@@ -168,6 +170,33 @@ class SelectedWindowRenderControlPlan(BaseModel):
     live_client_control_allowed: bool = False
     native_capture_required: bool = False
     user_local_recording_required: bool = False
+    local_path_exposed: bool = False
+    secrets_exposed: bool = False
+
+
+class RenderedOutputUploadPlan(BaseModel):
+    job_id: str
+    lease_id: str
+    rendered_output_ref: str
+    storage_object_ref: str
+    upload_intent_ref: str
+    storage_bucket: str
+    storage_privacy_class: Literal["private_generated"] = "private_generated"
+    content_type: str
+    container: str
+    byte_size: int
+    checksum_sha256: str
+    upload_operations: tuple[str, ...]
+    phases: tuple[RenderPhase, ...]
+    selected_window_only: bool = True
+    server_side_only: bool = True
+    private_by_default: bool = True
+    upload_allowed: bool = True
+    private_storage_write_allowed: bool = True
+    checksum_verification_required: bool = True
+    public_acl_allowed: bool = False
+    share_link_allowed: bool = False
+    signed_put_url_exposed: bool = False
     local_path_exposed: bool = False
     secrets_exposed: bool = False
 
@@ -386,6 +415,50 @@ def build_selected_window_render_control_plan(
             RenderPhase.REPLAY_API_READY,
             RenderPhase.SEEKING_WINDOW,
             RenderPhase.RECORDING_WINDOW,
+        ),
+    )
+
+
+def build_rendered_output_upload_plan(
+    *,
+    job_id: str,
+    lease_id: str,
+    rendered_output_ref: str,
+    storage_object_ref: str,
+    content_type: str,
+    byte_size: int,
+    checksum_sha256: str,
+) -> RenderedOutputUploadPlan:
+    normalized_content_type = content_type.strip().lower()
+    if normalized_content_type not in RENDERED_OUTPUT_CONTENT_TYPES:
+        raise ValueError("rendered output must be video/webm or video/mp4")
+    if byte_size <= 0:
+        raise ValueError("rendered output byte_size must be positive")
+    checksum = checksum_sha256.strip().lower()
+    if len(checksum) != 64 or any(char not in "0123456789abcdef" for char in checksum):
+        raise ValueError("rendered output checksum must be a SHA-256 hex digest")
+
+    portable_job_id = _portable_ref(job_id, field_name="job_id")
+    portable_storage_ref = _portable_ref(storage_object_ref, field_name="storage_object_ref")
+    return RenderedOutputUploadPlan(
+        job_id=portable_job_id,
+        lease_id=_portable_ref(lease_id, field_name="lease_id"),
+        rendered_output_ref=_portable_ref(rendered_output_ref, field_name="rendered_output_ref"),
+        storage_object_ref=portable_storage_ref,
+        upload_intent_ref=f"rendered-output-upload:{portable_job_id}:{portable_storage_ref}",
+        storage_bucket=RENDERED_OUTPUT_STORAGE_BUCKET,
+        content_type=normalized_content_type,
+        container=RENDERED_OUTPUT_CONTENT_TYPES[normalized_content_type],
+        byte_size=byte_size,
+        checksum_sha256=checksum,
+        upload_operations=(
+            "compute_rendered_output_sha256",
+            "upload_rendered_output_to_private_storage",
+            "verify_private_storage_checksum",
+        ),
+        phases=(
+            RenderPhase.UPLOADING_RENDERED_ARTIFACT,
+            RenderPhase.VERIFYING_RENDERED_ARTIFACT,
         ),
     )
 
