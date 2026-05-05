@@ -405,6 +405,80 @@ class RenderReplayControlReadiness:
 
 
 @dataclass(frozen=True, slots=True)
+class RenderSelectedWindowControlPlan:
+    render_job_id: str
+    lease_id: str
+    source_session_id: str
+    replay_asset_id: str
+    review_window_id: str
+    target_participant_puuid: str
+    input_replay_object_ref: str
+    output_recording_ref: str
+    selected_window_start_ms: int
+    selected_window_end_ms: int
+    capture_duration_ms: int
+    status: str
+    blocked_reason: str | None
+    replay_control_operations: tuple[str, ...]
+    planned_phases: tuple[RenderLeasePhase, ...]
+    readiness: RenderReplayControlReadiness
+    fallback_options: tuple[RenderFallbackOption, ...]
+    tenant_filters: dict[str, str]
+    retrieval_allowed: bool
+    signed_url_allowed: bool
+    recording_allowed: bool
+    evidence_writes_allowed: bool
+    model_context_allowed: bool
+    post_game_only: bool = True
+    server_side_only: bool = True
+    selected_window_only: bool = True
+    full_game_rendering_allowed: bool = False
+    live_client_control_allowed: bool = False
+    native_capture_required: bool = False
+    user_local_recording_required: bool = False
+    local_path_exposed: bool = False
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "render_job_id": self.render_job_id,
+            "lease_id": self.lease_id,
+            "source_session_id": self.source_session_id,
+            "replay_asset_id": self.replay_asset_id,
+            "review_window_id": self.review_window_id,
+            "target_participant_puuid": self.target_participant_puuid,
+            "input_replay_object_ref": self.input_replay_object_ref,
+            "output_recording_ref": self.output_recording_ref,
+            "selected_window_start_ms": self.selected_window_start_ms,
+            "selected_window_end_ms": self.selected_window_end_ms,
+            "capture_duration_ms": self.capture_duration_ms,
+            "status": self.status,
+            "blocked_reason": self.blocked_reason,
+            "replay_control_operations": list(self.replay_control_operations),
+            "planned_phases": [phase.value for phase in self.planned_phases],
+            "readiness": self.readiness.as_dict(),
+            "fallback_options": [option.value for option in self.fallback_options],
+            "tenant_filters": self.tenant_filters,
+            "retrieval_allowed": self.retrieval_allowed,
+            "signed_url_allowed": self.signed_url_allowed,
+            "recording_allowed": self.recording_allowed,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "model_context_allowed": self.model_context_allowed,
+            "post_game_only": self.post_game_only,
+            "server_side_only": self.server_side_only,
+            "selected_window_only": self.selected_window_only,
+            "full_game_rendering_allowed": self.full_game_rendering_allowed,
+            "live_client_control_allowed": self.live_client_control_allowed,
+            "native_capture_required": self.native_capture_required,
+            "user_local_recording_required": self.user_local_recording_required,
+            "local_path_exposed": self.local_path_exposed,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class RenderLeasePreview:
     render_job_id: str
     accepted: bool
@@ -1087,6 +1161,157 @@ def evaluate_replay_control_readiness(
         blocked_reason=blocked_reason,
         fallback_options=() if ready else _render_fallback_options(),
         patch_client_compatibility=compatibility,
+    )
+
+
+def plan_selected_window_replay_launch_control(
+    *,
+    scope: TenantScope,
+    source_tenant_id: str,
+    source_user_id: str,
+    source_session_id: str,
+    source_session_state: str,
+    render_job_id: str,
+    lease_id: str,
+    replay_asset_id: str,
+    review_window_id: str,
+    target_participant_puuid: str,
+    input_replay_object_ref: str,
+    output_recording_ref: str,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: RenderWorkerCapabilities,
+    recording_path_ref: str,
+    recording_path_writable: bool,
+    current_status: str = "leased",
+    source_deleted: bool = False,
+    requested_review_scope: str = "selected_window",
+    full_game_rendering_requested: bool = False,
+    multi_window_bundle_requested: bool = False,
+) -> RenderSelectedWindowControlPlan:
+    _require_post_game(source_session_state, blocked_resource="selected_window_replay_control")
+    _require_same_scope(
+        scope,
+        source_tenant_id=source_tenant_id,
+        source_user_id=source_user_id,
+        blocked_resource="selected_window_replay_control.source_session_id",
+    )
+    _assert_known_render_job_status(current_status)
+    if current_status != "leased":
+        raise RenderStatusContractError(
+            error_code="render_job_not_leased",
+            reason="selected-window replay control requires an active render worker lease",
+            blocked_resource="replay_render_jobs.status",
+        )
+    _require_selected_window_request(
+        requested_review_scope=requested_review_scope,
+        full_game_rendering_requested=full_game_rendering_requested,
+        multi_window_bundle_requested=multi_window_bundle_requested,
+    )
+    _require_selected_window_bounds(
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+    )
+    source_session_id = _require_non_empty(source_session_id, field_name="source_session_id")
+    render_job_id = _portable_ref(render_job_id, field_name="render_job_id")
+    lease_id = _portable_ref(lease_id, field_name="lease_id")
+    replay_asset_id = _portable_ref(replay_asset_id, field_name="replay_asset_id")
+    review_window_id = _portable_ref(review_window_id, field_name="review_window_id")
+    target_participant_puuid = _require_non_empty(
+        target_participant_puuid,
+        field_name="target_participant_puuid",
+    )
+    input_replay_object_ref = _portable_ref(
+        input_replay_object_ref,
+        field_name="input_replay_object_ref",
+    )
+    output_recording_ref = _portable_ref(
+        output_recording_ref,
+        field_name="output_recording_ref",
+    )
+
+    readiness = evaluate_replay_control_readiness(
+        scope=scope,
+        source_tenant_id=source_tenant_id,
+        source_user_id=source_user_id,
+        source_session_id=source_session_id,
+        source_session_state=source_session_state,
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        capabilities=capabilities,
+        recording_path_ref=recording_path_ref,
+        recording_path_writable=recording_path_writable,
+        source_deleted=source_deleted,
+    )
+    if not readiness.ready:
+        return RenderSelectedWindowControlPlan(
+            render_job_id=render_job_id,
+            lease_id=lease_id,
+            source_session_id=source_session_id,
+            replay_asset_id=replay_asset_id,
+            review_window_id=review_window_id,
+            target_participant_puuid=target_participant_puuid,
+            input_replay_object_ref=input_replay_object_ref,
+            output_recording_ref=output_recording_ref,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            capture_duration_ms=selected_window_end_ms - selected_window_start_ms,
+            status=readiness.status,
+            blocked_reason=readiness.blocked_reason,
+            replay_control_operations=(),
+            planned_phases=(),
+            readiness=readiness,
+            fallback_options=readiness.fallback_options,
+            tenant_filters=scope.identity_filters(),
+            retrieval_allowed=not source_deleted,
+            signed_url_allowed=not source_deleted,
+            recording_allowed=False,
+            evidence_writes_allowed=False,
+            model_context_allowed=False,
+        )
+
+    return RenderSelectedWindowControlPlan(
+        render_job_id=render_job_id,
+        lease_id=lease_id,
+        source_session_id=source_session_id,
+        replay_asset_id=replay_asset_id,
+        review_window_id=review_window_id,
+        target_participant_puuid=target_participant_puuid,
+        input_replay_object_ref=input_replay_object_ref,
+        output_recording_ref=output_recording_ref,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        capture_duration_ms=selected_window_end_ms - selected_window_start_ms,
+        status="selected_window_control_planned",
+        blocked_reason=None,
+        replay_control_operations=(
+            "fetch_replay_object",
+            "launch_rofl_replay",
+            "wait_for_replay_api_ready",
+            "seek_selected_window_start",
+            "set_target_participant_camera",
+            "record_selected_window",
+            "stop_recording_at_window_end",
+        ),
+        planned_phases=(
+            RenderLeasePhase.FETCHING_REPLAY,
+            RenderLeasePhase.ENVIRONMENT_PREPARING,
+            RenderLeasePhase.CLIENT_LAUNCHING,
+            RenderLeasePhase.REPLAY_LOADING,
+            RenderLeasePhase.REPLAY_API_READY,
+            RenderLeasePhase.SEEKING_WINDOW,
+            RenderLeasePhase.RECORDING_WINDOW,
+        ),
+        readiness=readiness,
+        fallback_options=(),
+        tenant_filters=scope.identity_filters(),
+        retrieval_allowed=True,
+        signed_url_allowed=True,
+        recording_allowed=True,
+        evidence_writes_allowed=False,
+        model_context_allowed=False,
     )
 
 

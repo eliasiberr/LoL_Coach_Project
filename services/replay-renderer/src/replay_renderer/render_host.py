@@ -151,6 +151,27 @@ class RenderHeartbeatEvent(BaseModel):
     lease_expires_at: datetime
 
 
+class SelectedWindowRenderControlPlan(BaseModel):
+    job_id: str
+    lease_id: str
+    replay_input_ref: str
+    output_recording_ref: str
+    target_participant_puuid: str
+    selected_window_start_ms: int
+    selected_window_end_ms: int
+    capture_duration_ms: int
+    replay_control_operations: tuple[str, ...]
+    phases: tuple[RenderPhase, ...]
+    selected_window_only: bool = True
+    server_side_only: bool = True
+    full_game_rendering_allowed: bool = False
+    live_client_control_allowed: bool = False
+    native_capture_required: bool = False
+    user_local_recording_required: bool = False
+    local_path_exposed: bool = False
+    secrets_exposed: bool = False
+
+
 class RedactedDiagnosticLog(BaseModel):
     event_name: str
     phase: RenderPhase
@@ -323,6 +344,52 @@ def build_heartbeat_event(
     )
 
 
+def build_selected_window_render_control_plan(
+    *,
+    job_id: str,
+    lease_id: str,
+    replay_input_ref: str,
+    output_recording_ref: str,
+    target_participant_puuid: str,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+) -> SelectedWindowRenderControlPlan:
+    if selected_window_start_ms < 0 or selected_window_end_ms <= selected_window_start_ms:
+        raise ValueError("selected render window must have positive duration")
+    portable_replay_ref = _portable_ref(replay_input_ref, field_name="replay_input_ref")
+    portable_output_ref = _portable_ref(output_recording_ref, field_name="output_recording_ref")
+    target_ref = _portable_ref(target_participant_puuid, field_name="target_participant_puuid")
+
+    return SelectedWindowRenderControlPlan(
+        job_id=_portable_ref(job_id, field_name="job_id"),
+        lease_id=_portable_ref(lease_id, field_name="lease_id"),
+        replay_input_ref=portable_replay_ref,
+        output_recording_ref=portable_output_ref,
+        target_participant_puuid=target_ref,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        capture_duration_ms=selected_window_end_ms - selected_window_start_ms,
+        replay_control_operations=(
+            "fetch_replay_object",
+            "launch_rofl_replay",
+            "wait_for_replay_api_ready",
+            "seek_selected_window_start",
+            "set_target_participant_camera",
+            "record_selected_window",
+            "stop_recording_at_window_end",
+        ),
+        phases=(
+            RenderPhase.FETCHING_REPLAY,
+            RenderPhase.ENVIRONMENT_PREPARING,
+            RenderPhase.CLIENT_LAUNCHING,
+            RenderPhase.REPLAY_LOADING,
+            RenderPhase.REPLAY_API_READY,
+            RenderPhase.SEEKING_WINDOW,
+            RenderPhase.RECORDING_WINDOW,
+        ),
+    )
+
+
 def build_redacted_diagnostic_log(
     *,
     event_name: str,
@@ -412,3 +479,17 @@ def _redact_log_value(value: str) -> str:
     for pattern in FORBIDDEN_LOG_PATTERNS:
         redacted_value = pattern.sub("[redacted]", redacted_value)
     return redacted_value
+
+
+def _portable_ref(value: str, *, field_name: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise ValueError(f"{field_name} is required")
+    if (
+        normalized.startswith("/")
+        or normalized.startswith("\\")
+        or "://" in normalized
+        or "\\" in normalized
+    ):
+        raise ValueError(f"{field_name} must be a portable reference")
+    return normalized

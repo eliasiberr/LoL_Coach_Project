@@ -439,3 +439,119 @@ def test_l3b_replay_control_readiness_api_blocks_unready_worker_preflight__T_L3B
         raise AssertionError("cross-tenant readiness requests must be rejected")
     if cross_tenant_response.json()["detail"]["error_code"] != "cross_tenant_access_blocked":
         raise AssertionError("cross-tenant readiness rejection must use tenant isolation")
+
+
+def test_l3b_selected_window_replay_control_api_is_server_side_only__T_L3B_IT_026() -> None:
+    client = TestClient(app)
+    headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}
+    worker = {
+        "worker_id_ref": "mock-worker-ref",
+        "environment_family": "mock_replay_control",
+        "supported_client_versions": ["current_patch"],
+        "supported_profiles": ["current_patch_720p30"],
+        "max_concurrency": 1,
+        "health": "ready",
+        "replay_control_enabled": True,
+        "replay_api_reachable": True,
+        "replay_api_schema_compatible": True,
+    }
+    request = {
+        "source_tenant_id": "tenant-a",
+        "source_user_id": "user-a",
+        "source_session_id": "source-session-1",
+        "source_session_state": "processing",
+        "render_job_id": "render-job-1",
+        "lease_id": "render-lease-1",
+        "replay_asset_id": "replay-asset-1",
+        "review_window_id": "review-window-1",
+        "target_participant_puuid": "subject-puuid",
+        "input_replay_object_ref": "private-replay-object-ref",
+        "output_recording_ref": "private-selected-window-output-ref",
+        "selected_window_start_ms": 120000,
+        "selected_window_end_ms": 150000,
+        "required_client_version": "current_patch",
+        "render_profile_id": "current_patch_720p30",
+        "capabilities": worker,
+        "recording_path_ref": "worker-scratch-review-folder",
+        "recording_path_writable": True,
+        "current_status": "leased",
+    }
+
+    response = client.post(
+        "/vod-replay/render-control/selected-window-preview",
+        headers=headers,
+        json=request,
+    )
+    full_game_response = client.post(
+        "/vod-replay/render-control/selected-window-preview",
+        headers=headers,
+        json={**request, "full_game_rendering_requested": True},
+    )
+    unleased_response = client.post(
+        "/vod-replay/render-control/selected-window-preview",
+        headers=headers,
+        json={**request, "current_status": "queued"},
+    )
+    deleted_response = client.post(
+        "/vod-replay/render-control/selected-window-preview",
+        headers=headers,
+        json={**request, "source_deleted": True},
+    )
+
+    if response.status_code != 202:
+        raise AssertionError(f"expected selected-window control 202, got {response.status_code}")
+    payload = response.json()
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("selected-window control endpoint must remain tenant scoped")
+    if payload["status"] != "selected_window_control_planned":
+        raise AssertionError("ready leased render job should plan selected-window control")
+    if payload["capture_duration_ms"] != 30000:
+        raise AssertionError("capture duration must match the selected review window")
+    if payload["replay_control_operations"] != [
+        "fetch_replay_object",
+        "launch_rofl_replay",
+        "wait_for_replay_api_ready",
+        "seek_selected_window_start",
+        "set_target_participant_camera",
+        "record_selected_window",
+        "stop_recording_at_window_end",
+    ]:
+        raise AssertionError("control endpoint must expose selected-window render operations")
+    if payload["planned_phases"] != [
+        "fetching_replay",
+        "environment_preparing",
+        "client_launching",
+        "replay_loading",
+        "replay_api_ready",
+        "seeking_window",
+        "recording_window",
+    ]:
+        raise AssertionError("control endpoint must expose canonical render phases")
+    if not payload["server_side_only"] or not payload["selected_window_only"]:
+        raise AssertionError("render control must stay server-side and selected-window only")
+    if payload["full_game_rendering_allowed"] or payload["live_client_control_allowed"]:
+        raise AssertionError("render control must not expose full-game or live-client control")
+    if payload["native_capture_required"] or payload["user_local_recording_required"]:
+        raise AssertionError("render control must not require native capture or user recording")
+    if payload["local_path_exposed"] or payload["secrets_exposed"]:
+        raise AssertionError("render control must not expose local paths or secrets")
+    if payload["evidence_writes_allowed"] or payload["model_context_allowed"]:
+        raise AssertionError("control planning must not publish evidence or model context")
+    if payload["forbidden_surfaces_enabled"]:
+        raise AssertionError("control endpoint must not enable future-layer surfaces")
+
+    if full_game_response.status_code != 409:
+        raise AssertionError("full-game control requests must be rejected")
+    if full_game_response.json()["detail"]["error_code"] != "full_game_rendering_blocked":
+        raise AssertionError("full-game rejection must expose the canonical error code")
+    if unleased_response.status_code != 409:
+        raise AssertionError("selected-window control requires a leased render job")
+    if unleased_response.json()["detail"]["error_code"] != "render_job_not_leased":
+        raise AssertionError("unleased rejection must expose the canonical error code")
+    if deleted_response.status_code != 202:
+        raise AssertionError("deleted source should return a blocked control preview")
+    deleted_payload = deleted_response.json()
+    if deleted_payload["status"] != "source_deleted" or deleted_payload["recording_allowed"]:
+        raise AssertionError("deleted source must block selected-window recording")
+    if deleted_payload["retrieval_allowed"] or deleted_payload["signed_url_allowed"]:
+        raise AssertionError("deleted source must disable replay retrieval and signed URLs")

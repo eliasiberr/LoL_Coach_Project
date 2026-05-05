@@ -14,6 +14,7 @@ from app.render_status import (
     evaluate_replay_control_readiness,
     plan_render_worker_pool_environment,
     plan_replay_render_job_orchestration,
+    plan_selected_window_replay_launch_control,
     preview_render_queue_admission,
     preview_render_worker_lease,
     private_beta_render_notice,
@@ -318,6 +319,32 @@ class ReplayControlReadinessRequest(BaseModel):
     recording_path_ref: str = Field(min_length=1, max_length=128)
     recording_path_writable: bool
     source_deleted: bool = False
+
+
+class SelectedWindowReplayControlRequest(BaseModel):
+    source_tenant_id: str = Field(min_length=1, max_length=128)
+    source_user_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    render_job_id: str = Field(min_length=1, max_length=128)
+    lease_id: str = Field(min_length=1, max_length=128)
+    replay_asset_id: str = Field(min_length=1, max_length=128)
+    review_window_id: str = Field(min_length=1, max_length=128)
+    target_participant_puuid: str = Field(min_length=1, max_length=128)
+    input_replay_object_ref: str = Field(min_length=1, max_length=128)
+    output_recording_ref: str = Field(min_length=1, max_length=128)
+    selected_window_start_ms: int = Field(ge=0)
+    selected_window_end_ms: int = Field(gt=0)
+    required_client_version: str = Field(min_length=1, max_length=128)
+    render_profile_id: str = Field(min_length=1, max_length=128)
+    capabilities: RenderWorkerCapabilitiesRequest
+    recording_path_ref: str = Field(min_length=1, max_length=128)
+    recording_path_writable: bool
+    current_status: str = Field(default="leased", min_length=1, max_length=64)
+    source_deleted: bool = False
+    requested_review_scope: str = Field(default="selected_window", min_length=1, max_length=48)
+    full_game_rendering_requested: bool = False
+    multi_window_bundle_requested: bool = False
 
 
 app = FastAPI(
@@ -1424,6 +1451,69 @@ def preview_vod_replay_control_readiness(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **readiness.as_dict(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-control/selected-window-preview",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def preview_vod_replay_selected_window_control(
+    request: SelectedWindowReplayControlRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        capabilities = register_render_worker_capabilities(
+            worker_id_ref=request.capabilities.worker_id_ref,
+            environment_family=request.capabilities.environment_family,
+            supported_client_versions=tuple(request.capabilities.supported_client_versions),
+            supported_profiles=tuple(request.capabilities.supported_profiles),
+            max_concurrency=request.capabilities.max_concurrency,
+            health=request.capabilities.health,
+            replay_control_enabled=request.capabilities.replay_control_enabled,
+            replay_api_reachable=request.capabilities.replay_api_reachable,
+            replay_api_schema_compatible=request.capabilities.replay_api_schema_compatible,
+        )
+        plan = plan_selected_window_replay_launch_control(
+            scope=scope,
+            source_tenant_id=request.source_tenant_id,
+            source_user_id=request.source_user_id,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            render_job_id=request.render_job_id,
+            lease_id=request.lease_id,
+            replay_asset_id=request.replay_asset_id,
+            review_window_id=request.review_window_id,
+            target_participant_puuid=request.target_participant_puuid,
+            input_replay_object_ref=request.input_replay_object_ref,
+            output_recording_ref=request.output_recording_ref,
+            selected_window_start_ms=request.selected_window_start_ms,
+            selected_window_end_ms=request.selected_window_end_ms,
+            required_client_version=request.required_client_version,
+            render_profile_id=request.render_profile_id,
+            capabilities=capabilities,
+            recording_path_ref=request.recording_path_ref,
+            recording_path_writable=request.recording_path_writable,
+            current_status=request.current_status,
+            source_deleted=request.source_deleted,
+            requested_review_scope=request.requested_review_scope,
+            full_game_rendering_requested=request.full_game_rendering_requested,
+            multi_window_bundle_requested=request.multi_window_bundle_requested,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "selected_window_replay_control_previewed",
+        "layer": "L3B",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **plan.as_dict(),
         "forbidden_surfaces_enabled": [],
     }
 

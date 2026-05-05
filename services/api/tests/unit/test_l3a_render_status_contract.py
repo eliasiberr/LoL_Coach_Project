@@ -19,6 +19,7 @@ from app.render_status import (
     evaluate_replay_control_readiness,
     plan_render_worker_pool_environment,
     plan_replay_render_job_orchestration,
+    plan_selected_window_replay_launch_control,
     preview_render_queue_admission,
     preview_render_worker_lease,
     private_beta_render_notice,
@@ -712,6 +713,164 @@ def test_replay_control_readiness_blocks_active_cross_tenant_deleted_sources__T_
     expect_equal(deleted.blocked_reason, "source_deleted")
     expect_false(deleted.lease_preview_allowed, "deleted sources must not accept leases")
     expect_false(deleted.evidence_writes_allowed, "deleted sources must not write evidence")
+
+
+@pytest.mark.layer_3b
+def test_selected_window_replay_control_plans_server_side_rofl_launch__T_L3B_IT_026() -> None:
+    plan = plan_selected_window_replay_launch_control(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        render_job_id="render-job-1",
+        lease_id="render-lease-1",
+        replay_asset_id="replay-asset-1",
+        review_window_id="review-window-1",
+        target_participant_puuid="subject-puuid",
+        input_replay_object_ref="private-replay-object-ref",
+        output_recording_ref="private-selected-window-output-ref",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        recording_path_ref="worker-scratch-review-folder",
+        recording_path_writable=True,
+    )
+    payload = plan.as_dict()
+
+    expect_equal(plan.status, "selected_window_control_planned")
+    expect_equal(plan.capture_duration_ms, 30_000)
+    expect_equal(
+        payload["replay_control_operations"],
+        [
+            "fetch_replay_object",
+            "launch_rofl_replay",
+            "wait_for_replay_api_ready",
+            "seek_selected_window_start",
+            "set_target_participant_camera",
+            "record_selected_window",
+            "stop_recording_at_window_end",
+        ],
+    )
+    expect_equal(
+        payload["planned_phases"],
+        [
+            "fetching_replay",
+            "environment_preparing",
+            "client_launching",
+            "replay_loading",
+            "replay_api_ready",
+            "seeking_window",
+            "recording_window",
+        ],
+    )
+    expect_true(plan.readiness.ready, "selected-window control requires ready Replay API")
+    expect_true(plan.recording_allowed, "ready selected-window control should allow recording")
+    expect_true(plan.retrieval_allowed, "server-side worker may fetch the private replay object")
+    expect_true(plan.signed_url_allowed, "worker may receive a private signed URL server-side")
+    expect_true(plan.server_side_only, ".rofl launch must stay server-side")
+    expect_true(plan.selected_window_only, "control must stay selected-window only")
+    expect_false(plan.full_game_rendering_allowed, "full-game control must remain unavailable")
+    expect_false(plan.live_client_control_allowed, "control must never target live clients")
+    expect_false(
+        plan.native_capture_required,
+        "web replay rendering must not require native capture",
+    )
+    expect_false(
+        plan.user_local_recording_required,
+        "users must not be asked to record the replay manually",
+    )
+    expect_false(plan.local_path_exposed, "selected-window control must not expose host paths")
+    expect_false(plan.evidence_writes_allowed, "control planning must not publish VOD evidence")
+    expect_false(plan.model_context_allowed, "control planning must not assemble model context")
+    expect_false(plan.billing_decision_allowed, "workers must not decide billing")
+    expect_false(plan.secrets_exposed, "control plan must not expose secrets")
+
+
+@pytest.mark.layer_3b
+def test_selected_window_replay_control_blocks_unready_full_game_deleted_inputs__T_L3B_IT_026() -> (
+    None
+):
+    scope = require_tenant_scope("tenant-a", "user-a")
+    unready = plan_selected_window_replay_launch_control(
+        scope=scope,
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        render_job_id="render-job-1",
+        lease_id="render-lease-1",
+        replay_asset_id="replay-asset-1",
+        review_window_id="review-window-1",
+        target_participant_puuid="subject-puuid",
+        input_replay_object_ref="private-replay-object-ref",
+        output_recording_ref="private-selected-window-output-ref",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        recording_path_ref="worker-scratch-review-folder",
+        recording_path_writable=False,
+    )
+    deleted = plan_selected_window_replay_launch_control(
+        scope=scope,
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="published",
+        render_job_id="render-job-1",
+        lease_id="render-lease-1",
+        replay_asset_id="replay-asset-1",
+        review_window_id="review-window-1",
+        target_participant_puuid="subject-puuid",
+        input_replay_object_ref="private-replay-object-ref",
+        output_recording_ref="private-selected-window-output-ref",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        recording_path_ref="worker-scratch-review-folder",
+        recording_path_writable=True,
+        source_deleted=True,
+    )
+
+    expect_equal(unready.status, "worker_preflight_blocked")
+    expect_equal(unready.blocked_reason, "recording_path_not_writable")
+    expect_false(unready.recording_allowed, "unready workers must not record")
+    expect_equal(unready.replay_control_operations, ())
+    expect_equal(deleted.status, "source_deleted")
+    expect_false(deleted.retrieval_allowed, "deleted sources must disable replay retrieval")
+    expect_false(deleted.signed_url_allowed, "deleted sources must disable signed URLs")
+    expect_false(deleted.recording_allowed, "deleted sources must not record")
+
+    with pytest.raises(RenderStatusContractError) as full_game:
+        plan_selected_window_replay_launch_control(
+            scope=scope,
+            source_tenant_id="tenant-a",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="processing",
+            render_job_id="render-job-1",
+            lease_id="render-lease-1",
+            replay_asset_id="replay-asset-1",
+            review_window_id="review-window-1",
+            target_participant_puuid="subject-puuid",
+            input_replay_object_ref="private-replay-object-ref",
+            output_recording_ref="private-selected-window-output-ref",
+            selected_window_start_ms=120_000,
+            selected_window_end_ms=150_000,
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=compatible_capabilities(),
+            recording_path_ref="worker-scratch-review-folder",
+            recording_path_writable=True,
+            full_game_rendering_requested=True,
+        )
+    expect_equal(full_game.value.error_code, "full_game_rendering_blocked")
 
 
 def test_non_portable_worker_bindings_are_rejected__T_L3A_CT_017() -> None:

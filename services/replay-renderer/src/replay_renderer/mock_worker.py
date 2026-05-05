@@ -15,10 +15,12 @@ from replay_renderer.render_host import (
     RenderPhase,
     RenderQueueAgeMetric,
     RenderSuccessRateMetric,
+    SelectedWindowRenderControlPlan,
     build_heartbeat_event,
     build_redacted_diagnostic_log,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
+    build_selected_window_render_control_plan,
     default_render_host_capabilities,
     preview_lease,
 )
@@ -81,6 +83,27 @@ def render_host_heartbeat(
         lease_id=lease_id,
         phase=phase,
         worker_id_ref="mock-worker-ref",
+    )
+
+
+@app.get("/render-host/selected-window-control-preview")
+def render_host_selected_window_control_preview(
+    job_id: str = "job-preview",
+    lease_id: str = "lease:job-preview:mock_replay_control",
+    replay_input_ref: str = "private-replay-object-ref",
+    output_recording_ref: str = "private-selected-window-output-ref",
+    target_participant_puuid: str = "subject-puuid",
+    selected_window_start_ms: int = 120000,
+    selected_window_end_ms: int = 150000,
+) -> SelectedWindowRenderControlPlan:
+    return build_selected_window_render_control_plan(
+        job_id=job_id,
+        lease_id=lease_id,
+        replay_input_ref=replay_input_ref,
+        output_recording_ref=output_recording_ref,
+        target_participant_puuid=target_participant_puuid,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
     )
 
 

@@ -16,6 +16,7 @@ from replay_renderer.render_host import (
     build_redacted_diagnostic_log,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
+    build_selected_window_render_control_plan,
     default_render_host_capabilities,
     preview_lease,
 )
@@ -187,6 +188,79 @@ def test_render_host_contract_endpoints__T_L3B_IT_024_T_L3B_UX_027() -> None:
         raise AssertionError("heartbeat must emit canonical phase values")
     if heartbeat["worker_id_ref"] != "mock-worker-ref":
         raise AssertionError("heartbeat must use a worker reference, not a secret")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_selected_window_control_plan_launches_rofl_server_side__T_L3B_IT_026() -> None:
+    plan = build_selected_window_render_control_plan(
+        job_id="job-preview",
+        lease_id="lease:job-preview:mock_replay_control",
+        replay_input_ref="private-replay-object-ref",
+        output_recording_ref="private-selected-window-output-ref",
+        target_participant_puuid="subject-puuid",
+        selected_window_start_ms=120000,
+        selected_window_end_ms=150000,
+    )
+
+    if plan.capture_duration_ms != 30000:
+        raise AssertionError("selected-window capture duration must be exact")
+    if plan.replay_control_operations != (
+        "fetch_replay_object",
+        "launch_rofl_replay",
+        "wait_for_replay_api_ready",
+        "seek_selected_window_start",
+        "set_target_participant_camera",
+        "record_selected_window",
+        "stop_recording_at_window_end",
+    ):
+        raise AssertionError("render worker must expose the selected-window control sequence")
+    if plan.phases != (
+        RenderPhase.FETCHING_REPLAY,
+        RenderPhase.ENVIRONMENT_PREPARING,
+        RenderPhase.CLIENT_LAUNCHING,
+        RenderPhase.REPLAY_LOADING,
+        RenderPhase.REPLAY_API_READY,
+        RenderPhase.SEEKING_WINDOW,
+        RenderPhase.RECORDING_WINDOW,
+    ):
+        raise AssertionError("render worker must emit canonical launch/control phases")
+    if not plan.server_side_only or not plan.selected_window_only:
+        raise AssertionError(".rofl launch must be server-side and selected-window only")
+    if plan.full_game_rendering_allowed or plan.live_client_control_allowed:
+        raise AssertionError("render worker must not expose full-game or live-client control")
+    if plan.native_capture_required or plan.user_local_recording_required:
+        raise AssertionError("render worker must not require native capture or user recording")
+    if plan.local_path_exposed or plan.secrets_exposed:
+        raise AssertionError("render worker control plan must not expose local paths or secrets")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_selected_window_control_endpoint__T_L3B_IT_026() -> None:
+    client = TestClient(app)
+    plan = client.get("/render-host/selected-window-control-preview").json()
+
+    if plan["capture_duration_ms"] != 30000:
+        raise AssertionError("mock endpoint should expose selected-window duration")
+    if "launch_rofl_replay" not in plan["replay_control_operations"]:
+        raise AssertionError("mock endpoint must include server-side .rofl launch")
+    if plan["phases"] != [
+        "fetching_replay",
+        "environment_preparing",
+        "client_launching",
+        "replay_loading",
+        "replay_api_ready",
+        "seeking_window",
+        "recording_window",
+    ]:
+        raise AssertionError("mock endpoint must expose canonical selected-window phases")
+    if plan["full_game_rendering_allowed"] or plan["live_client_control_allowed"]:
+        raise AssertionError("mock endpoint must not expose full-game or live-client control")
+    if plan["native_capture_required"] or plan["user_local_recording_required"]:
+        raise AssertionError("mock endpoint must not require native/user recording")
+    if plan["local_path_exposed"] or plan["secrets_exposed"]:
+        raise AssertionError("mock endpoint must not expose local paths or secrets")
 
 
 @pytest.mark.layer_3b
