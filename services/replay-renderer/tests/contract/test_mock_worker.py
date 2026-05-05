@@ -8,9 +8,11 @@ from replay_renderer.render_host import (
     SUPPORTED_REGIONAL_ROUTE,
     FallbackOption,
     RenderHostHealth,
+    RenderJobMetricSample,
     RenderPhase,
     ReplayControlOperation,
     build_redacted_diagnostic_log,
+    build_render_success_rate_metrics,
     default_render_host_capabilities,
     preview_lease,
 )
@@ -210,3 +212,80 @@ def test_render_diagnostics_redact_secret_material__T_L3A_CC_007_T_L3A_SEC_020()
         raise AssertionError("chat text must be redacted from render diagnostics")
     if "[redacted]" not in serialized:
         raise AssertionError("diagnostics should retain redaction markers")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_success_rate_groups_by_patch_and_environment__T_L0_CC_026_T_L3B_E2E_001() -> None:
+    metrics = build_render_success_rate_metrics(
+        (
+            RenderJobMetricSample(
+                job_id="job-1",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed",
+            ),
+            RenderJobMetricSample(
+                job_id="job-2",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="failed_final",
+            ),
+            RenderJobMetricSample(
+                job_id="job-3",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="rendering",
+            ),
+            RenderJobMetricSample(
+                job_id="job-4",
+                patch_line="next_patch",
+                client_version="next_patch",
+                environment_family="mock_replay_control",
+                status="needs_supported_environment",
+            ),
+        )
+    )
+
+    current_patch = next(metric for metric in metrics if metric.patch_line == "current_patch")
+    next_patch = next(metric for metric in metrics if metric.patch_line == "next_patch")
+
+    if current_patch.metric_name != "render_success_rate_by_patch_environment":
+        raise AssertionError("metric must be explicitly named for dashboard/CI collection")
+    if current_patch.client_version != "current_patch":
+        raise AssertionError("success-rate dimensions must include client version")
+    if current_patch.environment_family != "mock_replay_control":
+        raise AssertionError("success-rate dimensions must include render environment family")
+    if current_patch.total_terminal_jobs != 2:
+        raise AssertionError("active non-terminal jobs must not skew success-rate metrics")
+    if current_patch.successful_jobs != 1 or current_patch.failed_jobs != 1:
+        raise AssertionError("success and failure counts must be tracked separately")
+    if current_patch.success_rate != 0.5:
+        raise AssertionError(
+            "success rate should be successful terminal jobs divided by all terminals"
+        )
+    if next_patch.failed_jobs != 1 or next_patch.success_rate != 0.0:
+        raise AssertionError("unsupported patch outcomes must be visible in patch-specific metrics")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_success_rate_metric_endpoint__T_L0_CC_026() -> None:
+    client = TestClient(app)
+    metrics = client.get("/render-host/metrics/render-success-rate").json()
+
+    if metrics[0]["metric_name"] != "render_success_rate_by_patch_environment":
+        raise AssertionError("metric endpoint must expose the canonical metric name")
+    if metrics[0]["patch_line"] != "current_patch":
+        raise AssertionError("metric endpoint must expose patch-line dimension")
+    if metrics[0]["client_version"] != "current_patch":
+        raise AssertionError("metric endpoint must expose client-version dimension")
+    if metrics[0]["environment_family"] != "mock_replay_control":
+        raise AssertionError("metric endpoint must expose environment-family dimension")
+    if metrics[0]["total_terminal_jobs"] != 2:
+        raise AssertionError("endpoint fixture should ignore active non-terminal jobs")
+    if metrics[0]["success_rate"] != 0.5:
+        raise AssertionError("endpoint fixture should report deterministic success rate")

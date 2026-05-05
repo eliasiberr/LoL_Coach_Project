@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from re import IGNORECASE, Pattern, compile
@@ -159,6 +159,45 @@ class RedactedDiagnosticLog(BaseModel):
     retention_policy: Literal["private_render_diagnostics"] = "private_render_diagnostics"
 
 
+RENDER_SUCCESS_STATES: tuple[str, ...] = ("completed",)
+RENDER_PARTIAL_STATES: tuple[str, ...] = ("completed_partial",)
+RENDER_FAILURE_STATES: tuple[str, ...] = (
+    "needs_supported_environment",
+    "needs_user_fallback_video",
+    "failed_final",
+    "cancelled",
+    "source_deleted",
+)
+RENDER_METRIC_TERMINAL_STATES: tuple[str, ...] = (
+    *RENDER_SUCCESS_STATES,
+    *RENDER_PARTIAL_STATES,
+    *RENDER_FAILURE_STATES,
+)
+
+
+class RenderJobMetricSample(BaseModel):
+    job_id: str
+    patch_line: str = Field(min_length=1)
+    client_version: str = Field(min_length=1)
+    environment_family: str = Field(min_length=1)
+    status: str = Field(min_length=1)
+    completed_at: datetime | None = None
+
+
+class RenderSuccessRateMetric(BaseModel):
+    metric_name: Literal["render_success_rate_by_patch_environment"] = (
+        "render_success_rate_by_patch_environment"
+    )
+    patch_line: str
+    client_version: str
+    environment_family: str
+    total_terminal_jobs: int
+    successful_jobs: int
+    partial_jobs: int
+    failed_jobs: int
+    success_rate: float
+
+
 FORBIDDEN_LOG_PATTERNS: tuple[Pattern[str], ...] = (
     compile(r"https?://[^\s]+", IGNORECASE),
     compile(r"riot[_-]?api[_-]?key\s*[:=]\s*[^\s]+", IGNORECASE),
@@ -290,6 +329,41 @@ def build_redacted_diagnostic_log(
         severity=severity,
         message=_redact_log_value(message),
         fields=redacted_fields,
+    )
+
+
+def build_render_success_rate_metrics(
+    samples: Iterable[RenderJobMetricSample],
+) -> tuple[RenderSuccessRateMetric, ...]:
+    grouped: dict[tuple[str, str, str], dict[str, int]] = {}
+    for sample in samples:
+        if sample.status not in RENDER_METRIC_TERMINAL_STATES:
+            continue
+        key = (sample.patch_line, sample.client_version, sample.environment_family)
+        counts = grouped.setdefault(
+            key,
+            {"total": 0, "successful": 0, "partial": 0, "failed": 0},
+        )
+        counts["total"] += 1
+        if sample.status in RENDER_SUCCESS_STATES:
+            counts["successful"] += 1
+        elif sample.status in RENDER_PARTIAL_STATES:
+            counts["partial"] += 1
+        else:
+            counts["failed"] += 1
+
+    return tuple(
+        RenderSuccessRateMetric(
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            total_terminal_jobs=counts["total"],
+            successful_jobs=counts["successful"],
+            partial_jobs=counts["partial"],
+            failed_jobs=counts["failed"],
+            success_rate=counts["successful"] / counts["total"],
+        )
+        for (patch_line, client_version, environment_family), counts in sorted(grouped.items())
     )
 
 

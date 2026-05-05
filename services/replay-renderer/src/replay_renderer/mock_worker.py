@@ -9,10 +9,13 @@ from replay_renderer.render_host import (
     RedactedDiagnosticLog,
     RenderHeartbeatEvent,
     RenderHostCapabilities,
+    RenderJobMetricSample,
     RenderLeasePreview,
     RenderPhase,
+    RenderSuccessRateMetric,
     build_heartbeat_event,
     build_redacted_diagnostic_log,
+    build_render_success_rate_metrics,
     default_render_host_capabilities,
     preview_lease,
 )
@@ -90,6 +93,35 @@ def render_host_diagnostic_log_preview() -> RedactedDiagnosticLog:
             "raw_url": "https://example.invalid/replay.rofl?token=secret",
             "worker_id_ref": "mock-worker-ref",
         },
+    )
+
+
+@app.get("/render-host/metrics/render-success-rate")
+def render_host_success_rate_metrics() -> tuple[RenderSuccessRateMetric, ...]:
+    return build_render_success_rate_metrics(
+        (
+            RenderJobMetricSample(
+                job_id="job-current-success",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed",
+            ),
+            RenderJobMetricSample(
+                job_id="job-current-failed",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="failed_final",
+            ),
+            RenderJobMetricSample(
+                job_id="job-ignored-active",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="rendering",
+            ),
+        )
     )
 
 
