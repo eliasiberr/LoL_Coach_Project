@@ -1,0 +1,554 @@
+"""Render status and worker-lease contract helpers for selected-window replay VOD."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from hashlib import sha256
+from typing import Final
+
+from app.active_match_lockout import (
+    ActiveMatchLockoutError,
+    assert_post_game_source_session,
+)
+from app.replay_contract import (
+    REPLAY_RENDER_JOB_STATES,
+    STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+    assert_state_transition,
+)
+from app.tenant import TenantScope
+
+DEFAULT_RENDER_LEASE_TTL_SECONDS: Final[int] = 120
+MAX_RENDER_LEASE_TTL_SECONDS: Final[int] = 120
+LEASEABLE_RENDER_JOB_STATES: Final[frozenset[str]] = frozenset({"queued"})
+PORTABLE_WORKER_BINDING_KIND: Final[str] = "portable_render_worker"
+
+
+class RenderWorkerHealth(StrEnum):
+    READY = "ready"
+    DEGRADED = "degraded"
+    UNAVAILABLE = "unavailable"
+
+
+class RenderLeasePhase(StrEnum):
+    WORKER_PREFLIGHT = "worker_preflight"
+    FETCHING_REPLAY = "fetching_replay"
+    ENVIRONMENT_PREPARING = "environment_preparing"
+    CLIENT_LAUNCHING = "client_launching"
+    REPLAY_LOADING = "replay_loading"
+    REPLAY_API_READY = "replay_api_ready"
+    SEEKING_WINDOW = "seeking_window"
+    RECORDING_WINDOW = "recording_window"
+    UPLOADING_RENDERED_ARTIFACT = "uploading_rendered_artifact"
+    VERIFYING_RENDERED_ARTIFACT = "verifying_rendered_artifact"
+
+
+class RenderFallbackOption(StrEnum):
+    TIMELINE_ONLY_REVIEW = "timeline_only_review"
+    MANUAL_VIDEO_UPLOAD = "manual_video_upload"
+    RETRY_COMPATIBLE_ENVIRONMENT = "retry_compatible_environment"
+
+
+class RenderLeaseState(StrEnum):
+    NOT_LEASED = "not_leased"
+    LEASED = "leased"
+    HEARTBEAT_RECEIVED = "heartbeat_received"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+
+
+class RenderStatusContractError(ValueError):
+    def __init__(
+        self,
+        *,
+        error_code: str,
+        reason: str,
+        blocked_resource: str,
+    ) -> None:
+        super().__init__(reason)
+        self.error_code = error_code
+        self.reason = reason
+        self.blocked_resource = blocked_resource
+
+    def as_error_detail(self) -> dict[str, str]:
+        return {
+            "error_code": self.error_code,
+            "reason": self.reason,
+            "blocked_resource": self.blocked_resource,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RenderWorkerCapabilities:
+    worker_id_ref: str
+    environment_family: str
+    supported_client_versions: tuple[str, ...]
+    supported_profiles: tuple[str, ...]
+    max_concurrency: int
+    health: RenderWorkerHealth
+    replay_control_enabled: bool
+    replay_api_reachable: bool
+    replay_api_schema_compatible: bool
+
+    @property
+    def preflight_ready(self) -> bool:
+        return (
+            self.replay_control_enabled
+            and self.replay_api_reachable
+            and self.replay_api_schema_compatible
+        )
+
+    def can_accept_lease_for(
+        self,
+        *,
+        required_client_version: str,
+        render_profile_id: str,
+    ) -> bool:
+        return (
+            self.health == RenderWorkerHealth.READY
+            and self.preflight_ready
+            and required_client_version in self.supported_client_versions
+            and render_profile_id in self.supported_profiles
+        )
+
+    def as_dict(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["health"] = self.health.value
+        payload["host_binding_kind"] = PORTABLE_WORKER_BINDING_KIND
+        payload["local_path_required"] = False
+        payload["secrets_exposed"] = False
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
+class RenderLeasePreview:
+    render_job_id: str
+    accepted: bool
+    lease_id: str | None
+    status: str
+    worker_lease_state: RenderLeaseState
+    expires_at: datetime | None
+    lease_ttl_seconds: int
+    blocked_reason: str | None
+    fallback_options: tuple[RenderFallbackOption, ...]
+    post_game_only: bool = True
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "render_job_id": self.render_job_id,
+            "accepted": self.accepted,
+            "lease_id": self.lease_id,
+            "status": self.status,
+            "worker_lease_state": self.worker_lease_state.value,
+            "expires_at": self.expires_at.isoformat() if self.expires_at is not None else None,
+            "lease_ttl_seconds": self.lease_ttl_seconds,
+            "blocked_reason": self.blocked_reason,
+            "fallback_options": [option.value for option in self.fallback_options],
+            "post_game_only": self.post_game_only,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RenderHeartbeatReceipt:
+    render_job_id: str
+    lease_id: str
+    phase: RenderLeasePhase
+    status: str
+    worker_lease_state: RenderLeaseState
+    emitted_at: datetime
+    lease_expires_at: datetime
+    post_game_only: bool = True
+    evidence_writes_allowed: bool = True
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "render_job_id": self.render_job_id,
+            "lease_id": self.lease_id,
+            "phase": self.phase.value,
+            "status": self.status,
+            "worker_lease_state": self.worker_lease_state.value,
+            "emitted_at": self.emitted_at.isoformat(),
+            "lease_expires_at": self.lease_expires_at.isoformat(),
+            "post_game_only": self.post_game_only,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RenderStatusSnapshot:
+    render_job_id: str
+    status: str
+    worker_lease_state: RenderLeaseState
+    retrieval_allowed: bool
+    signed_url_allowed: bool
+    evidence_writes_allowed: bool
+    model_context_allowed: bool
+    source_deleted_at: datetime | None
+    lease_expires_at: datetime | None
+    phase_heartbeat_at: datetime | None
+    post_game_only: bool = True
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "render_job_id": self.render_job_id,
+            "status": self.status,
+            "worker_lease_state": self.worker_lease_state.value,
+            "retrieval_allowed": self.retrieval_allowed,
+            "signed_url_allowed": self.signed_url_allowed,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "model_context_allowed": self.model_context_allowed,
+            "source_deleted_at": (
+                self.source_deleted_at.isoformat() if self.source_deleted_at is not None else None
+            ),
+            "lease_expires_at": (
+                self.lease_expires_at.isoformat() if self.lease_expires_at is not None else None
+            ),
+            "phase_heartbeat_at": (
+                self.phase_heartbeat_at.isoformat() if self.phase_heartbeat_at is not None else None
+            ),
+            "post_game_only": self.post_game_only,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+def register_render_worker_capabilities(
+    *,
+    worker_id_ref: str,
+    environment_family: str,
+    supported_client_versions: tuple[str, ...],
+    supported_profiles: tuple[str, ...],
+    max_concurrency: int,
+    health: RenderWorkerHealth,
+    replay_control_enabled: bool,
+    replay_api_reachable: bool,
+    replay_api_schema_compatible: bool,
+) -> RenderWorkerCapabilities:
+    return RenderWorkerCapabilities(
+        worker_id_ref=_portable_ref(worker_id_ref, field_name="worker_id_ref"),
+        environment_family=_portable_ref(environment_family, field_name="environment_family"),
+        supported_client_versions=_non_empty_tuple(
+            supported_client_versions,
+            field_name="supported_client_versions",
+        ),
+        supported_profiles=_non_empty_tuple(supported_profiles, field_name="supported_profiles"),
+        max_concurrency=_positive_concurrency(max_concurrency),
+        health=health,
+        replay_control_enabled=replay_control_enabled,
+        replay_api_reachable=replay_api_reachable,
+        replay_api_schema_compatible=replay_api_schema_compatible,
+    )
+
+
+def preview_render_worker_lease(
+    *,
+    scope: TenantScope,
+    source_session_id: str,
+    source_session_state: str,
+    render_job_id: str,
+    current_status: str,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: RenderWorkerCapabilities,
+    source_deleted: bool = False,
+    now: datetime | None = None,
+    ttl_seconds: int = DEFAULT_RENDER_LEASE_TTL_SECONDS,
+) -> RenderLeasePreview:
+    _require_post_game(source_session_state, blocked_resource="render_worker_lease")
+    _require_non_empty(source_session_id, field_name="source_session_id")
+    _assert_known_render_job_status(current_status)
+    timestamp = now if now is not None else datetime.now(UTC)
+    capped_ttl_seconds = min(max(ttl_seconds, 1), MAX_RENDER_LEASE_TTL_SECONDS)
+
+    if source_deleted:
+        return _blocked_lease(
+            render_job_id=render_job_id,
+            status="source_deleted",
+            worker_lease_state=RenderLeaseState.CANCELLED,
+            blocked_reason="source_deleted",
+            lease_ttl_seconds=capped_ttl_seconds,
+        )
+
+    if current_status not in LEASEABLE_RENDER_JOB_STATES:
+        return _blocked_lease(
+            render_job_id=render_job_id,
+            status=current_status,
+            worker_lease_state=RenderLeaseState.NOT_LEASED,
+            blocked_reason="render_job_not_queued",
+            lease_ttl_seconds=capped_ttl_seconds,
+        )
+
+    if not capabilities.can_accept_lease_for(
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+    ):
+        return _blocked_lease(
+            render_job_id=render_job_id,
+            status="waiting_for_supported_environment",
+            worker_lease_state=RenderLeaseState.NOT_LEASED,
+            blocked_reason="render_environment_not_compatible_or_ready",
+            lease_ttl_seconds=capped_ttl_seconds,
+        )
+
+    transition = assert_state_transition(
+        STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+        current_status,
+        "leased",
+    )
+    lease_id = _stable_lease_id(
+        scope=scope,
+        source_session_id=source_session_id,
+        render_job_id=render_job_id,
+        worker_id_ref=capabilities.worker_id_ref,
+    )
+    return RenderLeasePreview(
+        render_job_id=render_job_id,
+        accepted=True,
+        lease_id=lease_id,
+        status=transition.to_state,
+        worker_lease_state=RenderLeaseState.LEASED,
+        expires_at=timestamp + timedelta(seconds=capped_ttl_seconds),
+        lease_ttl_seconds=capped_ttl_seconds,
+        blocked_reason=None,
+        fallback_options=(),
+    )
+
+
+def build_render_heartbeat_receipt(
+    *,
+    source_session_state: str,
+    render_job_id: str,
+    lease_id: str,
+    current_status: str,
+    phase: RenderLeasePhase,
+    source_deleted: bool = False,
+    now: datetime | None = None,
+    ttl_seconds: int = DEFAULT_RENDER_LEASE_TTL_SECONDS,
+) -> RenderHeartbeatReceipt:
+    _require_post_game(source_session_state, blocked_resource="render_worker_heartbeat")
+    _assert_known_render_job_status(current_status)
+    timestamp = now if now is not None else datetime.now(UTC)
+    capped_ttl_seconds = min(max(ttl_seconds, 1), MAX_RENDER_LEASE_TTL_SECONDS)
+
+    if source_deleted:
+        return RenderHeartbeatReceipt(
+            render_job_id=render_job_id,
+            lease_id=lease_id,
+            phase=phase,
+            status="source_deleted",
+            worker_lease_state=RenderLeaseState.CANCELLED,
+            emitted_at=timestamp,
+            lease_expires_at=timestamp,
+            evidence_writes_allowed=False,
+        )
+
+    next_status = _status_for_phase(phase)
+    if next_status != current_status:
+        assert_state_transition(
+            STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+            current_status,
+            next_status,
+        )
+
+    return RenderHeartbeatReceipt(
+        render_job_id=render_job_id,
+        lease_id=lease_id,
+        phase=phase,
+        status=next_status,
+        worker_lease_state=RenderLeaseState.HEARTBEAT_RECEIVED,
+        emitted_at=timestamp,
+        lease_expires_at=timestamp + timedelta(seconds=capped_ttl_seconds),
+    )
+
+
+def build_render_status_snapshot(
+    *,
+    render_job_id: str,
+    status: str,
+    source_deleted_at: datetime | None = None,
+    lease_expires_at: datetime | None = None,
+    phase_heartbeat_at: datetime | None = None,
+    now: datetime | None = None,
+) -> RenderStatusSnapshot:
+    _assert_known_render_job_status(status)
+    timestamp = now if now is not None else datetime.now(UTC)
+    source_deleted = source_deleted_at is not None or status == "source_deleted"
+    effective_status = "source_deleted" if source_deleted else status
+
+    return RenderStatusSnapshot(
+        render_job_id=render_job_id,
+        status=effective_status,
+        worker_lease_state=_lease_state_for_status(
+            status=effective_status,
+            lease_expires_at=lease_expires_at,
+            now=timestamp,
+        ),
+        retrieval_allowed=not source_deleted,
+        signed_url_allowed=not source_deleted,
+        evidence_writes_allowed=not source_deleted,
+        model_context_allowed=not source_deleted,
+        source_deleted_at=source_deleted_at,
+        lease_expires_at=lease_expires_at,
+        phase_heartbeat_at=phase_heartbeat_at,
+    )
+
+
+def _blocked_lease(
+    *,
+    render_job_id: str,
+    status: str,
+    worker_lease_state: RenderLeaseState,
+    blocked_reason: str,
+    lease_ttl_seconds: int,
+) -> RenderLeasePreview:
+    return RenderLeasePreview(
+        render_job_id=render_job_id,
+        accepted=False,
+        lease_id=None,
+        status=status,
+        worker_lease_state=worker_lease_state,
+        expires_at=None,
+        lease_ttl_seconds=lease_ttl_seconds,
+        blocked_reason=blocked_reason,
+        fallback_options=(
+            RenderFallbackOption.TIMELINE_ONLY_REVIEW,
+            RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
+            RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+        ),
+    )
+
+
+def _status_for_phase(phase: RenderLeasePhase) -> str:
+    if phase == RenderLeasePhase.WORKER_PREFLIGHT:
+        return "worker_preflight"
+    if phase in {
+        RenderLeasePhase.FETCHING_REPLAY,
+        RenderLeasePhase.ENVIRONMENT_PREPARING,
+        RenderLeasePhase.CLIENT_LAUNCHING,
+        RenderLeasePhase.REPLAY_LOADING,
+        RenderLeasePhase.REPLAY_API_READY,
+    }:
+        return "worker_preflight"
+    if phase in {RenderLeasePhase.SEEKING_WINDOW, RenderLeasePhase.RECORDING_WINDOW}:
+        return "rendering"
+    if phase == RenderLeasePhase.UPLOADING_RENDERED_ARTIFACT:
+        return "artifact_uploading"
+    return "artifact_verifying"
+
+
+def _lease_state_for_status(
+    *,
+    status: str,
+    lease_expires_at: datetime | None,
+    now: datetime,
+) -> RenderLeaseState:
+    if status == "source_deleted":
+        return RenderLeaseState.CANCELLED
+    if lease_expires_at is None:
+        return RenderLeaseState.NOT_LEASED
+    if lease_expires_at <= now:
+        return RenderLeaseState.EXPIRED
+    return RenderLeaseState.LEASED
+
+
+def _require_post_game(source_session_state: str, *, blocked_resource: str) -> None:
+    try:
+        assert_post_game_source_session(
+            source_session_state,
+            operation="vod_replay_analysis_scheduling",
+        )
+    except ActiveMatchLockoutError as exc:
+        raise RenderStatusContractError(
+            error_code=exc.violation.error_code,
+            reason=exc.violation.reason,
+            blocked_resource=blocked_resource,
+        ) from exc
+
+
+def _assert_known_render_job_status(status: str) -> None:
+    if status not in REPLAY_RENDER_JOB_STATES:
+        raise RenderStatusContractError(
+            error_code="invalid_render_job_status",
+            reason="render status must use the canonical replay_render_jobs state machine",
+            blocked_resource="replay_render_jobs.status",
+        )
+
+
+def _non_empty_tuple(values: tuple[str, ...], *, field_name: str) -> tuple[str, ...]:
+    normalized = tuple(_portable_ref(value, field_name=field_name) for value in values)
+    if not normalized:
+        raise RenderStatusContractError(
+            error_code="capability_value_required",
+            reason=f"{field_name} must include at least one portable value",
+            blocked_resource=field_name,
+        )
+    return normalized
+
+
+def _positive_concurrency(value: int) -> int:
+    if value < 1:
+        raise RenderStatusContractError(
+            error_code="invalid_worker_concurrency",
+            reason="render worker max_concurrency must be at least 1",
+            blocked_resource="max_concurrency",
+        )
+    return value
+
+
+def _portable_ref(value: str, *, field_name: str) -> str:
+    normalized = _require_non_empty(value, field_name=field_name)
+    if (
+        normalized.startswith("/")
+        or normalized.startswith("\\")
+        or "://" in normalized
+        or "\\" in normalized
+    ):
+        raise RenderStatusContractError(
+            error_code="non_portable_worker_binding",
+            reason=f"{field_name} must be a portable reference, not a host path or URL",
+            blocked_resource=field_name,
+        )
+    return normalized
+
+
+def _require_non_empty(value: str, *, field_name: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise RenderStatusContractError(
+            error_code="contract_value_required",
+            reason=f"{field_name} is required for render status contracts",
+            blocked_resource=field_name,
+        )
+    return normalized
+
+
+def _stable_lease_id(
+    *,
+    scope: TenantScope,
+    source_session_id: str,
+    render_job_id: str,
+    worker_id_ref: str,
+) -> str:
+    digest = sha256(
+        "|".join(
+            (
+                scope.tenant_id,
+                scope.user_id,
+                source_session_id,
+                render_job_id,
+                worker_id_ref,
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    return f"render-lease-{digest}"

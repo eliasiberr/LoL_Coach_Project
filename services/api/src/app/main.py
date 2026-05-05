@@ -1,8 +1,18 @@
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.render_status import (
+    RenderLeasePhase,
+    RenderStatusContractError,
+    RenderWorkerHealth,
+    build_render_heartbeat_receipt,
+    build_render_status_snapshot,
+    preview_render_worker_lease,
+    register_render_worker_capabilities,
+)
 from app.riot import (
     DerivedMatchCandidate,
     RiotApiError,
@@ -118,6 +128,46 @@ class VodReplayUploadIntentRequest(BaseModel):
     content_type: str = Field(min_length=1, max_length=160)
     byte_size: int = Field(gt=0)
     checksum_sha256: str = Field(min_length=64, max_length=64)
+
+
+class RenderWorkerCapabilitiesRequest(BaseModel):
+    worker_id_ref: str = Field(min_length=1, max_length=128)
+    environment_family: str = Field(min_length=1, max_length=128)
+    supported_client_versions: list[str] = Field(min_length=1, max_length=20)
+    supported_profiles: list[str] = Field(min_length=1, max_length=20)
+    max_concurrency: int = Field(ge=1, le=64)
+    health: RenderWorkerHealth
+    replay_control_enabled: bool
+    replay_api_reachable: bool
+    replay_api_schema_compatible: bool
+
+
+class RenderLeasePreviewRequest(BaseModel):
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    render_job_id: str = Field(min_length=1, max_length=128)
+    current_status: str = Field(min_length=1, max_length=64)
+    required_client_version: str = Field(min_length=1, max_length=128)
+    render_profile_id: str = Field(min_length=1, max_length=128)
+    capabilities: RenderWorkerCapabilitiesRequest
+    source_deleted: bool = False
+
+
+class RenderHeartbeatRequest(BaseModel):
+    source_session_state: str = Field(min_length=1, max_length=48)
+    render_job_id: str = Field(min_length=1, max_length=128)
+    lease_id: str = Field(min_length=1, max_length=128)
+    current_status: str = Field(min_length=1, max_length=64)
+    phase: RenderLeasePhase
+    source_deleted: bool = False
+
+
+class RenderStatusSnapshotRequest(BaseModel):
+    render_job_id: str = Field(min_length=1, max_length=128)
+    status: str = Field(min_length=1, max_length=64)
+    source_deleted_at: datetime | None = None
+    lease_expires_at: datetime | None = None
+    phase_heartbeat_at: datetime | None = None
 
 
 app = FastAPI(
@@ -836,6 +886,158 @@ def create_vod_replay_upload_intent(
         "user_id": scope.user_id,
         **intent.as_dict(),
         "private_bucket_policies": private_bucket_policy_values(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-worker-capabilities",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def create_render_worker_capabilities(
+    request: RenderWorkerCapabilitiesRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        capabilities = register_render_worker_capabilities(
+            worker_id_ref=request.worker_id_ref,
+            environment_family=request.environment_family,
+            supported_client_versions=tuple(request.supported_client_versions),
+            supported_profiles=tuple(request.supported_profiles),
+            max_concurrency=request.max_concurrency,
+            health=request.health,
+            replay_control_enabled=request.replay_control_enabled,
+            replay_api_reachable=request.replay_api_reachable,
+            replay_api_schema_compatible=request.replay_api_schema_compatible,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "capabilities_registered",
+        "layer": "L3A",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **capabilities.as_dict(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-leases/preview",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def preview_vod_replay_render_lease(
+    request: RenderLeasePreviewRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        capabilities = register_render_worker_capabilities(
+            worker_id_ref=request.capabilities.worker_id_ref,
+            environment_family=request.capabilities.environment_family,
+            supported_client_versions=tuple(request.capabilities.supported_client_versions),
+            supported_profiles=tuple(request.capabilities.supported_profiles),
+            max_concurrency=request.capabilities.max_concurrency,
+            health=request.capabilities.health,
+            replay_control_enabled=request.capabilities.replay_control_enabled,
+            replay_api_reachable=request.capabilities.replay_api_reachable,
+            replay_api_schema_compatible=request.capabilities.replay_api_schema_compatible,
+        )
+        lease = preview_render_worker_lease(
+            scope=scope,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            render_job_id=request.render_job_id,
+            current_status=request.current_status,
+            required_client_version=request.required_client_version,
+            render_profile_id=request.render_profile_id,
+            capabilities=capabilities,
+            source_deleted=request.source_deleted,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "render_lease_previewed",
+        "layer": "L3A",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **lease.as_dict(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-heartbeats",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def create_vod_replay_render_heartbeat(
+    request: RenderHeartbeatRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        heartbeat = build_render_heartbeat_receipt(
+            source_session_state=request.source_session_state,
+            render_job_id=request.render_job_id,
+            lease_id=request.lease_id,
+            current_status=request.current_status,
+            phase=request.phase,
+            source_deleted=request.source_deleted,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "render_heartbeat_recorded",
+        "layer": "L3A",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **heartbeat.as_dict(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-statuses",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def create_vod_replay_render_status_snapshot(
+    request: RenderStatusSnapshotRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        snapshot = build_render_status_snapshot(
+            render_job_id=request.render_job_id,
+            status=request.status,
+            source_deleted_at=request.source_deleted_at,
+            lease_expires_at=request.lease_expires_at,
+            phase_heartbeat_at=request.phase_heartbeat_at,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "render_status_recorded",
+        "layer": "L3A",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **snapshot.as_dict(),
         "forbidden_surfaces_enabled": [],
     }
 
