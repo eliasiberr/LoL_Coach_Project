@@ -195,6 +195,32 @@ test("T-L3A-SEC-028 VOD upload consent retention and sharing controls are explic
   }
 });
 
+test("T-L3A-SEC-029 VOD replay deletion disables derived retrieval surfaces first", async ({
+  page
+}) => {
+  await page.goto("/replay-upload");
+
+  const deletionControl = page.locator('[data-ui="deletion-propagation-control"]');
+  const consentControls = page.locator('[data-ui="vod-upload-consent-retention-controls"]');
+
+  await expect(consentControls).toHaveAttribute(
+    "data-deletion-propagation-mode",
+    "revoke_retrieval_urls_share_links_before_async_delete"
+  );
+  await expect(deletionControl).toContainText("immediately disables retrieval");
+  await expect(deletionControl).toContainText("signed URLs");
+  await expect(deletionControl).toContainText("share links");
+  await expect(deletionControl).toContainText("generated clips");
+  await expect(deletionControl).toContainText("citations");
+  await expect(deletionControl).toContainText("VOD-derived chunks");
+  await expect(deletionControl).toContainText("memory eligibility");
+  await expect(deletionControl).toContainText("before storage cleanup");
+
+  for (const copy of forbiddenFutureCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
+  }
+});
+
 test("T-L3A-UX-042 review-window selection stays to one tiny candidate-set window", async ({
   page
 }) => {

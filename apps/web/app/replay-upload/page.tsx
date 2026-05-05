@@ -394,7 +394,8 @@ export default function ReplayUploadPage() {
               <strong>Delete source first</strong>
               <span>
                 Source deletion immediately disables retrieval, signed URLs, share links,
-                citations, VOD-derived chunks, and memory eligibility before storage cleanup.
+                generated clips, citations, VOD-derived chunks, and memory eligibility
+                before storage cleanup.
               </span>
             </li>
             <li data-status="locked" data-ui="redacted-sharing-control">

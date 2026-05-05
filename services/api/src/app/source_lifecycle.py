@@ -27,7 +27,11 @@ class SourceObjectKind(StrEnum):
     COACHING_CLAIM = "coaching_claim"
     COACHING_FINDING = "coaching_finding"
     PLAYER_MATCH_REPORT = "player_match_report"
+    REPLAY_ASSET = "replay_asset"
+    REPLAY_RENDER_JOB = "replay_render_job"
     VOD_ASSET = "vod_asset"
+    VOD_ANALYSIS_JOB = "vod_analysis_job"
+    VOD_SEGMENT = "vod_segment"
     CLIP_ASSET = "clip_asset"
     LOCAL_LOG = "local_log"
     CHAT_CHUNK = "chat_chunk"
@@ -54,7 +58,11 @@ DELETION_PROPAGATION_OBJECT_KINDS = (
     SourceObjectKind.COACHING_CLAIM,
     SourceObjectKind.COACHING_FINDING,
     SourceObjectKind.PLAYER_MATCH_REPORT,
+    SourceObjectKind.REPLAY_ASSET,
+    SourceObjectKind.REPLAY_RENDER_JOB,
     SourceObjectKind.VOD_ASSET,
+    SourceObjectKind.VOD_ANALYSIS_JOB,
+    SourceObjectKind.VOD_SEGMENT,
     SourceObjectKind.CLIP_ASSET,
     SourceObjectKind.LOCAL_LOG,
     SourceObjectKind.CHAT_CHUNK,
@@ -63,6 +71,44 @@ DELETION_PROPAGATION_OBJECT_KINDS = (
     SourceObjectKind.SHARE_LINK,
     SourceObjectKind.MEMORY_OCCURRENCE,
     SourceObjectKind.STORAGE_OBJECT,
+    SourceObjectKind.MODEL_ATTEMPT_ARTIFACT,
+)
+
+VOD_REPLAY_DELETION_OBJECT_KINDS = (
+    SourceObjectKind.REPLAY_ASSET,
+    SourceObjectKind.REPLAY_RENDER_JOB,
+    SourceObjectKind.VOD_ASSET,
+    SourceObjectKind.VOD_ANALYSIS_JOB,
+    SourceObjectKind.VOD_SEGMENT,
+    SourceObjectKind.CLIP_ASSET,
+    SourceObjectKind.STORAGE_OBJECT,
+    SourceObjectKind.EVIDENCE_ITEM,
+    SourceObjectKind.COACHING_CLAIM,
+    SourceObjectKind.COACHING_FINDING,
+    SourceObjectKind.KNOWLEDGE_CHUNK,
+    SourceObjectKind.EMBEDDING,
+    SourceObjectKind.SHARE_LINK,
+    SourceObjectKind.MEMORY_OCCURRENCE,
+    SourceObjectKind.MODEL_ATTEMPT_ARTIFACT,
+)
+
+VOD_REPLAY_SIGNED_URL_OBJECT_KINDS = (
+    SourceObjectKind.REPLAY_ASSET,
+    SourceObjectKind.VOD_ASSET,
+    SourceObjectKind.VOD_SEGMENT,
+    SourceObjectKind.CLIP_ASSET,
+    SourceObjectKind.STORAGE_OBJECT,
+)
+
+VOD_REPLAY_EVIDENCE_OBJECT_KINDS = (
+    SourceObjectKind.EVIDENCE_ITEM,
+    SourceObjectKind.COACHING_CLAIM,
+    SourceObjectKind.COACHING_FINDING,
+)
+
+VOD_REPLAY_CHUNK_OBJECT_KINDS = (
+    SourceObjectKind.KNOWLEDGE_CHUNK,
+    SourceObjectKind.EMBEDDING,
     SourceObjectKind.MODEL_ATTEMPT_ARTIFACT,
 )
 
@@ -354,3 +400,89 @@ def build_source_retrieval_filters(
 
 def deletion_propagation_object_kind_values() -> tuple[str, ...]:
     return tuple(kind.value for kind in DELETION_PROPAGATION_OBJECT_KINDS)
+
+
+def vod_replay_deletion_object_kind_values() -> tuple[str, ...]:
+    return tuple(kind.value for kind in VOD_REPLAY_DELETION_OBJECT_KINDS)
+
+
+def build_vod_replay_deletion_summary(
+    disabled_records: Iterable[SourceObjectRecord],
+) -> dict[str, object]:
+    records = tuple(disabled_records)
+    relevant_records = tuple(
+        record for record in records if record.object_kind in VOD_REPLAY_DELETION_OBJECT_KINDS
+    )
+    relevant_kinds = {record.object_kind for record in relevant_records}
+    missing_kinds = tuple(
+        kind.value for kind in VOD_REPLAY_DELETION_OBJECT_KINDS if kind not in relevant_kinds
+    )
+
+    return {
+        "scope": "vod_replay",
+        "retrieval_disablement": "synchronous",
+        "async_hard_delete_pending": True,
+        "synchronous_revoke_completed": all(
+            _record_deletion_surfaces_disabled(record) for record in relevant_records
+        ),
+        "required_object_kinds": vod_replay_deletion_object_kind_values(),
+        "affected_object_kinds": tuple(kind.value for kind in sorted(relevant_kinds)),
+        "missing_object_kinds": missing_kinds,
+        "signed_urls_revoked": _surface_disabled(
+            relevant_records,
+            kinds=VOD_REPLAY_SIGNED_URL_OBJECT_KINDS,
+            flag_name="signed_url_allowed",
+        ),
+        "share_links_revoked": _surface_disabled(
+            relevant_records,
+            kinds=(SourceObjectKind.SHARE_LINK,),
+            flag_name="share_link_allowed",
+        ),
+        "vod_derived_evidence_disabled": _surface_disabled(
+            relevant_records,
+            kinds=VOD_REPLAY_EVIDENCE_OBJECT_KINDS,
+            flag_name="retrieval_allowed",
+        ),
+        "vod_derived_chunks_disabled": _surface_disabled(
+            relevant_records,
+            kinds=VOD_REPLAY_CHUNK_OBJECT_KINDS,
+            flag_name="retrieval_allowed",
+        ),
+        "vod_derived_memory_eligibility_disabled": _surface_disabled(
+            relevant_records,
+            kinds=(SourceObjectKind.MEMORY_OCCURRENCE,),
+            flag_name="memory_allowed",
+        ),
+        "model_context_disabled": _surface_disabled(
+            relevant_records,
+            kinds=VOD_REPLAY_DELETION_OBJECT_KINDS,
+            flag_name="model_context_allowed",
+        ),
+        "hard_delete_completed": False,
+    }
+
+
+def has_vod_replay_deletion_surface(records: Iterable[SourceObjectRecord]) -> bool:
+    return any(record.object_kind in VOD_REPLAY_DELETION_OBJECT_KINDS for record in records)
+
+
+def _record_deletion_surfaces_disabled(record: SourceObjectRecord) -> bool:
+    return (
+        not record.retrieval_allowed
+        and not record.signed_url_allowed
+        and not record.share_link_allowed
+        and not record.model_context_allowed
+        and not record.memory_allowed
+        and record.lifecycle_status == SourceLifecycleStatus.RETRIEVAL_DISABLED
+    )
+
+
+def _surface_disabled(
+    records: Iterable[SourceObjectRecord],
+    *,
+    kinds: Iterable[SourceObjectKind],
+    flag_name: str,
+) -> bool:
+    kind_set = set(kinds)
+    scoped_records = tuple(record for record in records if record.object_kind in kind_set)
+    return all(not bool(getattr(record, flag_name)) for record in scoped_records)

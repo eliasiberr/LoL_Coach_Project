@@ -46,7 +46,9 @@ from app.source_lifecycle import (
     SourceLineageEdge,
     SourceObjectKind,
     SourceObjectRecord,
+    build_vod_replay_deletion_summary,
     deletion_propagation_object_kind_values,
+    has_vod_replay_deletion_surface,
 )
 from app.storage_contract import (
     FallbackVideoReason,
@@ -68,6 +70,7 @@ class SourceDeletionObjectInput(BaseModel):
 
 class SourceDeletionRequest(BaseModel):
     source_object_id: str = Field(min_length=1)
+    source_object_kind: SourceObjectKind = SourceObjectKind.SOURCE_SESSION
     deletion_request_id: str = Field(min_length=1)
     descendants: list[SourceDeletionObjectInput] = Field(default_factory=lambda: [])
 
@@ -1288,7 +1291,7 @@ def request_source_deletion(
     registry.add_object(
         SourceObjectRecord(
             source_object_id=request.source_object_id,
-            object_kind=SourceObjectKind.SOURCE_SESSION,
+            object_kind=request.source_object_kind,
             tenant_id=scope.tenant_id,
             user_id=scope.user_id,
         )
@@ -1325,7 +1328,7 @@ def request_source_deletion(
 
     return {
         "status": "accepted",
-        "layer": "L0",
+        "layer": "L3A" if has_vod_replay_deletion_surface(disabled_records) else "L0",
         "post_game_only": True,
         "deletion_request_id": request.deletion_request_id,
         "tenant_id": scope.tenant_id,
@@ -1335,6 +1338,11 @@ def request_source_deletion(
         "hard_delete_completed": False,
         "forbidden_surfaces_enabled": [],
         "propagation_object_kinds": deletion_propagation_object_kind_values(),
+        "vod_replay_deletion": (
+            build_vod_replay_deletion_summary(disabled_records)
+            if has_vod_replay_deletion_surface(disabled_records)
+            else None
+        ),
         "disabled_count": len(disabled_records),
         "affected_objects": [
             {
