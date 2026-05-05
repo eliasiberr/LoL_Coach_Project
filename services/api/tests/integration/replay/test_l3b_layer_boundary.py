@@ -441,6 +441,110 @@ def test_l3b_replay_control_readiness_api_blocks_unready_worker_preflight__T_L3B
         raise AssertionError("cross-tenant readiness rejection must use tenant isolation")
 
 
+def test_l3b_worker_lifecycle_api_emits_capability_lease_heartbeat_and_expiry__T_L3B_UX_027() -> (
+    None
+):
+    client = TestClient(app)
+    headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}
+    worker = {
+        "worker_id_ref": "mock-worker-ref",
+        "environment_family": "mock_replay_control",
+        "supported_client_versions": ["current_patch"],
+        "supported_profiles": ["current_patch_720p30"],
+        "max_concurrency": 1,
+        "health": "ready",
+        "replay_control_enabled": True,
+        "replay_api_reachable": True,
+        "replay_api_schema_compatible": True,
+    }
+    request = {
+        "source_tenant_id": "tenant-a",
+        "source_user_id": "user-a",
+        "source_session_id": "source-session-1",
+        "source_session_state": "processing",
+        "render_job_id": "render-job-1",
+        "current_status": "queued",
+        "required_client_version": "current_patch",
+        "render_profile_id": "current_patch_720p30",
+        "capabilities": worker,
+        "phase": "worker_preflight",
+    }
+
+    response = client.post(
+        "/vod-replay/render-worker-lifecycle/preview",
+        headers=headers,
+        json=request,
+    )
+    deleted_response = client.post(
+        "/vod-replay/render-worker-lifecycle/preview",
+        headers=headers,
+        json={**request, "source_deleted": True},
+    )
+    active_response = client.post(
+        "/vod-replay/render-worker-lifecycle/preview",
+        headers=headers,
+        json={**request, "source_session_state": "active"},
+    )
+    cross_tenant_response = client.post(
+        "/vod-replay/render-worker-lifecycle/preview",
+        headers=headers,
+        json={**request, "source_tenant_id": "tenant-b"},
+    )
+
+    if response.status_code != 202:
+        raise AssertionError(f"expected worker lifecycle 202, got {response.status_code}")
+    payload = response.json()
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("worker lifecycle endpoint must remain tenant scoped")
+    if payload["layer"] != "L3B" or payload["status"] != "worker_preflight":
+        raise AssertionError("worker lifecycle endpoint must expose the L3B phase status")
+    if not payload["lease"]["accepted"] or payload["lease"]["worker_lease_state"] != "leased":
+        raise AssertionError("worker lifecycle must include lease acquisition")
+    if payload["heartbeat"]["worker_lease_state"] != "heartbeat_received":
+        raise AssertionError("worker lifecycle must include phase heartbeat receipt")
+    if payload["lease_expiry_snapshot"]["worker_lease_state"] != "expired":
+        raise AssertionError("worker lifecycle must include lease expiry status")
+    if payload["lease_expiry_snapshot"]["evidence_writes_allowed"]:
+        raise AssertionError("expired lease snapshots must stop worker evidence writes")
+    if payload["lease_expiry_snapshot"]["model_context_allowed"]:
+        raise AssertionError("worker lifecycle snapshots must not build model context")
+    if [event["event_type"] for event in payload["events"]] != [
+        "capabilities_registered",
+        "lease_acquired",
+        "phase_heartbeat_recorded",
+        "lease_expired",
+    ]:
+        raise AssertionError("worker lifecycle must emit canonical phase-level events")
+    if payload["events"][0]["tenant_filters"] != {"tenant_id": "tenant-a", "user_id": "user-a"}:
+        raise AssertionError("worker lifecycle events must carry tenant filters")
+    if not payload["post_game_only"] or not payload["selected_window_only"]:
+        raise AssertionError("worker lifecycle must stay post-game and selected-window only")
+    if payload["live_surface_enabled"] or payload["billing_decision_allowed"]:
+        raise AssertionError("worker lifecycle must not enable live coaching or billing decisions")
+    if payload["model_context_allowed"] or payload["secrets_exposed"]:
+        raise AssertionError("worker lifecycle must not expose model context or secrets")
+    if payload["forbidden_surfaces_enabled"]:
+        raise AssertionError("worker lifecycle endpoint must not enable future-layer surfaces")
+    if payload["events"][-1]["evidence_writes_allowed"]:
+        raise AssertionError("expired leases must block further worker evidence writes")
+
+    if deleted_response.status_code != 202:
+        raise AssertionError("deleted source should return a cancelled lifecycle preview")
+    deleted_payload = deleted_response.json()
+    if deleted_payload["status"] != "source_deleted" or deleted_payload["lease"]["accepted"]:
+        raise AssertionError("deleted source must cancel the lifecycle before leasing")
+    if deleted_payload["retrieval_allowed"] or deleted_payload["signed_url_allowed"]:
+        raise AssertionError("deleted source must disable retrieval and signed URLs synchronously")
+    if active_response.status_code != 409:
+        raise AssertionError("active sessions must be rejected before worker lifecycle preview")
+    if active_response.json()["detail"]["error_code"] != "not_yet_post_game":
+        raise AssertionError("active lifecycle rejection must use post-game lockout")
+    if cross_tenant_response.status_code != 409:
+        raise AssertionError("cross-tenant lifecycle requests must be rejected")
+    if cross_tenant_response.json()["detail"]["error_code"] != "cross_tenant_access_blocked":
+        raise AssertionError("cross-tenant lifecycle rejection must use tenant isolation")
+
+
 def test_l3b_selected_window_replay_control_api_is_server_side_only__T_L3B_IT_026() -> None:
     client = TestClient(app)
     headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}

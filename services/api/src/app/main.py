@@ -18,6 +18,7 @@ from app.render_status import (
     plan_selected_window_replay_launch_control,
     preview_render_queue_admission,
     preview_render_worker_lease,
+    preview_render_worker_lifecycle,
     private_beta_render_notice,
     private_beta_render_profile,
     register_render_worker_capabilities,
@@ -257,6 +258,21 @@ class RenderStatusSnapshotRequest(BaseModel):
     source_deleted_at: datetime | None = None
     lease_expires_at: datetime | None = None
     phase_heartbeat_at: datetime | None = None
+
+
+class RenderWorkerLifecyclePreviewRequest(BaseModel):
+    source_tenant_id: str = Field(min_length=1, max_length=128)
+    source_user_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    render_job_id: str = Field(min_length=1, max_length=128)
+    current_status: str = Field(min_length=1, max_length=64)
+    required_client_version: str = Field(min_length=1, max_length=128)
+    render_profile_id: str = Field(min_length=1, max_length=128)
+    capabilities: RenderWorkerCapabilitiesRequest
+    phase: RenderLeasePhase = RenderLeasePhase.WORKER_PREFLIGHT
+    source_deleted: bool = False
+    ttl_seconds: int = Field(default=120, ge=1, le=120)
 
 
 class RenderQueueAdmissionRequest(BaseModel):
@@ -1723,6 +1739,58 @@ def create_vod_replay_render_status_snapshot(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **snapshot.as_dict(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-worker-lifecycle/preview",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def preview_vod_replay_render_worker_lifecycle(
+    request: RenderWorkerLifecyclePreviewRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        capabilities = register_render_worker_capabilities(
+            worker_id_ref=request.capabilities.worker_id_ref,
+            environment_family=request.capabilities.environment_family,
+            supported_client_versions=tuple(request.capabilities.supported_client_versions),
+            supported_profiles=tuple(request.capabilities.supported_profiles),
+            max_concurrency=request.capabilities.max_concurrency,
+            health=request.capabilities.health,
+            replay_control_enabled=request.capabilities.replay_control_enabled,
+            replay_api_reachable=request.capabilities.replay_api_reachable,
+            replay_api_schema_compatible=request.capabilities.replay_api_schema_compatible,
+        )
+        lifecycle = preview_render_worker_lifecycle(
+            scope=scope,
+            source_tenant_id=request.source_tenant_id,
+            source_user_id=request.source_user_id,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            render_job_id=request.render_job_id,
+            current_status=request.current_status,
+            required_client_version=request.required_client_version,
+            render_profile_id=request.render_profile_id,
+            capabilities=capabilities,
+            phase=request.phase,
+            source_deleted=request.source_deleted,
+            ttl_seconds=request.ttl_seconds,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "render_worker_lifecycle_previewed",
+        "layer": "L3B",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **lifecycle.as_dict(),
         "forbidden_surfaces_enabled": [],
     }
 

@@ -675,6 +675,104 @@ class RenderStatusSnapshot:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class RenderWorkerLifecycleEvent:
+    event_type: str
+    render_job_id: str
+    lease_id: str | None
+    worker_id_ref: str
+    phase: RenderLeasePhase | None
+    status: str
+    worker_lease_state: RenderLeaseState
+    sequence: int
+    emitted_at: datetime
+    lease_expires_at: datetime | None
+    tenant_filters: dict[str, str]
+    retrieval_allowed: bool
+    signed_url_allowed: bool
+    evidence_writes_allowed: bool
+    model_context_allowed: bool = False
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "event_type": self.event_type,
+            "render_job_id": self.render_job_id,
+            "lease_id": self.lease_id,
+            "worker_id_ref": self.worker_id_ref,
+            "phase": self.phase.value if self.phase is not None else None,
+            "status": self.status,
+            "worker_lease_state": self.worker_lease_state.value,
+            "sequence": self.sequence,
+            "emitted_at": self.emitted_at.isoformat(),
+            "lease_expires_at": (
+                self.lease_expires_at.isoformat() if self.lease_expires_at is not None else None
+            ),
+            "tenant_filters": self.tenant_filters,
+            "retrieval_allowed": self.retrieval_allowed,
+            "signed_url_allowed": self.signed_url_allowed,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "model_context_allowed": self.model_context_allowed,
+            "post_game_only": self.post_game_only,
+            "selected_window_only": self.selected_window_only,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RenderWorkerLifecyclePreview:
+    render_job_id: str
+    source_session_id: str
+    worker_id_ref: str
+    status: str
+    blocked_reason: str | None
+    capabilities: RenderWorkerCapabilities
+    lease: RenderLeasePreview
+    heartbeat: RenderHeartbeatReceipt | None
+    lease_expiry_snapshot: RenderStatusSnapshot
+    events: tuple[RenderWorkerLifecycleEvent, ...]
+    fallback_options: tuple[RenderFallbackOption, ...]
+    tenant_filters: dict[str, str]
+    retrieval_allowed: bool
+    signed_url_allowed: bool
+    evidence_writes_allowed: bool
+    model_context_allowed: bool
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    live_surface_enabled: bool = False
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "render_job_id": self.render_job_id,
+            "source_session_id": self.source_session_id,
+            "worker_id_ref": self.worker_id_ref,
+            "status": self.status,
+            "blocked_reason": self.blocked_reason,
+            "capabilities": self.capabilities.as_dict(),
+            "lease": self.lease.as_dict(),
+            "heartbeat": self.heartbeat.as_dict() if self.heartbeat is not None else None,
+            "lease_expiry_snapshot": self.lease_expiry_snapshot.as_dict(),
+            "events": [event.as_dict() for event in self.events],
+            "fallback_options": [option.value for option in self.fallback_options],
+            "tenant_filters": self.tenant_filters,
+            "retrieval_allowed": self.retrieval_allowed,
+            "signed_url_allowed": self.signed_url_allowed,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "model_context_allowed": self.model_context_allowed,
+            "post_game_only": self.post_game_only,
+            "selected_window_only": self.selected_window_only,
+            "live_surface_enabled": self.live_surface_enabled,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
 def register_render_worker_capabilities(
     *,
     worker_id_ref: str,
@@ -1703,22 +1801,211 @@ def build_render_status_snapshot(
     timestamp = now if now is not None else datetime.now(UTC)
     source_deleted = source_deleted_at is not None or status == "source_deleted"
     effective_status = "source_deleted" if source_deleted else status
+    worker_lease_state = _lease_state_for_status(
+        status=effective_status,
+        lease_expires_at=lease_expires_at,
+        now=timestamp,
+    )
 
     return RenderStatusSnapshot(
         render_job_id=render_job_id,
         status=effective_status,
-        worker_lease_state=_lease_state_for_status(
-            status=effective_status,
-            lease_expires_at=lease_expires_at,
-            now=timestamp,
-        ),
+        worker_lease_state=worker_lease_state,
         retrieval_allowed=not source_deleted,
         signed_url_allowed=not source_deleted,
-        evidence_writes_allowed=not source_deleted,
-        model_context_allowed=not source_deleted,
+        evidence_writes_allowed=not source_deleted
+        and worker_lease_state != RenderLeaseState.EXPIRED,
+        model_context_allowed=False,
         source_deleted_at=source_deleted_at,
         lease_expires_at=lease_expires_at,
         phase_heartbeat_at=phase_heartbeat_at,
+    )
+
+
+def preview_render_worker_lifecycle(
+    *,
+    scope: TenantScope,
+    source_tenant_id: str,
+    source_user_id: str,
+    source_session_id: str,
+    source_session_state: str,
+    render_job_id: str,
+    current_status: str,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: RenderWorkerCapabilities,
+    phase: RenderLeasePhase = RenderLeasePhase.WORKER_PREFLIGHT,
+    source_deleted: bool = False,
+    now: datetime | None = None,
+    ttl_seconds: int = DEFAULT_RENDER_LEASE_TTL_SECONDS,
+) -> RenderWorkerLifecyclePreview:
+    _require_post_game(source_session_state, blocked_resource="render_worker_lifecycle")
+    _require_same_scope(
+        scope,
+        source_tenant_id=source_tenant_id,
+        source_user_id=source_user_id,
+        blocked_resource="render_worker_lifecycle.source_session_id",
+    )
+    source_session_id = _require_non_empty(source_session_id, field_name="source_session_id")
+    render_job_id = _portable_ref(render_job_id, field_name="render_job_id")
+    _assert_known_render_job_status(current_status)
+    timestamp = now if now is not None else datetime.now(UTC)
+    tenant_filters = scope.identity_filters()
+
+    capability_event = _worker_lifecycle_event(
+        event_type="capabilities_registered",
+        render_job_id=render_job_id,
+        lease_id=None,
+        worker_id_ref=capabilities.worker_id_ref,
+        phase=None,
+        status=current_status,
+        worker_lease_state=RenderLeaseState.NOT_LEASED,
+        sequence=1,
+        emitted_at=timestamp,
+        lease_expires_at=None,
+        tenant_filters=tenant_filters,
+        retrieval_allowed=not source_deleted,
+        signed_url_allowed=not source_deleted,
+        evidence_writes_allowed=False,
+    )
+    lease = preview_render_worker_lease(
+        scope=scope,
+        source_session_id=source_session_id,
+        source_session_state=source_session_state,
+        render_job_id=render_job_id,
+        current_status=current_status,
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        capabilities=capabilities,
+        source_deleted=source_deleted,
+        now=timestamp,
+        ttl_seconds=ttl_seconds,
+    )
+
+    if not lease.accepted or lease.lease_id is None or lease.expires_at is None:
+        snapshot = build_render_status_snapshot(
+            render_job_id=render_job_id,
+            status=lease.status,
+            source_deleted_at=timestamp if source_deleted else None,
+            now=timestamp,
+        )
+        blocked_event = _worker_lifecycle_event(
+            event_type="lease_cancelled" if source_deleted else "lease_blocked",
+            render_job_id=render_job_id,
+            lease_id=None,
+            worker_id_ref=capabilities.worker_id_ref,
+            phase=None,
+            status=lease.status,
+            worker_lease_state=lease.worker_lease_state,
+            sequence=2,
+            emitted_at=timestamp,
+            lease_expires_at=None,
+            tenant_filters=tenant_filters,
+            retrieval_allowed=not source_deleted,
+            signed_url_allowed=not source_deleted,
+            evidence_writes_allowed=False,
+        )
+        return RenderWorkerLifecyclePreview(
+            render_job_id=render_job_id,
+            source_session_id=source_session_id,
+            worker_id_ref=capabilities.worker_id_ref,
+            status=lease.status,
+            blocked_reason=lease.blocked_reason,
+            capabilities=capabilities,
+            lease=lease,
+            heartbeat=None,
+            lease_expiry_snapshot=snapshot,
+            events=(capability_event, blocked_event),
+            fallback_options=lease.fallback_options,
+            tenant_filters=tenant_filters,
+            retrieval_allowed=not source_deleted,
+            signed_url_allowed=not source_deleted,
+            evidence_writes_allowed=False,
+            model_context_allowed=False,
+        )
+
+    lease_event = _worker_lifecycle_event(
+        event_type="lease_acquired",
+        render_job_id=render_job_id,
+        lease_id=lease.lease_id,
+        worker_id_ref=capabilities.worker_id_ref,
+        phase=None,
+        status=lease.status,
+        worker_lease_state=RenderLeaseState.LEASED,
+        sequence=2,
+        emitted_at=timestamp,
+        lease_expires_at=lease.expires_at,
+        tenant_filters=tenant_filters,
+        retrieval_allowed=True,
+        signed_url_allowed=True,
+        evidence_writes_allowed=False,
+    )
+    heartbeat = build_render_heartbeat_receipt(
+        source_session_state=source_session_state,
+        render_job_id=render_job_id,
+        lease_id=lease.lease_id,
+        current_status=lease.status,
+        phase=phase,
+        now=timestamp,
+        ttl_seconds=ttl_seconds,
+    )
+    phase_event = _worker_lifecycle_event(
+        event_type="phase_heartbeat_recorded",
+        render_job_id=render_job_id,
+        lease_id=lease.lease_id,
+        worker_id_ref=capabilities.worker_id_ref,
+        phase=heartbeat.phase,
+        status=heartbeat.status,
+        worker_lease_state=heartbeat.worker_lease_state,
+        sequence=3,
+        emitted_at=heartbeat.emitted_at,
+        lease_expires_at=heartbeat.lease_expires_at,
+        tenant_filters=tenant_filters,
+        retrieval_allowed=True,
+        signed_url_allowed=True,
+        evidence_writes_allowed=True,
+    )
+    expiry_snapshot = build_render_status_snapshot(
+        render_job_id=render_job_id,
+        status=heartbeat.status,
+        lease_expires_at=heartbeat.lease_expires_at,
+        phase_heartbeat_at=heartbeat.emitted_at,
+        now=heartbeat.lease_expires_at,
+    )
+    expiry_event = _worker_lifecycle_event(
+        event_type="lease_expired",
+        render_job_id=render_job_id,
+        lease_id=lease.lease_id,
+        worker_id_ref=capabilities.worker_id_ref,
+        phase=heartbeat.phase,
+        status=heartbeat.status,
+        worker_lease_state=RenderLeaseState.EXPIRED,
+        sequence=4,
+        emitted_at=heartbeat.lease_expires_at,
+        lease_expires_at=heartbeat.lease_expires_at,
+        tenant_filters=tenant_filters,
+        retrieval_allowed=True,
+        signed_url_allowed=True,
+        evidence_writes_allowed=False,
+    )
+
+    return RenderWorkerLifecyclePreview(
+        render_job_id=render_job_id,
+        source_session_id=source_session_id,
+        worker_id_ref=capabilities.worker_id_ref,
+        status=heartbeat.status,
+        blocked_reason=None,
+        capabilities=capabilities,
+        lease=lease,
+        heartbeat=heartbeat,
+        lease_expiry_snapshot=expiry_snapshot,
+        events=(capability_event, lease_event, phase_event, expiry_event),
+        fallback_options=(),
+        tenant_filters=tenant_filters,
+        retrieval_allowed=True,
+        signed_url_allowed=True,
+        evidence_writes_allowed=True,
+        model_context_allowed=False,
     )
 
 
@@ -1748,6 +2035,41 @@ def _render_fallback_options() -> tuple[RenderFallbackOption, ...]:
         RenderFallbackOption.TIMELINE_ONLY_REVIEW,
         RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
         RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+    )
+
+
+def _worker_lifecycle_event(
+    *,
+    event_type: str,
+    render_job_id: str,
+    lease_id: str | None,
+    worker_id_ref: str,
+    phase: RenderLeasePhase | None,
+    status: str,
+    worker_lease_state: RenderLeaseState,
+    sequence: int,
+    emitted_at: datetime,
+    lease_expires_at: datetime | None,
+    tenant_filters: dict[str, str],
+    retrieval_allowed: bool,
+    signed_url_allowed: bool,
+    evidence_writes_allowed: bool,
+) -> RenderWorkerLifecycleEvent:
+    return RenderWorkerLifecycleEvent(
+        event_type=event_type,
+        render_job_id=render_job_id,
+        lease_id=lease_id,
+        worker_id_ref=worker_id_ref,
+        phase=phase,
+        status=status,
+        worker_lease_state=worker_lease_state,
+        sequence=sequence,
+        emitted_at=emitted_at,
+        lease_expires_at=lease_expires_at,
+        tenant_filters=tenant_filters,
+        retrieval_allowed=retrieval_allowed,
+        signed_url_allowed=signed_url_allowed,
+        evidence_writes_allowed=evidence_writes_allowed,
     )
 
 

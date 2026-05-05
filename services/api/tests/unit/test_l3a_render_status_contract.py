@@ -23,6 +23,7 @@ from app.render_status import (
     plan_selected_window_replay_launch_control,
     preview_render_queue_admission,
     preview_render_worker_lease,
+    preview_render_worker_lifecycle,
     private_beta_render_notice,
     private_beta_render_profile,
     register_render_worker_capabilities,
@@ -1131,6 +1132,98 @@ def test_phase_heartbeats_emit_canonical_render_status__T_L3A_CT_017() -> None:
     expect_equal(heartbeat.lease_expires_at, now + timedelta(seconds=MAX_RENDER_LEASE_TTL_SECONDS))
     expect_true(heartbeat.evidence_writes_allowed, "active heartbeats may write render evidence")
     expect_false(heartbeat.billing_decision_allowed, "workers must not decide billing")
+
+
+@pytest.mark.layer_3b
+def test_worker_lifecycle_preview_links_capability_lease_heartbeat_and_expiry__T_L3B_UX_027() -> (
+    None
+):
+    now = datetime(2026, 5, 5, tzinfo=UTC)
+    lifecycle = preview_render_worker_lifecycle(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        render_job_id="render-job-1",
+        current_status="queued",
+        required_client_version="current_patch",
+        render_profile_id="current_patch_720p30",
+        capabilities=compatible_capabilities(),
+        phase=RenderLeasePhase.WORKER_PREFLIGHT,
+        now=now,
+    )
+
+    expect_equal(lifecycle.status, "worker_preflight")
+    expect_true(lifecycle.lease.accepted, "queued compatible workers should acquire a lease")
+    expect_equal(lifecycle.heartbeat.status if lifecycle.heartbeat else None, "worker_preflight")
+    expect_equal(lifecycle.lease_expiry_snapshot.worker_lease_state, RenderLeaseState.EXPIRED)
+    expect_false(
+        lifecycle.lease_expiry_snapshot.evidence_writes_allowed,
+        "expired lease snapshots must stop worker evidence writes",
+    )
+    expect_false(
+        lifecycle.lease_expiry_snapshot.model_context_allowed,
+        "render lifecycle snapshots must not build model context",
+    )
+    expect_equal(
+        [event.event_type for event in lifecycle.events],
+        [
+            "capabilities_registered",
+            "lease_acquired",
+            "phase_heartbeat_recorded",
+            "lease_expired",
+        ],
+    )
+    expect_equal(
+        lifecycle.events[0].tenant_filters,
+        {"tenant_id": "tenant-a", "user_id": "user-a"},
+    )
+    expect_true(lifecycle.post_game_only, "worker lifecycle must remain post-game only")
+    expect_true(
+        lifecycle.selected_window_only,
+        "worker lifecycle must remain selected-window only",
+    )
+    expect_false(lifecycle.live_surface_enabled, "worker lifecycle must not enable live surfaces")
+    expect_false(
+        lifecycle.model_context_allowed,
+        "render worker lifecycle must not build model context",
+    )
+    expect_false(lifecycle.billing_decision_allowed, "render workers must not decide billing")
+    expect_false(lifecycle.secrets_exposed, "worker lifecycle must not expose secrets")
+    expect_false(
+        lifecycle.events[-1].evidence_writes_allowed,
+        "expired leases must stop worker evidence writes",
+    )
+
+
+@pytest.mark.layer_3b
+def test_worker_lifecycle_source_deletion_cancels_lease_and_writes__T_L3B_UX_027() -> None:
+    now = datetime(2026, 5, 5, tzinfo=UTC)
+    lifecycle = preview_render_worker_lifecycle(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        render_job_id="render-job-1",
+        current_status="queued",
+        required_client_version="current_patch",
+        render_profile_id="current_patch_720p30",
+        capabilities=compatible_capabilities(),
+        source_deleted=True,
+        now=now,
+    )
+
+    expect_false(lifecycle.lease.accepted, "deleted sources must not acquire leases")
+    expect_equal(lifecycle.status, "source_deleted")
+    expect_equal(lifecycle.lease.worker_lease_state, RenderLeaseState.CANCELLED)
+    expect_equal(lifecycle.lease_expiry_snapshot.status, "source_deleted")
+    expect_equal(lifecycle.events[1].event_type, "lease_cancelled")
+    expect_false(lifecycle.retrieval_allowed, "deleted sources must disable retrieval")
+    expect_false(lifecycle.signed_url_allowed, "deleted sources must revoke signed URLs")
+    expect_false(lifecycle.evidence_writes_allowed, "deleted sources must block evidence writes")
+    expect_false(lifecycle.model_context_allowed, "deleted sources must block model context")
 
 
 def test_render_status_api_surface_is_tenant_scoped_and_secret_free__T_L3A_CT_017() -> None:
