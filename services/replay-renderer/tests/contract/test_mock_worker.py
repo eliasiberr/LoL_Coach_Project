@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,6 +14,7 @@ from replay_renderer.render_host import (
     RenderPhase,
     ReplayControlOperation,
     build_redacted_diagnostic_log,
+    build_render_queue_age_metrics,
     build_render_success_rate_metrics,
     default_render_host_capabilities,
     preview_lease,
@@ -289,3 +292,84 @@ def test_render_success_rate_metric_endpoint__T_L0_CC_026() -> None:
         raise AssertionError("endpoint fixture should ignore active non-terminal jobs")
     if metrics[0]["success_rate"] != 0.5:
         raise AssertionError("endpoint fixture should report deterministic success rate")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_queue_age_uses_durable_job_timestamps__T_L0_CC_026_T_L3B_PERF_015() -> None:
+    observed_at = datetime(2026, 5, 5, 12, 0, tzinfo=UTC)
+    metrics = build_render_queue_age_metrics(
+        (
+            RenderJobMetricSample(
+                job_id="job-waiting-30s",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="queued",
+                queued_at=observed_at - timedelta(seconds=30),
+            ),
+            RenderJobMetricSample(
+                job_id="job-leased-90s",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="leased",
+                queued_at=observed_at - timedelta(seconds=120),
+                leased_at=observed_at - timedelta(seconds=30),
+            ),
+            RenderJobMetricSample(
+                job_id="job-other-env",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="backup_replay_control",
+                status="queued",
+                queued_at=observed_at - timedelta(seconds=300),
+            ),
+            RenderJobMetricSample(
+                job_id="job-without-queued-at",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="created",
+            ),
+        ),
+        observed_at=observed_at,
+    )
+
+    primary = next(
+        metric for metric in metrics if metric.environment_family == "mock_replay_control"
+    )
+    backup = next(
+        metric for metric in metrics if metric.environment_family == "backup_replay_control"
+    )
+
+    if primary.metric_name != "median_render_queue_age_seconds":
+        raise AssertionError("metric must be explicitly named for dashboard/CI collection")
+    if primary.patch_line != "current_patch" or primary.client_version != "current_patch":
+        raise AssertionError("queue age dimensions must include patch and client version")
+    if primary.observed_jobs != 2:
+        raise AssertionError("queue age must use rows with durable queued timestamps")
+    if primary.median_queue_age_seconds != 60.0:
+        raise AssertionError("median queue age should be computed from queued/leased timestamps")
+    if backup.median_queue_age_seconds != 300.0:
+        raise AssertionError("queue age must be grouped by render environment family")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_queue_age_metric_endpoint__T_L0_CC_026_T_L3B_PERF_015() -> None:
+    client = TestClient(app)
+    metrics = client.get("/render-host/metrics/render-queue-age").json()
+
+    if metrics[0]["metric_name"] != "median_render_queue_age_seconds":
+        raise AssertionError("metric endpoint must expose the canonical queue-age metric name")
+    if metrics[0]["patch_line"] != "current_patch":
+        raise AssertionError("metric endpoint must expose patch-line dimension")
+    if metrics[0]["client_version"] != "current_patch":
+        raise AssertionError("metric endpoint must expose client-version dimension")
+    if metrics[0]["environment_family"] != "mock_replay_control":
+        raise AssertionError("metric endpoint must expose environment-family dimension")
+    if metrics[0]["observed_jobs"] != 2:
+        raise AssertionError("endpoint fixture should count durable queued timestamp rows")
+    if metrics[0]["median_queue_age_seconds"] != 60.0:
+        raise AssertionError("endpoint fixture should report deterministic median queue age")

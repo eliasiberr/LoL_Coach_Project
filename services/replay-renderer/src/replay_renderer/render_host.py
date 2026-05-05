@@ -2,6 +2,7 @@ from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from re import IGNORECASE, Pattern, compile
+from statistics import median
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -181,6 +182,8 @@ class RenderJobMetricSample(BaseModel):
     client_version: str = Field(min_length=1)
     environment_family: str = Field(min_length=1)
     status: str = Field(min_length=1)
+    queued_at: datetime | None = None
+    leased_at: datetime | None = None
     completed_at: datetime | None = None
 
 
@@ -196,6 +199,15 @@ class RenderSuccessRateMetric(BaseModel):
     partial_jobs: int
     failed_jobs: int
     success_rate: float
+
+
+class RenderQueueAgeMetric(BaseModel):
+    metric_name: Literal["median_render_queue_age_seconds"] = "median_render_queue_age_seconds"
+    patch_line: str
+    client_version: str
+    environment_family: str
+    observed_jobs: int
+    median_queue_age_seconds: float
 
 
 FORBIDDEN_LOG_PATTERNS: tuple[Pattern[str], ...] = (
@@ -364,6 +376,34 @@ def build_render_success_rate_metrics(
             success_rate=counts["successful"] / counts["total"],
         )
         for (patch_line, client_version, environment_family), counts in sorted(grouped.items())
+    )
+
+
+def build_render_queue_age_metrics(
+    samples: Iterable[RenderJobMetricSample],
+    *,
+    observed_at: datetime,
+) -> tuple[RenderQueueAgeMetric, ...]:
+    grouped: dict[tuple[str, str, str], list[float]] = {}
+    for sample in samples:
+        if sample.queued_at is None:
+            continue
+        queue_exit = sample.leased_at if sample.leased_at is not None else observed_at
+        queue_age_seconds = (queue_exit - sample.queued_at).total_seconds()
+        if queue_age_seconds < 0:
+            continue
+        key = (sample.patch_line, sample.client_version, sample.environment_family)
+        grouped.setdefault(key, []).append(queue_age_seconds)
+
+    return tuple(
+        RenderQueueAgeMetric(
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            observed_jobs=len(queue_ages),
+            median_queue_age_seconds=float(median(queue_ages)),
+        )
+        for (patch_line, client_version, environment_family), queue_ages in sorted(grouped.items())
     )
 
 

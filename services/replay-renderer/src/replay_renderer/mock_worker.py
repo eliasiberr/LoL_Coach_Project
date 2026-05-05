@@ -1,4 +1,5 @@
 import argparse
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 import uvicorn
@@ -12,9 +13,11 @@ from replay_renderer.render_host import (
     RenderJobMetricSample,
     RenderLeasePreview,
     RenderPhase,
+    RenderQueueAgeMetric,
     RenderSuccessRateMetric,
     build_heartbeat_event,
     build_redacted_diagnostic_log,
+    build_render_queue_age_metrics,
     build_render_success_rate_metrics,
     default_render_host_capabilities,
     preview_lease,
@@ -122,6 +125,40 @@ def render_host_success_rate_metrics() -> tuple[RenderSuccessRateMetric, ...]:
                 status="rendering",
             ),
         )
+    )
+
+
+@app.get("/render-host/metrics/render-queue-age")
+def render_host_queue_age_metrics() -> tuple[RenderQueueAgeMetric, ...]:
+    observed_at = datetime(2026, 5, 5, 12, 0, tzinfo=UTC)
+    return build_render_queue_age_metrics(
+        (
+            RenderJobMetricSample(
+                job_id="job-waiting-30s",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="queued",
+                queued_at=observed_at - timedelta(seconds=30),
+            ),
+            RenderJobMetricSample(
+                job_id="job-leased-90s",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="leased",
+                queued_at=observed_at - timedelta(seconds=120),
+                leased_at=observed_at - timedelta(seconds=30),
+            ),
+            RenderJobMetricSample(
+                job_id="job-without-queued-at",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="created",
+            ),
+        ),
+        observed_at=observed_at,
     )
 
 
