@@ -213,6 +213,25 @@ export const publicationStatuses = ["draft", "published", "retracted", "source_l
 
 export type PublicationStatus = (typeof publicationStatuses)[number];
 
+export const timelineCoachCardReportSchemaVersion = "l2.timeline-coach-card.v1" as const;
+export const timelineCoachCardFindingSchemaVersion = "l2.coaching-finding.v1" as const;
+export const timelineCoachCardEvidenceSchemaVersion = "l2.evidence-ref.v1" as const;
+export const timelineCoachCardQualityCheckSchemaVersion = "l2.quality-check.v1" as const;
+export const timelineCoachCardReportGeneratorVersion =
+  "timeline-coach-card-deterministic.v1" as const;
+export const deterministicQualityCheckGeneratorVersion = "deterministic-validator.v1" as const;
+
+export const timelineCoachCardSchemaVersionContract = {
+  report_schema_version: timelineCoachCardReportSchemaVersion,
+  finding_schema_version: timelineCoachCardFindingSchemaVersion,
+  evidence_schema_version: timelineCoachCardEvidenceSchemaVersion,
+  quality_check_schema_version: timelineCoachCardQualityCheckSchemaVersion,
+  generator_version: timelineCoachCardReportGeneratorVersion,
+  input_digest_required: true,
+  supersedes_report_id_required: true,
+  revision_policy: "new_revision_for_vod_or_local_log_enrichment"
+} as const;
+
 export const reviewWindowTypes = [
   "death",
   "objective_setup",
@@ -1050,6 +1069,10 @@ export function validateEvidenceSpineFinding(finding: CoachingFinding): Evidence
 export function validateReportEnvelope(report: ReportEnvelope): EvidenceSpineValidationResult {
   const errors: QualityCheck[] = [];
 
+  if (report.analysis_level === "timeline_only") {
+    errors.push(...validateTimelineCoachCardSchemaVersionContract(report).errors);
+  }
+
   if (report.source_deleted_at !== null) {
     errors.push(
       createReportQualityCheck(report, {
@@ -1205,9 +1228,71 @@ export function validateReportEnvelope(report: ReportEnvelope): EvidenceSpineVal
       );
     }
 
+    if (qualityCheck.quality_check_schema_version !== report.quality_check_schema_version) {
+      errors.push(
+        createReportQualityCheck(report, {
+          check_id: "T-L2-CT-009",
+          error_code: "quality_check_schema_version_mismatch",
+          reason: "Report quality checks must use the report's explicit quality-check schema version.",
+          blocked_resource: "report_quality_checks"
+        })
+      );
+    }
+
     if (qualityCheck.status === "blocked" || qualityCheck.blocking) {
       errors.push(qualityCheck);
     }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+export function validateTimelineCoachCardSchemaVersionContract(
+  report: ReportEnvelope
+): EvidenceSpineValidationResult {
+  const errors: QualityCheck[] = [];
+  const expected = timelineCoachCardSchemaVersionContract;
+  const versionFields = [
+    "report_schema_version",
+    "finding_schema_version",
+    "evidence_schema_version",
+    "quality_check_schema_version",
+    "generator_version"
+  ] as const;
+
+  for (const field of versionFields) {
+    if (report[field] !== expected[field]) {
+      errors.push(
+        createReportQualityCheck(report, {
+          check_id: "T-L2-CT-009",
+          error_code: `${field}_mismatch`,
+          reason: `Timeline Coach Card reports must use ${expected[field]} for ${field}.`,
+          blocked_resource: "player_match_reports"
+        })
+      );
+    }
+  }
+
+  if (report.input_digest.trim() === "") {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L0-SEC-022",
+        error_code: "missing_input_digest",
+        reason: "Timeline Coach Card reports must carry the digest of exact source inputs.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  if (report.supersedes_report_id === report.id) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L2-CT-009",
+        error_code: "report_revision_self_reference",
+        reason: "A regenerated Coach Card revision cannot supersede itself.",
+        blocked_resource: "player_match_reports"
+      })
+    );
   }
 
   return { ok: errors.length === 0, errors };
@@ -2161,6 +2246,33 @@ export const qualityCheckJsonSchema = {
   }
 } as const;
 
+export const timelineCoachCardSchemaVersionContractJsonSchema = {
+  $id: "https://schemas.lolcoach.local/timeline-coach-card-schema-version-contract.schema.json",
+  title: "TimelineCoachCardSchemaVersionContract",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "report_schema_version",
+    "finding_schema_version",
+    "evidence_schema_version",
+    "quality_check_schema_version",
+    "generator_version",
+    "input_digest_required",
+    "supersedes_report_id_required",
+    "revision_policy"
+  ],
+  properties: {
+    report_schema_version: { const: timelineCoachCardReportSchemaVersion },
+    finding_schema_version: { const: timelineCoachCardFindingSchemaVersion },
+    evidence_schema_version: { const: timelineCoachCardEvidenceSchemaVersion },
+    quality_check_schema_version: { const: timelineCoachCardQualityCheckSchemaVersion },
+    generator_version: { const: timelineCoachCardReportGeneratorVersion },
+    input_digest_required: { const: true },
+    supersedes_report_id_required: { const: true },
+    revision_policy: { const: "new_revision_for_vod_or_local_log_enrichment" }
+  }
+} as const;
+
 export const rawSourceSnapshotJsonSchema = {
   $id: "https://schemas.lolcoach.local/raw-source-snapshot.schema.json",
   title: "RawSourceSnapshot",
@@ -2254,6 +2366,7 @@ export const coachingSchemaJsonSchemas = {
   coachingFinding: coachingFindingJsonSchema,
   reportEnvelope: reportEnvelopeJsonSchema,
   qualityCheck: qualityCheckJsonSchema,
+  timelineCoachCardSchemaVersionContract: timelineCoachCardSchemaVersionContractJsonSchema,
   citationShapeContract: citationShapeContractJsonSchema,
   futureLayerSchemaStub: futureLayerSchemaStubJsonSchema
 } as const;

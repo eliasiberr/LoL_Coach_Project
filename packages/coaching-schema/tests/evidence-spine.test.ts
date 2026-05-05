@@ -23,6 +23,13 @@ import {
   renderedVodEvidenceHasIntegrityForVodConfirmed,
   runPublicationQualityGateChain,
   supportLabels,
+  timelineCoachCardEvidenceSchemaVersion,
+  timelineCoachCardFindingSchemaVersion,
+  timelineCoachCardQualityCheckSchemaVersion,
+  timelineCoachCardReportGeneratorVersion,
+  timelineCoachCardReportSchemaVersion,
+  timelineCoachCardSchemaVersionContract,
+  validateTimelineCoachCardSchemaVersionContract,
   validateEvidenceSpineFinding,
   validateFirstCoachCardQualityGate,
   validateVodConfirmedClaimEvidence,
@@ -188,7 +195,7 @@ function qualityCheck(overrides: Partial<QualityCheck> = {}): QualityCheck {
     tenant_id: "tenant-1",
     user_id: "user-1",
     check_id: "T-L0-CT-024",
-    quality_check_schema_version: "quality_check.v1",
+    quality_check_schema_version: timelineCoachCardQualityCheckSchemaVersion,
     generator_version: "deterministic-validator.v1",
     status: "pass",
     error_code: null,
@@ -211,11 +218,11 @@ function report(overrides: Partial<ReportEnvelope> = {}): ReportEnvelope {
     user_id: "user-1",
     match_id: "match-1",
     source_session_id: "source-session-1",
-    report_schema_version: "report.v1",
-    finding_schema_version: "finding.v1",
-    evidence_schema_version: "evidence.v1",
-    quality_check_schema_version: "quality_check.v1",
-    generator_version: "coach-engine.test.v1",
+    report_schema_version: timelineCoachCardReportSchemaVersion,
+    finding_schema_version: timelineCoachCardFindingSchemaVersion,
+    evidence_schema_version: timelineCoachCardEvidenceSchemaVersion,
+    quality_check_schema_version: timelineCoachCardQualityCheckSchemaVersion,
+    generator_version: timelineCoachCardReportGeneratorVersion,
     input_digest: "sha256:inputs",
     supersedes_report_id: null,
     analysis_level: "timeline_only",
@@ -488,6 +495,27 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
       "source_deleted_at"
     ]);
   });
+
+  it("exports the explicit L2 Coach Card schema-version contract", () => {
+    expect(timelineCoachCardSchemaVersionContract).toEqual({
+      report_schema_version: "l2.timeline-coach-card.v1",
+      finding_schema_version: "l2.coaching-finding.v1",
+      evidence_schema_version: "l2.evidence-ref.v1",
+      quality_check_schema_version: "l2.quality-check.v1",
+      generator_version: "timeline-coach-card-deterministic.v1",
+      input_digest_required: true,
+      supersedes_report_id_required: true,
+      revision_policy: "new_revision_for_vod_or_local_log_enrichment"
+    });
+    expect(
+      coachingSchemaJsonSchemas.timelineCoachCardSchemaVersionContract.properties
+        .report_schema_version.const
+    ).toBe(timelineCoachCardReportSchemaVersion);
+    expect(
+      coachingSchemaJsonSchemas.timelineCoachCardSchemaVersionContract.properties
+        .finding_schema_version.const
+    ).toBe(timelineCoachCardFindingSchemaVersion);
+  });
 });
 
 describe("T-L0-CT-024 report envelope and quality-check invariant", () => {
@@ -589,6 +617,42 @@ describe("T-L0-CT-024 report envelope and quality-check invariant", () => {
     expect(digestMismatch.errors[0]?.error_code).toBe("report_input_digest_mismatch");
     expect(qualityScopeMismatch.ok).toBe(false);
     expect(qualityScopeMismatch.errors[0]?.error_code).toBe("quality_check_scope_mismatch");
+  });
+
+  it("blocks timeline Coach Card schema-version drift", () => {
+    const accepted = validateTimelineCoachCardSchemaVersionContract(report());
+    const drifted = validateTimelineCoachCardSchemaVersionContract(
+      report({
+        report_schema_version: "report.v1",
+        finding_schema_version: "finding.v1",
+        input_digest: ""
+      })
+    );
+
+    expect(accepted.ok).toBe(true);
+    expect(drifted.ok).toBe(false);
+    expect(drifted.errors.map((error) => error.error_code)).toEqual([
+      "report_schema_version_mismatch",
+      "finding_schema_version_mismatch",
+      "missing_input_digest"
+    ]);
+  });
+
+  it("blocks report quality checks that use a stale quality-check schema version", () => {
+    const result = validateReportEnvelope(
+      report({
+        quality_checks: [
+          qualityCheck({
+            quality_check_schema_version: "quality_check.v1"
+          })
+        ]
+      })
+    );
+
+    expect(result.ok).toBe(false);
+    expect(result.errors.map((error) => error.error_code)).toContain(
+      "quality_check_schema_version_mismatch"
+    );
   });
 });
 
