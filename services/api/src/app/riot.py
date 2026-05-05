@@ -978,6 +978,22 @@ class VodConfirmedCanonicalFindingWriteResult:
 
 
 @dataclass(frozen=True, slots=True)
+class VodClaimEvidenceCompatibilityDecision:
+    claim_id: str
+    evidence_item_id: str
+    evidence_scope: str
+    claim_requires_player_pov: bool
+    allowed: bool
+    reason_code: str
+    reason: str
+    required_evidence_scope: str | None
+    support_label_downgrade: str | None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class BasicStatTimelineAnalysisSignal:
     id: str
     tenant_id: str
@@ -3792,6 +3808,63 @@ def write_vod_confirmed_claims_under_canonical_finding(
     )
 
 
+def validate_vod_claim_evidence_compatibility(
+    claim: TimelineCandidateClaim,
+) -> tuple[VodClaimEvidenceCompatibilityDecision, ...]:
+    decisions: list[VodClaimEvidenceCompatibilityDecision] = []
+    claim_requires_player_pov = _vod_claim_requires_player_pov(claim)
+    for evidence_ref in claim.evidence_refs:
+        if claim_requires_player_pov and evidence_ref.evidence_scope == "replay_world_vod":
+            decisions.append(
+                VodClaimEvidenceCompatibilityDecision(
+                    claim_id=claim.id,
+                    evidence_item_id=evidence_ref.evidence_item_id,
+                    evidence_scope=evidence_ref.evidence_scope,
+                    claim_requires_player_pov=True,
+                    allowed=False,
+                    reason_code="replay_world_vod_not_player_pov",
+                    reason=(
+                        "Replay-world VOD can support visible world state and actions, but "
+                        "camera awareness, screen attention, cursor-visible mechanics, "
+                        "original player POV UI, comms, and intent require uploaded player-POV "
+                        "evidence or a future camera-state source."
+                    ),
+                    required_evidence_scope="uploaded_player_pov_vod",
+                    support_label_downgrade="limited_data",
+                )
+            )
+            continue
+        if evidence_ref.evidence_scope not in {"replay_world_vod", "uploaded_player_pov_vod"}:
+            decisions.append(
+                VodClaimEvidenceCompatibilityDecision(
+                    claim_id=claim.id,
+                    evidence_item_id=evidence_ref.evidence_item_id,
+                    evidence_scope=evidence_ref.evidence_scope,
+                    claim_requires_player_pov=claim_requires_player_pov,
+                    allowed=False,
+                    reason_code="vod_claim_requires_vod_evidence_scope",
+                    reason="VOD-confirmed claims require replay-world or uploaded player-POV VOD.",
+                    required_evidence_scope="replay_world_vod_or_uploaded_player_pov_vod",
+                    support_label_downgrade="limited_data",
+                )
+            )
+            continue
+        decisions.append(
+            VodClaimEvidenceCompatibilityDecision(
+                claim_id=claim.id,
+                evidence_item_id=evidence_ref.evidence_item_id,
+                evidence_scope=evidence_ref.evidence_scope,
+                claim_requires_player_pov=claim_requires_player_pov,
+                allowed=True,
+                reason_code="vod_claim_evidence_compatible",
+                reason="The VOD evidence scope is compatible with the claim requirements.",
+                required_evidence_scope=None,
+                support_label_downgrade=None,
+            )
+        )
+    return tuple(decisions)
+
+
 def validate_timeline_candidate_claims(
     *,
     tenant_id: str,
@@ -4301,11 +4374,39 @@ def _assert_vod_confirmed_claim_rows_scope(
                     "vod_confirmed claim evidence must come from VOD evidence scope",
                     status_code=422,
                 )
+            compatibility_decisions = validate_vod_claim_evidence_compatibility(claim)
+            blocked_decision = next(
+                (
+                    decision
+                    for decision in compatibility_decisions
+                    if (
+                        decision.evidence_item_id == evidence_ref.evidence_item_id
+                        and not decision.allowed
+                    )
+                ),
+                None,
+            )
+            if blocked_decision is not None:
+                raise RiotApiError(blocked_decision.reason_code, status_code=422)
             if not evidence_ref.retrieval_allowed or evidence_ref.source_deleted_at is not None:
                 raise RiotApiError(
                     "deleted or retrieval-disabled VOD evidence cannot write claims",
                     status_code=409,
                 )
+
+
+def _vod_claim_requires_player_pov(claim: TimelineCandidateClaim) -> bool:
+    if any(
+        bool(evidence_ref.compatibility.get("player_pov_required"))
+        for evidence_ref in claim.evidence_refs
+    ):
+        return True
+    return any(
+        error_code == "timeline_claim_requires_player_pov"
+        for _, error_code, _ in _timeline_only_unsupported_claim_categories(
+            claim_text=claim.claim_text,
+        )
+    )
 
 
 def _timeline_review_window_for_claim(

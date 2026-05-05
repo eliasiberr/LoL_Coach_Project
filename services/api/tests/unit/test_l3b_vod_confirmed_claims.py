@@ -7,13 +7,20 @@ from app.riot import (
     RiotApiError,
     TimelineCandidateClaim,
     TimelineCandidateClaimEvidenceRef,
+    validate_vod_claim_evidence_compatibility,
     write_vod_confirmed_claims_under_canonical_finding,
 )
 
 pytestmark = pytest.mark.layer_3b
 
 
-def _vod_evidence_ref(*, claim_id: str, evidence_item_id: str) -> TimelineCandidateClaimEvidenceRef:
+def _vod_evidence_ref(
+    *,
+    claim_id: str,
+    evidence_item_id: str,
+    evidence_scope: str = "replay_world_vod",
+    player_pov_required: bool = False,
+) -> TimelineCandidateClaimEvidenceRef:
     return TimelineCandidateClaimEvidenceRef(
         id=f"{claim_id}-evidence-ref",
         claim_id=claim_id,
@@ -22,14 +29,14 @@ def _vod_evidence_ref(*, claim_id: str, evidence_item_id: str) -> TimelineCandid
         evidence_item_id=evidence_item_id,
         evidence_item_source_object_id="vod-source-object-1",
         ref_role="primary",
-        evidence_scope="replay_world_vod",
+        evidence_scope=evidence_scope,
         support_label="vod_confirmed",
         retrieval_allowed=True,
         source_deleted_at=None,
         compatibility={
             "clip_visibly_supports_claim": True,
             "alignment_confidence_sufficient": True,
-            "player_pov_required": False,
+            "player_pov_required": player_pov_required,
         },
     )
 
@@ -42,6 +49,8 @@ def _vod_claim(
     claim_type: str,
     claim_text: str,
     evidence_item_id: str,
+    evidence_scope: str = "replay_world_vod",
+    player_pov_required: bool = False,
 ) -> TimelineCandidateClaim:
     return TimelineCandidateClaim(
         id=claim_id,
@@ -62,7 +71,14 @@ def _vod_claim(
         unknown=("Camera attention and cursor intent still require player-POV evidence.",),
         repeatable_cue=None,
         data_limitations=("Replay-world VOD is not player-POV evidence.",),
-        evidence_refs=(_vod_evidence_ref(claim_id=claim_id, evidence_item_id=evidence_item_id),),
+        evidence_refs=(
+            _vod_evidence_ref(
+                claim_id=claim_id,
+                evidence_item_id=evidence_item_id,
+                evidence_scope=evidence_scope,
+                player_pov_required=player_pov_required,
+            ),
+        ),
     )
 
 
@@ -174,4 +190,70 @@ class TestL3BVodConfirmedCanonicalClaims(unittest.TestCase):
                 tenant_id="tenant-1",
                 user_id="user-1",
                 claims=(limited_primary, positive_claim),
+            )
+
+    def test_replay_world_vod_is_not_player_pov_validator__T_L3B_UT_029(
+        self,
+    ) -> None:
+        replay_world_claim = _vod_claim(
+            claim_id="vod-claim-player-pov",
+            claim_order=1,
+            claim_role="primary_improvement",
+            claim_type="camera_awareness_requires_player_pov",
+            claim_text="You missed this because of camera awareness and cursor movement.",
+            evidence_item_id="vod-evidence-replay-world",
+            evidence_scope="replay_world_vod",
+            player_pov_required=True,
+        )
+        uploaded_pov_claim = replace(
+            replay_world_claim,
+            id="vod-claim-uploaded-pov",
+            evidence_refs=(
+                _vod_evidence_ref(
+                    claim_id="vod-claim-uploaded-pov",
+                    evidence_item_id="vod-evidence-uploaded-pov",
+                    evidence_scope="uploaded_player_pov_vod",
+                    player_pov_required=True,
+                ),
+            ),
+        )
+
+        replay_world_decisions = validate_vod_claim_evidence_compatibility(replay_world_claim)
+        uploaded_pov_decisions = validate_vod_claim_evidence_compatibility(uploaded_pov_claim)
+
+        self.assertEqual(1, len(replay_world_decisions))
+        self.assertFalse(replay_world_decisions[0].allowed)
+        self.assertTrue(replay_world_decisions[0].claim_requires_player_pov)
+        self.assertEqual(
+            "replay_world_vod_not_player_pov",
+            replay_world_decisions[0].reason_code,
+        )
+        self.assertEqual(
+            "uploaded_player_pov_vod",
+            replay_world_decisions[0].required_evidence_scope,
+        )
+        self.assertEqual("limited_data", replay_world_decisions[0].support_label_downgrade)
+
+        self.assertEqual(1, len(uploaded_pov_decisions))
+        self.assertTrue(uploaded_pov_decisions[0].allowed)
+        self.assertTrue(uploaded_pov_decisions[0].claim_requires_player_pov)
+        self.assertEqual(
+            "uploaded_player_pov_vod",
+            uploaded_pov_decisions[0].evidence_scope,
+        )
+
+        positive_claim = _vod_claim(
+            claim_id="vod-claim-positive",
+            claim_order=2,
+            claim_role="positive_behavior",
+            claim_type="positive_visible_in_clip",
+            claim_text="You kited back after the first engage and preserved flash.",
+            evidence_item_id="vod-evidence-positive",
+        )
+
+        with self.assertRaisesRegex(RiotApiError, "replay_world_vod_not_player_pov"):
+            write_vod_confirmed_claims_under_canonical_finding(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                claims=(replay_world_claim, positive_claim),
             )
