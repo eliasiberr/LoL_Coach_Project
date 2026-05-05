@@ -10,6 +10,7 @@ from app.render_status import (
     RenderWorkerHealth,
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
+    plan_render_worker_pool_environment,
     plan_replay_render_job_orchestration,
     preview_render_queue_admission,
     preview_render_worker_lease,
@@ -280,6 +281,21 @@ class ReplayRenderJobOrchestrationRequest(BaseModel):
     requested_review_scope: str = Field(default="selected_window", min_length=1, max_length=48)
     full_game_rendering_requested: bool = False
     multi_window_bundle_requested: bool = False
+
+
+class RenderWorkerPoolPlanRequest(BaseModel):
+    source_tenant_id: str = Field(min_length=1, max_length=128)
+    source_user_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    active_environment_ref: str = Field(min_length=1, max_length=128)
+    required_client_version: str = Field(min_length=1, max_length=128)
+    render_profile_id: str = Field(min_length=1, max_length=128)
+    capabilities: list[RenderWorkerCapabilitiesRequest] = Field(min_length=1, max_length=8)
+    active_render_jobs: int = Field(ge=0)
+    queued_render_jobs: int = Field(ge=0)
+    source_deleted: bool = False
+    requested_environment_family: str | None = Field(default=None, max_length=128)
 
 
 app = FastAPI(
@@ -1231,6 +1247,61 @@ def preview_vod_replay_render_job_orchestration(
 
     return {
         "status": "render_job_orchestration_previewed",
+        "layer": "L3B",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **plan.as_dict(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-worker-pool/plan-preview",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def preview_vod_replay_render_worker_pool_plan(
+    request: RenderWorkerPoolPlanRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        capabilities = tuple(
+            register_render_worker_capabilities(
+                worker_id_ref=capability.worker_id_ref,
+                environment_family=capability.environment_family,
+                supported_client_versions=tuple(capability.supported_client_versions),
+                supported_profiles=tuple(capability.supported_profiles),
+                max_concurrency=capability.max_concurrency,
+                health=capability.health,
+                replay_control_enabled=capability.replay_control_enabled,
+                replay_api_reachable=capability.replay_api_reachable,
+                replay_api_schema_compatible=capability.replay_api_schema_compatible,
+            )
+            for capability in request.capabilities
+        )
+        plan = plan_render_worker_pool_environment(
+            scope=scope,
+            source_tenant_id=request.source_tenant_id,
+            source_user_id=request.source_user_id,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            active_environment_ref=request.active_environment_ref,
+            required_client_version=request.required_client_version,
+            render_profile_id=request.render_profile_id,
+            capabilities=capabilities,
+            active_render_jobs=request.active_render_jobs,
+            queued_render_jobs=request.queued_render_jobs,
+            source_deleted=request.source_deleted,
+            requested_environment_family=request.requested_environment_family,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "render_worker_pool_plan_previewed",
         "layer": "L3B",
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,

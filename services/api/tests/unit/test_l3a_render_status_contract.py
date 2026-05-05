@@ -15,6 +15,7 @@ from app.render_status import (
     RenderWorkerHealth,
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
+    plan_render_worker_pool_environment,
     plan_replay_render_job_orchestration,
     preview_render_queue_admission,
     preview_render_worker_lease,
@@ -327,6 +328,140 @@ def test_render_job_orchestration_source_deleted_disables_retrieval__T_L3B_IT_02
     expect_false(plan.evidence_writes_allowed, "deleted source must block evidence writes")
     expect_false(plan.model_context_allowed, "deleted source must block model context")
     expect_false(plan.lease_preview_allowed, "deleted source must not advance to lease")
+
+
+@pytest.mark.layer_3b
+def test_render_worker_pool_plan_selects_one_environment_under_private_cap__T_L3B_IT_024() -> None:
+    second_worker = register_render_worker_capabilities(
+        worker_id_ref="mock-worker-ref-2",
+        environment_family="mock_replay_control",
+        supported_client_versions=("current_patch",),
+        supported_profiles=(PRIVATE_BETA_RENDER_PROFILE_ID,),
+        max_concurrency=1,
+        health=RenderWorkerHealth.READY,
+        replay_control_enabled=True,
+        replay_api_reachable=True,
+        replay_api_schema_compatible=True,
+    )
+    plan = plan_render_worker_pool_environment(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        active_environment_ref="current-patch-env-1",
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=(compatible_capabilities(), second_worker),
+        active_render_jobs=1,
+        queued_render_jobs=0,
+        requested_environment_family="mock_replay_control",
+    )
+    payload = plan.as_dict()
+
+    expect_true(plan.pool_id.startswith("render-worker-pool-"), "pool id should be opaque")
+    expect_equal(plan.status, "ready")
+    expect_equal(plan.environment_family, "mock_replay_control")
+    expect_equal(plan.worker_count, 2)
+    expect_equal(plan.ready_worker_count, 2)
+    expect_equal(plan.max_pool_concurrency, PRIVATE_BETA_MAX_RENDER_CONCURRENCY)
+    expect_equal(plan.hard_concurrency_cap, PRIVATE_BETA_MAX_RENDER_CONCURRENCY)
+    expect_true(plan.lease_preview_allowed, "pool below hard cap should allow lease preview")
+    expect_true(plan.single_environment_active, "L3B must plan one environment family")
+    expect_true(plan.selected_window_only, "worker pool plan must stay selected-window only")
+    expect_false(plan.local_path_required, "API pool plan must not expose host paths")
+    expect_false(plan.billing_decision_allowed, "pool plan must not decide billing")
+    expect_false(plan.secrets_exposed, "pool plan must not expose secrets")
+    expect_equal(payload["selected_worker_refs"], ["mock-worker-ref", "mock-worker-ref-2"])
+    if plan.queue_admission is None:
+        raise AssertionError("ready pool must include queue admission")
+    expect_equal(plan.queue_admission.metric_name, "render_queue_saturation")
+
+
+@pytest.mark.layer_3b
+def test_worker_pool_blocks_multi_env_and_active_sessions__T_L3B_IT_024() -> None:
+    alternate_environment = register_render_worker_capabilities(
+        worker_id_ref="mock-worker-ref-2",
+        environment_family="other_replay_control",
+        supported_client_versions=("current_patch",),
+        supported_profiles=(PRIVATE_BETA_RENDER_PROFILE_ID,),
+        max_concurrency=1,
+        health=RenderWorkerHealth.READY,
+        replay_control_enabled=True,
+        replay_api_reachable=True,
+        replay_api_schema_compatible=True,
+    )
+
+    with pytest.raises(RenderStatusContractError) as active:
+        plan_render_worker_pool_environment(
+            scope=require_tenant_scope("tenant-a", "user-a"),
+            source_tenant_id="tenant-a",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="active",
+            active_environment_ref="current-patch-env-1",
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=(compatible_capabilities(),),
+            active_render_jobs=0,
+            queued_render_jobs=0,
+        )
+    expect_equal(active.value.error_code, "not_yet_post_game")
+    expect_equal(active.value.blocked_resource, "render_worker_pool")
+
+    with pytest.raises(RenderStatusContractError) as multiple_environments:
+        plan_render_worker_pool_environment(
+            scope=require_tenant_scope("tenant-a", "user-a"),
+            source_tenant_id="tenant-a",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="processing",
+            active_environment_ref="current-patch-env-1",
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=(compatible_capabilities(), alternate_environment),
+            active_render_jobs=0,
+            queued_render_jobs=0,
+        )
+    expect_equal(multiple_environments.value.error_code, "multiple_render_environments_blocked")
+    expect_equal(multiple_environments.value.blocked_resource, "environment_family")
+
+
+@pytest.mark.layer_3b
+def test_render_worker_pool_plan_waits_without_compatible_ready_worker__T_L3B_IT_024() -> None:
+    unavailable_worker = register_render_worker_capabilities(
+        worker_id_ref="mock-worker-ref-unavailable",
+        environment_family="mock_replay_control",
+        supported_client_versions=("current_patch",),
+        supported_profiles=(PRIVATE_BETA_RENDER_PROFILE_ID,),
+        max_concurrency=1,
+        health=RenderWorkerHealth.UNAVAILABLE,
+        replay_control_enabled=True,
+        replay_api_reachable=True,
+        replay_api_schema_compatible=True,
+    )
+    plan = plan_render_worker_pool_environment(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="published",
+        active_environment_ref="current-patch-env-1",
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=(unavailable_worker,),
+        active_render_jobs=0,
+        queued_render_jobs=0,
+    )
+
+    expect_equal(plan.status, "waiting_for_supported_environment")
+    expect_equal(plan.ready_worker_count, 0)
+    expect_equal(plan.unavailable_worker_count, 1)
+    expect_false(plan.lease_preview_allowed, "unavailable pools must not lease")
+    expect_equal(
+        plan.as_dict()["fallback_options"],
+        ["timeline_only_review", "manual_video_upload", "retry_compatible_environment"],
+    )
 
 
 def test_non_portable_worker_bindings_are_rejected__T_L3A_CT_017() -> None:

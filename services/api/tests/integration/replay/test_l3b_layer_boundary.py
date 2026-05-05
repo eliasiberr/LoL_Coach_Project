@@ -192,3 +192,87 @@ def test_l3b_render_job_orchestration_api_is_post_game_selected_window_only__T_L
         raise AssertionError("full-game render requests must be blocked in L3B")
     if full_game_response.json()["detail"]["error_code"] != "full_game_rendering_blocked":
         raise AssertionError("full-game rejection must expose a canonical block code")
+
+
+def test_l3b_render_worker_pool_plan_api_uses_one_environment_and_private_cap__T_L3B_IT_024() -> (
+    None
+):
+    client = TestClient(app)
+    headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}
+    worker = {
+        "worker_id_ref": "mock-worker-ref",
+        "environment_family": "mock_replay_control",
+        "supported_client_versions": ["current_patch"],
+        "supported_profiles": ["current_patch_720p30"],
+        "max_concurrency": 2,
+        "health": "ready",
+        "replay_control_enabled": True,
+        "replay_api_reachable": True,
+        "replay_api_schema_compatible": True,
+    }
+    request = {
+        "source_tenant_id": "tenant-a",
+        "source_user_id": "user-a",
+        "source_session_id": "source-session-1",
+        "source_session_state": "processing",
+        "active_environment_ref": "current-patch-env-1",
+        "required_client_version": "current_patch",
+        "render_profile_id": "current_patch_720p30",
+        "capabilities": [worker],
+        "active_render_jobs": 1,
+        "queued_render_jobs": 0,
+        "requested_environment_family": "mock_replay_control",
+    }
+
+    response = client.post(
+        "/vod-replay/render-worker-pool/plan-preview",
+        headers=headers,
+        json=request,
+    )
+    active_response = client.post(
+        "/vod-replay/render-worker-pool/plan-preview",
+        headers=headers,
+        json={**request, "source_session_state": "active"},
+    )
+    multi_environment_response = client.post(
+        "/vod-replay/render-worker-pool/plan-preview",
+        headers=headers,
+        json={
+            **request,
+            "capabilities": [
+                worker,
+                {**worker, "worker_id_ref": "mock-worker-ref-2", "environment_family": "other"},
+            ],
+        },
+    )
+
+    if response.status_code != 202:
+        raise AssertionError(f"expected worker pool plan 202, got {response.status_code}")
+    payload = response.json()
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("worker pool endpoint must remain tenant scoped")
+    if payload["status"] != "ready":
+        raise AssertionError("compatible worker pool should be ready")
+    if not payload["post_game_only"] or not payload["selected_window_only"]:
+        raise AssertionError("worker pool plan must stay post-game and selected-window only")
+    if not payload["single_environment_active"]:
+        raise AssertionError("L3B must expose exactly one active render environment")
+    if payload["max_pool_concurrency"] != 2 or payload["hard_concurrency_cap"] != 2:
+        raise AssertionError("worker pool plan must honor the private beta hard cap")
+    if payload["local_path_required"]:
+        raise AssertionError("worker pool plan must not require host-local paths from API clients")
+    if payload["billing_decision_allowed"] or payload["secrets_exposed"]:
+        raise AssertionError("worker pool plan must not decide billing or expose secrets")
+    if payload["queue_admission"]["metric_name"] != "render_queue_saturation":
+        raise AssertionError("worker pool plan must include queue saturation metrics")
+    if active_response.status_code != 409:
+        raise AssertionError("active source sessions must be rejected before pool planning")
+    if active_response.json()["detail"]["error_code"] != "not_yet_post_game":
+        raise AssertionError("active-session rejection must use the post-game lockout code")
+    if multi_environment_response.status_code != 409:
+        raise AssertionError("multi-environment pools must be rejected in L3B")
+    if (
+        multi_environment_response.json()["detail"]["error_code"]
+        != "multiple_render_environments_blocked"
+    ):
+        raise AssertionError("multi-environment rejection must expose a canonical block code")

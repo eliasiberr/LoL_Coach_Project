@@ -191,6 +191,68 @@ class RenderJobOrchestrationPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class RenderWorkerPoolPlan:
+    pool_id: str
+    source_session_id: str
+    environment_family: str
+    active_environment_ref: str
+    required_client_version: str
+    render_profile_id: str
+    worker_count: int
+    ready_worker_count: int
+    degraded_worker_count: int
+    unavailable_worker_count: int
+    selected_worker_refs: tuple[str, ...]
+    max_pool_concurrency: int
+    hard_concurrency_cap: int
+    active_render_jobs: int
+    queued_render_jobs: int
+    queue_admission: RenderQueueAdmission | None
+    status: str
+    lease_preview_allowed: bool
+    fallback_options: tuple[RenderFallbackOption, ...]
+    tenant_filters: dict[str, str]
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    single_environment_active: bool = True
+    local_path_required: bool = False
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "pool_id": self.pool_id,
+            "source_session_id": self.source_session_id,
+            "environment_family": self.environment_family,
+            "active_environment_ref": self.active_environment_ref,
+            "required_client_version": self.required_client_version,
+            "render_profile_id": self.render_profile_id,
+            "worker_count": self.worker_count,
+            "ready_worker_count": self.ready_worker_count,
+            "degraded_worker_count": self.degraded_worker_count,
+            "unavailable_worker_count": self.unavailable_worker_count,
+            "selected_worker_refs": list(self.selected_worker_refs),
+            "max_pool_concurrency": self.max_pool_concurrency,
+            "hard_concurrency_cap": self.hard_concurrency_cap,
+            "active_render_jobs": self.active_render_jobs,
+            "queued_render_jobs": self.queued_render_jobs,
+            "queue_admission": (
+                self.queue_admission.as_dict() if self.queue_admission is not None else None
+            ),
+            "status": self.status,
+            "lease_preview_allowed": self.lease_preview_allowed,
+            "fallback_options": [option.value for option in self.fallback_options],
+            "tenant_filters": self.tenant_filters,
+            "post_game_only": self.post_game_only,
+            "selected_window_only": self.selected_window_only,
+            "single_environment_active": self.single_environment_active,
+            "local_path_required": self.local_path_required,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class RenderWorkerCapabilities:
     worker_id_ref: str
     environment_family: str
@@ -605,6 +667,164 @@ def plan_replay_render_job_orchestration(
     )
 
 
+def plan_render_worker_pool_environment(
+    *,
+    scope: TenantScope,
+    source_tenant_id: str,
+    source_user_id: str,
+    source_session_id: str,
+    source_session_state: str,
+    active_environment_ref: str,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: tuple[RenderWorkerCapabilities, ...],
+    active_render_jobs: int,
+    queued_render_jobs: int,
+    source_deleted: bool = False,
+    requested_environment_family: str | None = None,
+) -> RenderWorkerPoolPlan:
+    _require_post_game(source_session_state, blocked_resource="render_worker_pool")
+    _require_same_scope(
+        scope,
+        source_tenant_id=source_tenant_id,
+        source_user_id=source_user_id,
+        blocked_resource="render_worker_pool.source_session_id",
+    )
+    source_session_id = _require_non_empty(source_session_id, field_name="source_session_id")
+    active_environment_ref = _portable_ref(
+        active_environment_ref,
+        field_name="active_environment_ref",
+    )
+    required_client_version = _portable_ref(
+        required_client_version,
+        field_name="required_client_version",
+    )
+    render_profile_id = _portable_ref(render_profile_id, field_name="render_profile_id")
+    if not capabilities:
+        raise RenderStatusContractError(
+            error_code="render_worker_pool_required",
+            reason="render worker pool plan requires at least one registered worker capability",
+            blocked_resource="render_worker_capabilities",
+        )
+    if render_profile_id != PRIVATE_BETA_RENDER_PROFILE_ID:
+        raise RenderStatusContractError(
+            error_code="unsupported_render_profile",
+            reason="L3B worker pools only support the private beta selected-window profile",
+            blocked_resource="render_profile_id",
+        )
+
+    environment_family = _single_environment_family(
+        capabilities,
+        requested_environment_family=requested_environment_family,
+    )
+    pool_id = _stable_pool_id(
+        scope=scope,
+        source_session_id=source_session_id,
+        environment_family=environment_family,
+        active_environment_ref=active_environment_ref,
+    )
+    ready_workers = tuple(
+        capability
+        for capability in capabilities
+        if capability.can_accept_lease_for(
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+        )
+    )
+    degraded_worker_count = sum(
+        1 for capability in capabilities if capability.health == RenderWorkerHealth.DEGRADED
+    )
+    unavailable_worker_count = sum(
+        1 for capability in capabilities if capability.health == RenderWorkerHealth.UNAVAILABLE
+    )
+
+    if source_deleted:
+        return _pool_plan(
+            pool_id=pool_id,
+            scope=scope,
+            source_session_id=source_session_id,
+            environment_family=environment_family,
+            active_environment_ref=active_environment_ref,
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+            capabilities=capabilities,
+            ready_workers=(),
+            degraded_worker_count=degraded_worker_count,
+            unavailable_worker_count=unavailable_worker_count,
+            active_render_jobs=active_render_jobs,
+            queued_render_jobs=queued_render_jobs,
+            queue_admission=None,
+            status="source_deleted",
+            lease_preview_allowed=False,
+            fallback_options=(),
+        )
+
+    if not ready_workers:
+        return _pool_plan(
+            pool_id=pool_id,
+            scope=scope,
+            source_session_id=source_session_id,
+            environment_family=environment_family,
+            active_environment_ref=active_environment_ref,
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+            capabilities=capabilities,
+            ready_workers=ready_workers,
+            degraded_worker_count=degraded_worker_count,
+            unavailable_worker_count=unavailable_worker_count,
+            active_render_jobs=active_render_jobs,
+            queued_render_jobs=queued_render_jobs,
+            queue_admission=None,
+            status="waiting_for_supported_environment",
+            lease_preview_allowed=False,
+            fallback_options=(
+                RenderFallbackOption.TIMELINE_ONLY_REVIEW,
+                RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
+                RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+            ),
+        )
+
+    pool_capacity = min(
+        sum(capability.max_concurrency for capability in ready_workers),
+        PRIVATE_BETA_MAX_RENDER_CONCURRENCY,
+    )
+    synthetic_pool_capability = RenderWorkerCapabilities(
+        worker_id_ref="private-beta-render-pool",
+        environment_family=environment_family,
+        supported_client_versions=(required_client_version,),
+        supported_profiles=(render_profile_id,),
+        max_concurrency=pool_capacity,
+        health=RenderWorkerHealth.READY,
+        replay_control_enabled=True,
+        replay_api_reachable=True,
+        replay_api_schema_compatible=True,
+    )
+    admission = preview_render_queue_admission(
+        capabilities=synthetic_pool_capability,
+        active_render_jobs=active_render_jobs,
+        queued_render_jobs=queued_render_jobs,
+    )
+    return _pool_plan(
+        pool_id=pool_id,
+        scope=scope,
+        source_session_id=source_session_id,
+        environment_family=environment_family,
+        active_environment_ref=active_environment_ref,
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        capabilities=capabilities,
+        ready_workers=ready_workers,
+        degraded_worker_count=degraded_worker_count,
+        unavailable_worker_count=unavailable_worker_count,
+        active_render_jobs=active_render_jobs,
+        queued_render_jobs=queued_render_jobs,
+        queue_admission=admission,
+        status="ready",
+        lease_preview_allowed=admission.accepted_for_lease,
+        fallback_options=(),
+    )
+
+
 def preview_render_worker_lease(
     *,
     scope: TenantScope,
@@ -891,6 +1111,79 @@ def _require_selected_window_bounds(
         )
 
 
+def _single_environment_family(
+    capabilities: tuple[RenderWorkerCapabilities, ...],
+    *,
+    requested_environment_family: str | None,
+) -> str:
+    families = frozenset(capability.environment_family for capability in capabilities)
+    if len(families) != 1:
+        raise RenderStatusContractError(
+            error_code="multiple_render_environments_blocked",
+            reason="L3B private beta supports only one active render environment family",
+            blocked_resource="environment_family",
+        )
+    environment_family = next(iter(families))
+    if requested_environment_family is not None:
+        requested = _portable_ref(
+            requested_environment_family,
+            field_name="requested_environment_family",
+        )
+        if requested != environment_family:
+            raise RenderStatusContractError(
+                error_code="render_environment_family_mismatch",
+                reason="requested render environment does not match the active pool family",
+                blocked_resource="requested_environment_family",
+            )
+    return environment_family
+
+
+def _pool_plan(
+    *,
+    pool_id: str,
+    scope: TenantScope,
+    source_session_id: str,
+    environment_family: str,
+    active_environment_ref: str,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: tuple[RenderWorkerCapabilities, ...],
+    ready_workers: tuple[RenderWorkerCapabilities, ...],
+    degraded_worker_count: int,
+    unavailable_worker_count: int,
+    active_render_jobs: int,
+    queued_render_jobs: int,
+    queue_admission: RenderQueueAdmission | None,
+    status: str,
+    lease_preview_allowed: bool,
+    fallback_options: tuple[RenderFallbackOption, ...],
+) -> RenderWorkerPoolPlan:
+    return RenderWorkerPoolPlan(
+        pool_id=pool_id,
+        source_session_id=source_session_id,
+        environment_family=environment_family,
+        active_environment_ref=active_environment_ref,
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        worker_count=len(capabilities),
+        ready_worker_count=len(ready_workers),
+        degraded_worker_count=degraded_worker_count,
+        unavailable_worker_count=unavailable_worker_count,
+        selected_worker_refs=tuple(worker.worker_id_ref for worker in ready_workers),
+        max_pool_concurrency=(
+            queue_admission.max_concurrency if queue_admission is not None else 0
+        ),
+        hard_concurrency_cap=PRIVATE_BETA_MAX_RENDER_CONCURRENCY,
+        active_render_jobs=active_render_jobs,
+        queued_render_jobs=queued_render_jobs,
+        queue_admission=queue_admission,
+        status=status,
+        lease_preview_allowed=lease_preview_allowed,
+        fallback_options=fallback_options,
+        tenant_filters=scope.identity_filters(),
+    )
+
+
 def _assert_known_render_job_status(status: str) -> None:
     if status not in REPLAY_RENDER_JOB_STATES:
         raise RenderStatusContractError(
@@ -997,3 +1290,24 @@ def _stable_render_job_id(
         ).encode("utf-8")
     ).hexdigest()[:24]
     return f"replay-render-job-{digest}"
+
+
+def _stable_pool_id(
+    *,
+    scope: TenantScope,
+    source_session_id: str,
+    environment_family: str,
+    active_environment_ref: str,
+) -> str:
+    digest = sha256(
+        "|".join(
+            (
+                scope.tenant_id,
+                scope.user_id,
+                source_session_id,
+                environment_family,
+                active_environment_ref,
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    return f"render-worker-pool-{digest}"
