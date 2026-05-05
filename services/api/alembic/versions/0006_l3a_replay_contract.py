@@ -165,12 +165,21 @@ RENDER_FAILURE_CODES: Final[tuple[str, ...]] = (
     "source_deleted",
 )
 
+STATE_MACHINE_FAMILIES: Final[tuple[str, ...]] = (
+    "replay_assets",
+    "replay_render_jobs",
+    "vod_assets",
+    "vod_analysis_jobs",
+    "vod_segments",
+)
+
 L3A_REPLAY_CONTRACT_TABLES: Final[tuple[str, ...]] = (
     "replay_assets",
     "replay_render_jobs",
     "vod_assets",
     "vod_analysis_jobs",
     "vod_segments",
+    "vod_replay_state_transition_events",
 )
 
 
@@ -579,9 +588,48 @@ def upgrade() -> None:
             name="uq_vod_segments_job_segment_key",
         ),
     )
+    op.create_table(
+        "vod_replay_state_transition_events",
+        sa.Column("id", sa.String(length=64), primary_key=True),
+        sa.Column("tenant_id", sa.String(length=64), sa.ForeignKey("tenants.id"), nullable=False),
+        sa.Column("user_id", sa.String(length=64), sa.ForeignKey("users.id"), nullable=False),
+        sa.Column("state_machine_family", sa.String(length=48), nullable=False),
+        sa.Column("entity_id", sa.String(length=64), nullable=False),
+        sa.Column("from_state", sa.String(length=64), nullable=False),
+        sa.Column("to_state", sa.String(length=64), nullable=False),
+        sa.Column("transition_anchor", sa.String(length=80), nullable=False),
+        sa.Column("source_of_truth", sa.String(length=40), nullable=False),
+        sa.Column("worker_state_ignored", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("metadata_json", sa.JSON(), nullable=False),
+        *_timestamps(),
+        _in_constraint(
+            "state_machine_family",
+            STATE_MACHINE_FAMILIES,
+            "ck_vod_replay_state_events_family",
+        ),
+        sa.CheckConstraint(
+            "transition_anchor like 'ST-§10.0-%'",
+            name="ck_vod_replay_state_events_anchor",
+        ),
+        sa.CheckConstraint(
+            "source_of_truth = 'postgres'",
+            name="ck_vod_replay_state_events_source_of_truth",
+        ),
+        sa.CheckConstraint(
+            "worker_state_ignored = true",
+            name="ck_vod_replay_state_events_worker_state_ignored",
+        ),
+        sa.UniqueConstraint(
+            "state_machine_family",
+            "entity_id",
+            "transition_anchor",
+            name="uq_vod_replay_state_events_transition",
+        ),
+    )
 
 
 def downgrade() -> None:
+    op.drop_table("vod_replay_state_transition_events")
     op.drop_table("vod_segments")
     op.drop_table("vod_analysis_jobs")
     op.drop_table("vod_assets")

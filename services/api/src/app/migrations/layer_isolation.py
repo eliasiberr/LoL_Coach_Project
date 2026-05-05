@@ -57,6 +57,7 @@ LAYER_SCHEMA_OBJECTS: Mapping[str, frozenset[str]] = {
             "replay_render_jobs",
             "vod_analysis_jobs",
             "vod_assets",
+            "vod_replay_state_transition_events",
             "vod_segments",
         }
     ),

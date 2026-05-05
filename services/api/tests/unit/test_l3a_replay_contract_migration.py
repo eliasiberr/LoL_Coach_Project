@@ -9,15 +9,27 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
+from sqlalchemy.exc import IntegrityError
 
 from app.replay_contract import (
     REPLAY_ASSET_TERMINAL_STATES,
+    STATE_MACHINE_FAMILIES,
+    STATE_MACHINE_FAMILY_REPLAY_ASSETS,
+    STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+    STATE_MACHINE_FAMILY_VOD_ANALYSIS_JOBS,
+    STATE_MACHINE_FAMILY_VOD_ASSETS,
+    STATE_MACHINE_FAMILY_VOD_SEGMENTS,
+    STATE_MACHINE_STATES,
+    STATE_MACHINE_TRANSITION_ANCHORS,
     VOD_ANALYSIS_JOB_TERMINAL_STATES,
     VOD_ASSET_TERMINAL_STATES,
     VOD_SEGMENT_TERMINAL_STATES,
     ReplayAssetStateTransitionError,
+    StateTransitionError,
     assert_replay_asset_transition,
+    assert_state_transition,
     describe_replay_asset_transition,
+    describe_state_transition,
 )
 
 MIGRATION_DIR = Path(__file__).parents[2] / "alembic" / "versions"
@@ -48,7 +60,281 @@ def tuple_constant(migration: MigrationNamespace, name: str) -> tuple[str, ...]:
     return cast(tuple[str, ...], migration[name])
 
 
+TransitionCase = tuple[str, str, str]
+
+REPLAY_ASSET_TRANSITION_CASES: tuple[TransitionCase, ...] = (
+    ("created", "upload_pending", "ST-§10.0-RA-001"),
+    ("upload_pending", "uploaded", "ST-§10.0-RA-002"),
+    ("uploaded", "checksum_verified", "ST-§10.0-RA-003"),
+    ("checksum_verified", "metadata_extracting", "ST-§10.0-RA-004"),
+    ("metadata_extracting", "metadata_ready", "ST-§10.0-RA-005"),
+    ("metadata_ready", "linked_to_match", "ST-§10.0-RA-006"),
+    ("linked_to_match", "renderable_candidate", "ST-§10.0-RA-007"),
+)
+
+REPLAY_RENDER_JOB_TRANSITION_CASES: tuple[TransitionCase, ...] = (
+    ("created", "render_planning", "ST-§10.0-RRJ-001"),
+    (
+        "render_planning",
+        "waiting_for_supported_environment",
+        "ST-§10.0-RRJ-002",
+    ),
+    ("waiting_for_supported_environment", "queued", "ST-§10.0-RRJ-003"),
+    ("queued", "leased", "ST-§10.0-RRJ-004"),
+    ("leased", "worker_preflight", "ST-§10.0-RRJ-005"),
+    ("worker_preflight", "rendering", "ST-§10.0-RRJ-006"),
+    ("rendering", "artifact_uploading", "ST-§10.0-RRJ-007"),
+    ("artifact_uploading", "artifact_verifying", "ST-§10.0-RRJ-008"),
+    ("artifact_verifying", "completed", "ST-§10.0-RRJ-009"),
+)
+
+VOD_ASSET_TRANSITION_CASES: tuple[TransitionCase, ...] = (
+    ("created", "upload_pending", "ST-§10.0-VA-001"),
+    ("upload_pending", "uploaded", "ST-§10.0-VA-002"),
+    ("uploaded", "checksum_verified", "ST-§10.0-VA-003"),
+    ("checksum_verified", "probing", "ST-§10.0-VA-004"),
+    ("probing", "ready_for_analysis", "ST-§10.0-VA-005"),
+    ("ready_for_analysis", "analysis_linked", "ST-§10.0-VA-006"),
+    ("analysis_linked", "archived", "ST-§10.0-VA-007"),
+)
+
+VOD_ANALYSIS_JOB_TRANSITION_CASES: tuple[TransitionCase, ...] = (
+    ("created", "credit_hold_pending", "ST-§10.0-VAJ-001"),
+    ("credit_hold_pending", "queued", "ST-§10.0-VAJ-002"),
+    ("queued", "selecting_segments", "ST-§10.0-VAJ-003"),
+    ("selecting_segments", "analyzing_segments", "ST-§10.0-VAJ-004"),
+    ("analyzing_segments", "merging_observations", "ST-§10.0-VAJ-005"),
+    ("merging_observations", "generating_findings", "ST-§10.0-VAJ-006"),
+    ("generating_findings", "quality_checking", "ST-§10.0-VAJ-007"),
+    (
+        "quality_checking",
+        "awaiting_user_acceptance_for_partial",
+        "ST-§10.0-VAJ-008",
+    ),
+    (
+        "awaiting_user_acceptance_for_partial",
+        "publishing",
+        "ST-§10.0-VAJ-009",
+    ),
+    ("publishing", "completed", "ST-§10.0-VAJ-010"),
+)
+
+VOD_SEGMENT_TRANSITION_CASES: tuple[TransitionCase, ...] = (
+    ("candidate", "selected", "ST-§10.0-SEG-001"),
+    ("selected", "queued", "ST-§10.0-SEG-002"),
+    ("queued", "running", "ST-§10.0-SEG-003"),
+    ("running", "succeeded", "ST-§10.0-SEG-004"),
+)
+
+
 class TestLayer3AReplayContractMigration(unittest.TestCase):
+    def _run_l3a_migrations(self, connection: sa.Connection) -> None:
+        context = MigrationContext.configure(connection)
+        operations = Operations(context)
+        for path in MIGRATION_PATHS:
+            run_upgrade(load_migration(path), operations)
+
+    def _assert_transition_contract(
+        self,
+        *,
+        family: str,
+        cases: tuple[TransitionCase, ...],
+    ) -> None:
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            self._run_l3a_migrations(connection)
+
+            for index, (from_state, to_state, transition_anchor) in enumerate(cases):
+                with self.subTest(family=family, transition_anchor=transition_anchor):
+                    transition = assert_state_transition(family, from_state, to_state)
+                    self.assertTrue(transition.allowed)
+                    self.assertEqual(transition.transition_anchor, transition_anchor)
+
+                    invalid_from_state = self._invalid_predecessor(
+                        family=family,
+                        from_state=from_state,
+                        to_state=to_state,
+                    )
+                    invalid_transition = describe_state_transition(
+                        family, invalid_from_state, to_state
+                    )
+                    self.assertFalse(invalid_transition.allowed)
+                    with self.assertRaises(StateTransitionError):
+                        assert_state_transition(family, invalid_from_state, to_state)
+
+                    connection.execute(
+                        sa.text(
+                            "insert into vod_replay_state_transition_events ("
+                            "id, tenant_id, user_id, state_machine_family, entity_id, "
+                            "from_state, to_state, transition_anchor, source_of_truth, "
+                            "worker_state_ignored, metadata_json"
+                            ") values ("
+                            ":id, 'tenant', 'user', :family, :entity_id, :from_state, "
+                            ":to_state, :transition_anchor, 'postgres', 1, :metadata_json"
+                            ")"
+                        ),
+                        {
+                            "id": f"event-{family}-{index}",
+                            "family": family,
+                            "entity_id": f"{family}-entity-{index}",
+                            "from_state": from_state,
+                            "to_state": to_state,
+                            "transition_anchor": transition_anchor,
+                            "metadata_json": '{"queued_worker_state":"ignored"}',
+                        },
+                    )
+
+            rows = tuple(
+                connection.execute(
+                    sa.text(
+                        "select state_machine_family, transition_anchor, source_of_truth, "
+                        "worker_state_ignored from vod_replay_state_transition_events "
+                        "order by transition_anchor"
+                    )
+                )
+            )
+
+        self.assertEqual(
+            rows,
+            tuple(
+                sorted(
+                    (family, transition_anchor, "postgres", True)
+                    for _from_state, _to_state, transition_anchor in cases
+                )
+            ),
+        )
+
+    def _invalid_predecessor(self, *, family: str, from_state: str, to_state: str) -> str:
+        anchors = STATE_MACHINE_TRANSITION_ANCHORS[family]
+        for candidate in STATE_MACHINE_STATES[family]:
+            if candidate != from_state and (candidate, to_state) not in anchors:
+                return candidate
+        self.fail(f"no invalid predecessor found for {family} transition to {to_state}")
+
+    def test_state_machine_families_are_separate_and_anchored__T_L3A_IT_041_and_003(
+        self,
+    ) -> None:
+        l3a_migration = load_migration(L3A_MIGRATION_PATH)
+
+        self.assertEqual(
+            STATE_MACHINE_FAMILIES,
+            (
+                "replay_assets",
+                "replay_render_jobs",
+                "vod_assets",
+                "vod_analysis_jobs",
+                "vod_segments",
+            ),
+        )
+        self.assertEqual(
+            STATE_MACHINE_FAMILIES,
+            tuple_constant(l3a_migration, "STATE_MACHINE_FAMILIES"),
+        )
+
+        for family in STATE_MACHINE_FAMILIES:
+            self.assertIn(family, STATE_MACHINE_STATES)
+            self.assertIn(family, STATE_MACHINE_TRANSITION_ANCHORS)
+            self.assertTrue(STATE_MACHINE_TRANSITION_ANCHORS[family])
+            for (from_state, to_state), transition_anchor in STATE_MACHINE_TRANSITION_ANCHORS[
+                family
+            ].items():
+                with self.subTest(family=family, transition_anchor=transition_anchor):
+                    self.assertIn(from_state, STATE_MACHINE_STATES[family])
+                    self.assertIn(to_state, STATE_MACHINE_STATES[family])
+                    self.assertTrue(transition_anchor.startswith("ST-§10.0-"))
+
+    def test_state_transition_audit_model__T_L3A_IT_003(self) -> None:
+        l3a_migration = load_migration(L3A_MIGRATION_PATH)
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            self._run_l3a_migrations(connection)
+
+            inspector = inspect(connection)
+            columns = {
+                column["name"]
+                for column in inspector.get_columns("vod_replay_state_transition_events")
+            }
+            constraints = {
+                constraint["name"]
+                for constraint in inspector.get_check_constraints(
+                    "vod_replay_state_transition_events"
+                )
+            }
+            tables = tuple_constant(l3a_migration, "L3A_REPLAY_CONTRACT_TABLES")
+
+        self.assertTrue(
+            {
+                "tenant_id",
+                "user_id",
+                "state_machine_family",
+                "entity_id",
+                "from_state",
+                "to_state",
+                "transition_anchor",
+                "source_of_truth",
+                "worker_state_ignored",
+                "metadata_json",
+            }.issubset(columns)
+        )
+        self.assertIn("vod_replay_state_transition_events", tables)
+        self.assertIn("ck_vod_replay_state_events_family", constraints)
+        self.assertIn("ck_vod_replay_state_events_anchor", constraints)
+        self.assertIn("ck_vod_replay_state_events_source_of_truth", constraints)
+        self.assertIn("ck_vod_replay_state_events_worker_state_ignored", constraints)
+
+    def test_audit_rejects_worker_state_as_truth__T_L3A_IT_003(self) -> None:
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            self._run_l3a_migrations(connection)
+
+            with self.assertRaises(IntegrityError):
+                connection.execute(
+                    sa.text(
+                        "insert into vod_replay_state_transition_events ("
+                        "id, tenant_id, user_id, state_machine_family, entity_id, "
+                        "from_state, to_state, transition_anchor, source_of_truth, "
+                        "worker_state_ignored, metadata_json"
+                        ") values ("
+                        "'bad-worker-truth', 'tenant', 'user', 'replay_assets', "
+                        "'asset', 'created', 'upload_pending', 'ST-§10.0-RA-001', "
+                        "'worker_queue', 0, '{}'"
+                        ")"
+                    )
+                )
+
+    def test_replay_asset_transition_contract__T_L3A_IT_042_to_048(self) -> None:
+        self._assert_transition_contract(
+            family=STATE_MACHINE_FAMILY_REPLAY_ASSETS,
+            cases=REPLAY_ASSET_TRANSITION_CASES,
+        )
+
+    def test_replay_render_job_transition_contract__T_L3B_IT_029_to_037(self) -> None:
+        self._assert_transition_contract(
+            family=STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+            cases=REPLAY_RENDER_JOB_TRANSITION_CASES,
+        )
+
+    def test_vod_asset_transition_contract__T_L3A_IT_049_to_055(self) -> None:
+        self._assert_transition_contract(
+            family=STATE_MACHINE_FAMILY_VOD_ASSETS,
+            cases=VOD_ASSET_TRANSITION_CASES,
+        )
+
+    def test_vod_analysis_job_transition_contract__T_L3A_IT_056_to_065(self) -> None:
+        self._assert_transition_contract(
+            family=STATE_MACHINE_FAMILY_VOD_ANALYSIS_JOBS,
+            cases=VOD_ANALYSIS_JOB_TRANSITION_CASES,
+        )
+
+    def test_vod_segment_transition_contract__T_L3A_IT_066_to_069(self) -> None:
+        self._assert_transition_contract(
+            family=STATE_MACHINE_FAMILY_VOD_SEGMENTS,
+            cases=VOD_SEGMENT_TRANSITION_CASES,
+        )
+
     def test_l3a_replay_asset_model__T_L3A_UT_098(self) -> None:
         l3a_migration = load_migration(L3A_MIGRATION_PATH)
         engine = create_engine("sqlite:///:memory:")
