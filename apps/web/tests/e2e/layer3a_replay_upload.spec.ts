@@ -47,6 +47,12 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
     "optional_same_selected_window"
   );
   await expect(pageShell).toHaveAttribute("data-signed-upload-flow", "intent_contract_ready");
+  await expect(pageShell).toHaveAttribute("data-processing-consent-confirmed", "true");
+  await expect(pageShell).toHaveAttribute("data-retention-policy", "delete_after_review");
+  await expect(pageShell).toHaveAttribute(
+    "data-redacted-sharing-state",
+    "redacted_copy_required"
+  );
   await expect(pageShell).toHaveAttribute(
     "data-fallback-upload-path",
     "pipeline_validation_or_unsupported_render"
@@ -81,6 +87,14 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
     "value",
     "review-window-dragon-setup"
   );
+  await expect(replayInput.locator('input[name="processing_consent_confirmed"]')).toHaveAttribute(
+    "value",
+    "true"
+  );
+  await expect(replayInput.locator('input[name="retention_policy"]')).toHaveAttribute(
+    "value",
+    "delete_after_review"
+  );
   await expect(
     replayInput.getByRole("button", { name: "Request replay upload URL" })
   ).toBeEnabled();
@@ -101,13 +115,80 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
     "value",
     "review-window-dragon-setup"
   );
+  await expect(fallbackInput.locator('input[name="processing_consent_confirmed"]')).toHaveAttribute(
+    "value",
+    "true"
+  );
+  await expect(fallbackInput.locator('input[name="retention_policy"]')).toHaveAttribute(
+    "value",
+    "retain_private_until_source_delete"
+  );
+  await expect(fallbackInput.locator('input[name="audio_processing_allowed"]')).toHaveAttribute(
+    "value",
+    "false"
+  );
   await expect(
     fallbackInput.getByRole("button", { name: "Start fallback upload path" })
   ).toBeEnabled();
 
   await expect(boundaries).toContainText("processed only after the match is complete");
+  await expect(boundaries).toContainText("Riot IDs");
   await expect(boundaries).toContainText("same reviewed moment");
   await expect(boundaries).toContainText("player-POV claims");
+
+  for (const copy of forbiddenFutureCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
+  }
+});
+
+test("T-L3A-SEC-028 VOD upload consent retention and sharing controls are explicit", async ({
+  page
+}) => {
+  await page.goto("/replay-upload");
+
+  const consentControls = page.locator('[data-ui="vod-upload-consent-retention-controls"]');
+
+  await expect(consentControls).toBeVisible();
+  await expect(consentControls).toHaveAttribute("data-consent-required", "true");
+  await expect(consentControls).toHaveAttribute("data-private-by-default", "true");
+  await expect(consentControls).toHaveAttribute(
+    "data-retention-policy",
+    "delete_after_review"
+  );
+  await expect(consentControls).toHaveAttribute(
+    "data-share-link-default-state",
+    "disabled_until_redacted_copy_exists"
+  );
+  await expect(consentControls).toHaveAttribute(
+    "data-deletion-propagation-mode",
+    "revoke_retrieval_urls_share_links_before_async_delete"
+  );
+  await expect(consentControls).toHaveAttribute(
+    "data-redacted-sharing-state",
+    "redacted_copy_required"
+  );
+  await expect(consentControls).toHaveAttribute("data-audio-processing-allowed", "false");
+  await expect(consentControls.locator('[data-ui="upload-consent-control"]')).toContainText(
+    "Required before replay or fallback video processing starts"
+  );
+  await expect(consentControls.locator('[data-ui="upload-retention-control"]')).toContainText(
+    "Delete uploaded and generated VOD assets"
+  );
+  await expect(consentControls.locator('[data-ui="upload-audio-control"]')).toContainText(
+    "Off by default"
+  );
+  await expect(consentControls.locator('[data-ui="private-default-control"]')).toContainText(
+    "private buckets"
+  );
+  await expect(
+    consentControls.locator('[data-ui="deletion-propagation-control"]')
+  ).toContainText("immediately disables retrieval");
+  await expect(consentControls.locator('[data-ui="redacted-sharing-control"]')).toContainText(
+    "redacted copy"
+  );
+  await expect(consentControls.locator('[data-ui="redacted-sharing-control"]')).toContainText(
+    "third-party Riot identifiers hidden"
+  );
 
   for (const copy of forbiddenFutureCopy) {
     await expect(page.getByText(copy)).toHaveCount(0);

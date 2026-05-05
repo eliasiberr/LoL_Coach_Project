@@ -58,6 +58,16 @@ class StorageDeleteStatus(StrEnum):
     DELETE_FAILED = "delete_failed"
 
 
+class UploadRetentionPolicy(StrEnum):
+    DELETE_AFTER_REVIEW = "delete_after_review"
+    RETAIN_PRIVATE_UNTIL_SOURCE_DELETE = "retain_private_until_source_delete"
+
+
+class RedactedSharingState(StrEnum):
+    DISABLED = "disabled"
+    REDACTED_COPY_REQUIRED = "redacted_copy_required"
+
+
 class StorageContractError(ValueError):
     def __init__(
         self,
@@ -138,6 +148,28 @@ class StorageObjectContract:
 
 
 @dataclass(frozen=True, slots=True)
+class UploadConsentContract:
+    processing_consent_confirmed: bool
+    retention_policy: UploadRetentionPolicy
+    audio_processing_allowed: bool
+    redacted_sharing_state: RedactedSharingState
+    private_by_default: bool = True
+    deletion_propagation_mode: str = "revoke_retrieval_urls_share_links_before_async_delete"
+    share_link_default_state: str = "disabled_until_redacted_copy_exists"
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "processing_consent_confirmed": self.processing_consent_confirmed,
+            "retention_policy": self.retention_policy.value,
+            "audio_processing_allowed": self.audio_processing_allowed,
+            "redacted_sharing_state": self.redacted_sharing_state.value,
+            "private_by_default": self.private_by_default,
+            "deletion_propagation_mode": self.deletion_propagation_mode,
+            "share_link_default_state": self.share_link_default_state,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class SignedUploadIntent:
     intent_kind: UploadIntentKind
     review_scope: str
@@ -148,6 +180,7 @@ class SignedUploadIntent:
     required_checksum_sha256: str
     storage_object: StorageObjectContract
     bucket_policy: PrivateBucketPolicy
+    consent_contract: UploadConsentContract
     public_bucket_acl_allowed: bool = False
     post_game_only: bool = True
     secrets_exposed: bool = False
@@ -163,6 +196,7 @@ class SignedUploadIntent:
             "required_checksum_sha256": self.required_checksum_sha256,
             "storage_object": self.storage_object.as_dict(),
             "bucket_policy": self.bucket_policy.as_dict(),
+            "consent_contract": self.consent_contract.as_dict(),
             "public_bucket_acl_allowed": self.public_bucket_acl_allowed,
             "post_game_only": self.post_game_only,
             "secrets_exposed": self.secrets_exposed,
@@ -184,6 +218,9 @@ class FallbackVodAssetContract:
     analysis_allowed: bool = False
     private_by_default: bool = True
     audio_processing_allowed: bool = False
+    retention_policy: UploadRetentionPolicy = UploadRetentionPolicy.DELETE_AFTER_REVIEW
+    redacted_sharing_state: RedactedSharingState = RedactedSharingState.REDACTED_COPY_REQUIRED
+    share_link_default_state: str = "disabled_until_redacted_copy_exists"
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -200,6 +237,9 @@ class FallbackVodAssetContract:
             "analysis_allowed": self.analysis_allowed,
             "private_by_default": self.private_by_default,
             "audio_processing_allowed": self.audio_processing_allowed,
+            "retention_policy": self.retention_policy.value,
+            "redacted_sharing_state": self.redacted_sharing_state.value,
+            "share_link_default_state": self.share_link_default_state,
         }
 
 
@@ -300,6 +340,10 @@ def create_private_upload_intent(
     content_type: str,
     byte_size: int,
     checksum_sha256: str,
+    processing_consent_confirmed: bool,
+    retention_policy: UploadRetentionPolicy = UploadRetentionPolicy.DELETE_AFTER_REVIEW,
+    audio_processing_allowed: bool = False,
+    redacted_sharing_state: RedactedSharingState = RedactedSharingState.REDACTED_COPY_REQUIRED,
     now: datetime | None = None,
     ttl_seconds: int = DEFAULT_UPLOAD_TTL_SECONDS,
 ) -> SignedUploadIntent:
@@ -315,6 +359,13 @@ def create_private_upload_intent(
             blocked_resource="vod_replay_upload_intent",
         ) from exc
 
+    consent_contract = _build_upload_consent_contract(
+        intent_kind=intent_kind,
+        processing_consent_confirmed=processing_consent_confirmed,
+        retention_policy=retention_policy,
+        audio_processing_allowed=audio_processing_allowed,
+        redacted_sharing_state=redacted_sharing_state,
+    )
     if review_scope != SELECTED_WINDOW_REVIEW_SCOPE:
         raise StorageContractError(
             error_code="unsupported_review_scope",
@@ -370,6 +421,7 @@ def create_private_upload_intent(
         required_checksum_sha256=normalized_checksum,
         storage_object=storage_object,
         bucket_policy=policy,
+        consent_contract=consent_contract,
     )
 
 
@@ -384,6 +436,10 @@ def create_fallback_video_upload_path(
     content_type: str,
     byte_size: int,
     checksum_sha256: str,
+    processing_consent_confirmed: bool,
+    retention_policy: UploadRetentionPolicy = UploadRetentionPolicy.DELETE_AFTER_REVIEW,
+    audio_processing_allowed: bool = False,
+    redacted_sharing_state: RedactedSharingState = RedactedSharingState.REDACTED_COPY_REQUIRED,
     parent_replay_render_job_id: str | None = None,
     parent_replay_render_status: str | None = None,
     now: datetime | None = None,
@@ -411,6 +467,10 @@ def create_fallback_video_upload_path(
         content_type=content_type,
         byte_size=byte_size,
         checksum_sha256=checksum_sha256,
+        processing_consent_confirmed=processing_consent_confirmed,
+        retention_policy=retention_policy,
+        audio_processing_allowed=audio_processing_allowed,
+        redacted_sharing_state=redacted_sharing_state,
         now=now,
     )
     vod_asset_id = _stable_fallback_vod_asset_id(
@@ -436,6 +496,10 @@ def create_fallback_video_upload_path(
         fallback_reason=fallback_reason,
         parent_replay_render_job_id=_optional_non_empty(parent_replay_render_job_id),
         parent_replay_render_status=_optional_non_empty(parent_replay_render_status),
+        audio_processing_allowed=upload_intent.consent_contract.audio_processing_allowed,
+        retention_policy=upload_intent.consent_contract.retention_policy,
+        redacted_sharing_state=upload_intent.consent_contract.redacted_sharing_state,
+        share_link_default_state=upload_intent.consent_contract.share_link_default_state,
     )
     analysis_job = FallbackVodAnalysisJobContract(
         vod_analysis_job_id=vod_analysis_job_id,
@@ -517,6 +581,41 @@ def _validate_upload_content(
             reason="fallback VOD upload intents must target a video file",
             blocked_resource="vod_asset",
         )
+
+
+def _build_upload_consent_contract(
+    *,
+    intent_kind: UploadIntentKind,
+    processing_consent_confirmed: bool,
+    retention_policy: UploadRetentionPolicy,
+    audio_processing_allowed: bool,
+    redacted_sharing_state: RedactedSharingState,
+) -> UploadConsentContract:
+    if not processing_consent_confirmed:
+        raise StorageContractError(
+            error_code="vod_upload_consent_required",
+            reason="replay/VOD upload processing requires explicit user consent",
+            blocked_resource="upload_consent",
+        )
+    if intent_kind is UploadIntentKind.ROFL_REPLAY and audio_processing_allowed:
+        raise StorageContractError(
+            error_code="audio_processing_not_applicable",
+            reason=".rofl replay upload intents cannot enable fallback-video audio processing",
+            blocked_resource="upload_consent",
+        )
+    share_link_default_state = (
+        "disabled"
+        if redacted_sharing_state is RedactedSharingState.DISABLED
+        else "disabled_until_redacted_copy_exists"
+    )
+
+    return UploadConsentContract(
+        processing_consent_confirmed=True,
+        retention_policy=retention_policy,
+        audio_processing_allowed=audio_processing_allowed,
+        redacted_sharing_state=redacted_sharing_state,
+        share_link_default_state=share_link_default_state,
+    )
 
 
 def _validate_checksum(checksum_sha256: str) -> str:

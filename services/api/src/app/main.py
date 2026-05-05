@@ -50,8 +50,10 @@ from app.source_lifecycle import (
 )
 from app.storage_contract import (
     FallbackVideoReason,
+    RedactedSharingState,
     StorageContractError,
     UploadIntentKind,
+    UploadRetentionPolicy,
     create_fallback_video_upload_path,
     create_private_upload_intent,
     private_bucket_policy_values,
@@ -136,6 +138,10 @@ class VodReplayUploadIntentRequest(BaseModel):
     content_type: str = Field(min_length=1, max_length=160)
     byte_size: int = Field(gt=0)
     checksum_sha256: str = Field(min_length=64, max_length=64)
+    processing_consent_confirmed: bool
+    retention_policy: UploadRetentionPolicy
+    audio_processing_allowed: bool = False
+    redacted_sharing_state: RedactedSharingState = RedactedSharingState.REDACTED_COPY_REQUIRED
 
 
 class FallbackVideoUploadPathRequest(BaseModel):
@@ -147,6 +153,10 @@ class FallbackVideoUploadPathRequest(BaseModel):
     content_type: str = Field(min_length=1, max_length=160)
     byte_size: int = Field(gt=0)
     checksum_sha256: str = Field(min_length=64, max_length=64)
+    processing_consent_confirmed: bool
+    retention_policy: UploadRetentionPolicy
+    audio_processing_allowed: bool = False
+    redacted_sharing_state: RedactedSharingState = RedactedSharingState.REDACTED_COPY_REQUIRED
     parent_replay_render_job_id: str | None = Field(default=None, max_length=128)
     parent_replay_render_status: str | None = Field(default=None, max_length=64)
 
@@ -939,6 +949,10 @@ def create_vod_replay_upload_intent(
             content_type=request.content_type,
             byte_size=request.byte_size,
             checksum_sha256=request.checksum_sha256,
+            processing_consent_confirmed=request.processing_consent_confirmed,
+            retention_policy=request.retention_policy,
+            audio_processing_allowed=request.audio_processing_allowed,
+            redacted_sharing_state=request.redacted_sharing_state,
         )
     except StorageContractError as exc:
         raise HTTPException(
@@ -977,6 +991,10 @@ def create_vod_replay_fallback_video_upload_path(
             content_type=request.content_type,
             byte_size=request.byte_size,
             checksum_sha256=request.checksum_sha256,
+            processing_consent_confirmed=request.processing_consent_confirmed,
+            retention_policy=request.retention_policy,
+            audio_processing_allowed=request.audio_processing_allowed,
+            redacted_sharing_state=request.redacted_sharing_state,
             parent_replay_render_job_id=request.parent_replay_render_job_id,
             parent_replay_render_status=request.parent_replay_render_status,
         )

@@ -48,10 +48,24 @@ const signedUploadFlow = {
   fallbackReason: "pipeline_validation"
 } as const;
 
+const uploadPrivacyControls = {
+  processingConsentConfirmed: true,
+  retentionPolicy: "delete_after_review",
+  retentionLabel: "Delete uploaded and generated VOD assets after the reviewed window is processed",
+  fallbackRetentionPolicy: "retain_private_until_source_delete",
+  fallbackRetentionLabel: "Retain fallback player-POV footage privately until the source is deleted",
+  audioProcessingAllowed: false,
+  redactedSharingState: "redacted_copy_required",
+  shareLinkDefaultState: "disabled_until_redacted_copy_exists",
+  deletionPropagationMode: "revoke_retrieval_urls_share_links_before_async_delete",
+  privateByDefault: true
+} as const;
+
 const consentItems = [
   "The replay or video is processed only after the match is complete.",
   "The selected review window is the only scope prepared here.",
   "Fallback video is optional and stays tied to this same reviewed moment.",
+  "Uploaded footage may include Riot IDs, teammate or opponent names, chat, audio, cursor movement, and camera behavior.",
   "Visual evidence can support what is visible, but player-POV claims still require uploaded player-POV footage."
 ] as const;
 
@@ -91,6 +105,13 @@ export default function ReplayUploadPage() {
         data-signed-upload-method={signedUploadFlow.method}
         data-signed-url-expires-minutes={String(signedUploadFlow.expiryMinutes)}
         data-storage-privacy={signedUploadFlow.storagePrivacy}
+        data-processing-consent-confirmed={String(
+          uploadPrivacyControls.processingConsentConfirmed
+        )}
+        data-retention-policy={uploadPrivacyControls.retentionPolicy}
+        data-redacted-sharing-state={uploadPrivacyControls.redactedSharingState}
+        data-share-link-default-state={uploadPrivacyControls.shareLinkDefaultState}
+        data-deletion-propagation-mode={uploadPrivacyControls.deletionPropagationMode}
         data-ui="replay-upload-page"
         data-upload-mode="signed_upload_intent_contract"
       >
@@ -203,6 +224,26 @@ export default function ReplayUploadPage() {
             <input name="review_scope" type="hidden" value={selectedWindow.reviewScope} />
             <input name="review_window_id" type="hidden" value={selectedWindow.id} />
             <input
+              name="processing_consent_confirmed"
+              type="hidden"
+              value={String(uploadPrivacyControls.processingConsentConfirmed)}
+            />
+            <input
+              name="retention_policy"
+              type="hidden"
+              value={uploadPrivacyControls.retentionPolicy}
+            />
+            <input
+              name="audio_processing_allowed"
+              type="hidden"
+              value={String(uploadPrivacyControls.audioProcessingAllowed)}
+            />
+            <input
+              name="redacted_sharing_state"
+              type="hidden"
+              value={uploadPrivacyControls.redactedSharingState}
+            />
+            <input
               name="review_window_set_digest"
               type="hidden"
               value={selectedWindow.reviewWindowSetDigest}
@@ -246,6 +287,26 @@ export default function ReplayUploadPage() {
             </label>
             <input name="review_scope" type="hidden" value={selectedWindow.reviewScope} />
             <input name="review_window_id" type="hidden" value={selectedWindow.id} />
+            <input
+              name="processing_consent_confirmed"
+              type="hidden"
+              value={String(uploadPrivacyControls.processingConsentConfirmed)}
+            />
+            <input
+              name="retention_policy"
+              type="hidden"
+              value={uploadPrivacyControls.fallbackRetentionPolicy}
+            />
+            <input
+              name="audio_processing_allowed"
+              type="hidden"
+              value={String(uploadPrivacyControls.audioProcessingAllowed)}
+            />
+            <input
+              name="redacted_sharing_state"
+              type="hidden"
+              value={uploadPrivacyControls.redactedSharingState}
+            />
             <input
               name="review_window_set_digest"
               type="hidden"
@@ -292,6 +353,58 @@ export default function ReplayUploadPage() {
               <dd>Private bucket only</dd>
             </div>
           </dl>
+        </section>
+
+        <section
+          aria-labelledby="upload-consent-title"
+          className="privacy-panel"
+          data-audio-processing-allowed={String(uploadPrivacyControls.audioProcessingAllowed)}
+          data-consent-required="true"
+          data-deletion-propagation-mode={uploadPrivacyControls.deletionPropagationMode}
+          data-private-by-default={String(uploadPrivacyControls.privateByDefault)}
+          data-redacted-sharing-state={uploadPrivacyControls.redactedSharingState}
+          data-retention-policy={uploadPrivacyControls.retentionPolicy}
+          data-share-link-default-state={uploadPrivacyControls.shareLinkDefaultState}
+          data-ui="vod-upload-consent-retention-controls"
+        >
+          <div>
+            <SectionLabel className="eyebrow">Consent and retention</SectionLabel>
+            <h2 id="upload-consent-title">Private processing controls</h2>
+          </div>
+          <dl className="upload-summary" aria-label="VOD upload consent and retention details">
+            <div data-ui="upload-consent-control">
+              <dt>Consent</dt>
+              <dd>Required before replay or fallback video processing starts.</dd>
+            </div>
+            <div data-ui="upload-retention-control">
+              <dt>Retention</dt>
+              <dd>{uploadPrivacyControls.retentionLabel}</dd>
+            </div>
+            <div data-ui="upload-audio-control">
+              <dt>Audio</dt>
+              <dd>Off by default for fallback video unless the player explicitly enables it.</dd>
+            </div>
+          </dl>
+          <ul className="status-list" aria-label="Private asset controls">
+            <li data-status="active" data-ui="private-default-control">
+              <strong>Private by default</strong>
+              <span>Replay inputs, uploaded VODs, and generated clips stay in private buckets.</span>
+            </li>
+            <li data-status="active" data-ui="deletion-propagation-control">
+              <strong>Delete source first</strong>
+              <span>
+                Source deletion immediately disables retrieval, signed URLs, share links,
+                citations, VOD-derived chunks, and memory eligibility before storage cleanup.
+              </span>
+            </li>
+            <li data-status="locked" data-ui="redacted-sharing-control">
+              <strong>Sharing disabled</strong>
+              <span>
+                Sharing stays off unless a redacted copy is prepared with third-party Riot
+                identifiers hidden.
+              </span>
+            </li>
+          </ul>
         </section>
 
         <section

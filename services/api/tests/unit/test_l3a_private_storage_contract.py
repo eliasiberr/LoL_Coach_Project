@@ -7,10 +7,12 @@ from app.main import app
 from app.storage_contract import (
     MAX_SIGNED_URL_TTL_SECONDS,
     FallbackVideoReason,
+    RedactedSharingState,
     StorageBucket,
     StorageContractError,
     StorageDeleteStatus,
     UploadIntentKind,
+    UploadRetentionPolicy,
     create_fallback_video_upload_path,
     create_private_upload_intent,
     private_bucket_policy_values,
@@ -53,6 +55,7 @@ def test_private_upload_intent_contract__T_L3A_CC_010() -> None:
         content_type="application/octet-stream",
         byte_size=1024,
         checksum_sha256=CHECKSUM.upper(),
+        processing_consent_confirmed=True,
         now=now,
         ttl_seconds=3600,
     )
@@ -66,6 +69,25 @@ def test_private_upload_intent_contract__T_L3A_CC_010() -> None:
     expect_equal(intent.storage_object.tenant_id, "tenant-a")
     expect_equal(intent.storage_object.user_id, "user-a")
     expect_equal(intent.storage_object.checksum_sha256, CHECKSUM)
+    expect_equal(
+        intent.consent_contract.retention_policy, UploadRetentionPolicy.DELETE_AFTER_REVIEW
+    )
+    expect_equal(
+        intent.consent_contract.redacted_sharing_state,
+        RedactedSharingState.REDACTED_COPY_REQUIRED,
+    )
+    expect_true(
+        intent.consent_contract.private_by_default,
+        "VOD/replay uploads must stay private by default",
+    )
+    expect_equal(
+        intent.consent_contract.deletion_propagation_mode,
+        "revoke_retrieval_urls_share_links_before_async_delete",
+    )
+    expect_equal(
+        intent.consent_contract.share_link_default_state,
+        "disabled_until_redacted_copy_exists",
+    )
     expect_true(intent.storage_object.signed_url_allowed, "signed URLs should start allowed")
     expect_false(intent.bucket_policy.public_acl_allowed, "bucket ACL must stay private")
     expect_equal(intent.bucket_policy.anonymous_access, "none")
@@ -96,10 +118,16 @@ def test_fallback_video_uses_private_vod_upload_bucket__T_L3A_CC_010() -> None:
         content_type="video/webm",
         byte_size=4096,
         checksum_sha256=CHECKSUM,
+        processing_consent_confirmed=True,
+        retention_policy=UploadRetentionPolicy.RETAIN_PRIVATE_UNTIL_SOURCE_DELETE,
     )
 
     expect_equal(intent.storage_object.bucket, StorageBucket.VOD_UPLOADS)
     expect_equal(intent.storage_object.privacy_class.value, "private_user_source")
+    expect_equal(
+        intent.consent_contract.retention_policy,
+        UploadRetentionPolicy.RETAIN_PRIVATE_UNTIL_SOURCE_DELETE,
+    )
     expect_true(
         intent.storage_object.object_key_token.startswith(
             "tenant-a/user-a/source-session-1/fallback_video/"
@@ -121,6 +149,9 @@ def test_fallback_video_upload_path_creates_selected_window_vod_pipeline__T_L3A_
         content_type="video/mp4",
         byte_size=4096,
         checksum_sha256=CHECKSUM,
+        processing_consent_confirmed=True,
+        retention_policy=UploadRetentionPolicy.RETAIN_PRIVATE_UNTIL_SOURCE_DELETE,
+        audio_processing_allowed=True,
         parent_replay_render_job_id="render-job-1",
         parent_replay_render_status="needs_supported_environment",
     )
@@ -157,9 +188,21 @@ def test_fallback_video_upload_path_creates_selected_window_vod_pipeline__T_L3A_
         fallback_path.vod_asset.analysis_allowed,
         "analysis waits for upload/probe validation",
     )
-    expect_false(
+    expect_true(
         fallback_path.vod_asset.audio_processing_allowed,
-        "fallback video audio processing must default off",
+        "fallback video audio processing follows explicit consent",
+    )
+    expect_equal(
+        fallback_path.vod_asset.retention_policy,
+        UploadRetentionPolicy.RETAIN_PRIVATE_UNTIL_SOURCE_DELETE,
+    )
+    expect_equal(
+        fallback_path.vod_asset.redacted_sharing_state,
+        RedactedSharingState.REDACTED_COPY_REQUIRED,
+    )
+    expect_equal(
+        fallback_path.vod_asset.share_link_default_state,
+        "disabled_until_redacted_copy_exists",
     )
     expect_equal(fallback_path.vod_analysis_job.status, "created")
     expect_equal(fallback_path.vod_analysis_job.review_unit_state, "not_required_private_beta")
@@ -188,6 +231,7 @@ def test_fallback_video_upload_path_blocks_active_or_deleted_sources__T_L3A_IT_0
             content_type="video/webm",
             byte_size=4096,
             checksum_sha256=CHECKSUM,
+            processing_consent_confirmed=True,
         )
     expect_equal(active_source.value.error_code, "not_yet_post_game")
 
@@ -202,6 +246,7 @@ def test_fallback_video_upload_path_blocks_active_or_deleted_sources__T_L3A_IT_0
             content_type="video/webm",
             byte_size=4096,
             checksum_sha256=CHECKSUM,
+            processing_consent_confirmed=True,
             parent_replay_render_status="source_deleted",
         )
     expect_equal(deleted_source.value.error_code, "source_deleted")
@@ -220,6 +265,7 @@ def test_deleted_source_revokes_storage_retrieval_and_signed_urls__T_L3A_CC_010(
         content_type="video/mp4",
         byte_size=4096,
         checksum_sha256=CHECKSUM,
+        processing_consent_confirmed=True,
     )
 
     revoked = revoke_storage_object_for_source_deletion(
@@ -247,6 +293,7 @@ def test_upload_intent_rejects_active_or_unfinalized_sessions__T_L3A_CC_010() ->
             content_type="application/octet-stream",
             byte_size=1024,
             checksum_sha256=CHECKSUM,
+            processing_consent_confirmed=True,
         )
 
     expect_equal(raised.value.error_code, "not_yet_post_game")
@@ -267,6 +314,7 @@ def test_upload_intent_rejects_bad_scope_or_checksum__T_L3A_CC_010() -> None:
             content_type="application/octet-stream",
             byte_size=1024,
             checksum_sha256=CHECKSUM,
+            processing_consent_confirmed=True,
         )
     expect_equal(bad_scope.value.error_code, "unsupported_review_scope")
 
@@ -281,8 +329,45 @@ def test_upload_intent_rejects_bad_scope_or_checksum__T_L3A_CC_010() -> None:
             content_type="application/octet-stream",
             byte_size=1024,
             checksum_sha256="not-a-sha",
+            processing_consent_confirmed=True,
         )
     expect_equal(bad_checksum.value.error_code, "checksum_sha256_required")
+
+
+def test_upload_intent_requires_explicit_consent_and_safe_audio_policy__T_L3A_SEC_028() -> None:
+    scope = require_tenant_scope("tenant-a", "user-a")
+
+    with pytest.raises(StorageContractError) as missing_consent:
+        create_private_upload_intent(
+            scope=scope,
+            source_session_id="source-session-1",
+            source_session_state="post_game_eligible",
+            intent_kind=UploadIntentKind.FALLBACK_VIDEO,
+            review_scope="selected_window",
+            original_filename="review-window.mp4",
+            content_type="video/mp4",
+            byte_size=4096,
+            checksum_sha256=CHECKSUM,
+            processing_consent_confirmed=False,
+        )
+    expect_equal(missing_consent.value.error_code, "vod_upload_consent_required")
+    expect_equal(missing_consent.value.blocked_resource, "upload_consent")
+
+    with pytest.raises(StorageContractError) as rofl_audio:
+        create_private_upload_intent(
+            scope=scope,
+            source_session_id="source-session-1",
+            source_session_state="post_game_eligible",
+            intent_kind=UploadIntentKind.ROFL_REPLAY,
+            review_scope="selected_window",
+            original_filename="match.rofl",
+            content_type="application/octet-stream",
+            byte_size=1024,
+            checksum_sha256=CHECKSUM,
+            processing_consent_confirmed=True,
+            audio_processing_allowed=True,
+        )
+    expect_equal(rofl_audio.value.error_code, "audio_processing_not_applicable")
 
 
 def test_private_bucket_policy_manifest_has_no_public_acls__T_L3A_CC_010() -> None:
@@ -311,6 +396,10 @@ def test_upload_intent_api_returns_private_scoped_contract__T_L3A_CC_010() -> No
             "content_type": "application/octet-stream",
             "byte_size": 1024,
             "checksum_sha256": CHECKSUM,
+            "processing_consent_confirmed": True,
+            "retention_policy": "delete_after_review",
+            "audio_processing_allowed": False,
+            "redacted_sharing_state": "redacted_copy_required",
         },
     )
 
@@ -324,6 +413,19 @@ def test_upload_intent_api_returns_private_scoped_contract__T_L3A_CC_010() -> No
     expect_false(payload["public_bucket_acl_allowed"], "public bucket ACLs must be disabled")
     expect_equal(payload["storage_object"]["bucket"], "replay-inputs")
     expect_equal(payload["storage_object"]["checksum_sha256"], CHECKSUM)
+    expect_true(
+        payload["consent_contract"]["processing_consent_confirmed"],
+        "API upload intent must carry explicit consent",
+    )
+    expect_equal(payload["consent_contract"]["retention_policy"], "delete_after_review")
+    expect_equal(
+        payload["consent_contract"]["redacted_sharing_state"],
+        "redacted_copy_required",
+    )
+    expect_equal(
+        payload["consent_contract"]["deletion_propagation_mode"],
+        "revoke_retrieval_urls_share_links_before_async_delete",
+    )
     expect_equal(payload["forbidden_surfaces_enabled"], [])
     if "RIOT_API_KEY" in response.text or "SUPABASE_SERVICE_ROLE_KEY" in response.text:
         raise AssertionError("upload intent response must not leak provider secret names")
@@ -342,6 +444,8 @@ def test_upload_intent_api_blocks_active_source_sessions__T_L3A_CC_010() -> None
             "content_type": "application/octet-stream",
             "byte_size": 1024,
             "checksum_sha256": CHECKSUM,
+            "processing_consent_confirmed": True,
+            "retention_policy": "delete_after_review",
         },
     )
 
@@ -362,6 +466,10 @@ def test_fallback_video_upload_path_api_returns_pipeline_contract__T_L3A_IT_039(
             "content_type": "video/quicktime",
             "byte_size": 8192,
             "checksum_sha256": CHECKSUM,
+            "processing_consent_confirmed": True,
+            "retention_policy": "retain_private_until_source_delete",
+            "audio_processing_allowed": True,
+            "redacted_sharing_state": "redacted_copy_required",
             "parent_replay_render_job_id": "render-job-1",
             "parent_replay_render_status": "failed_retryable",
         },
@@ -381,9 +489,24 @@ def test_fallback_video_upload_path_api_returns_pipeline_contract__T_L3A_IT_039(
     expect_false(payload["secrets_exposed"], "fallback path must not expose secrets")
     expect_equal(payload["upload_intent"]["intent_kind"], "fallback_video")
     expect_equal(payload["upload_intent"]["storage_object"]["bucket"], "vod-uploads")
+    expect_equal(
+        payload["upload_intent"]["consent_contract"]["retention_policy"],
+        "retain_private_until_source_delete",
+    )
+    expect_true(
+        payload["upload_intent"]["consent_contract"]["audio_processing_allowed"],
+        "fallback video audio processing must require explicit consent",
+    )
     expect_equal(payload["vod_asset"]["asset_origin"], "uploaded_player_pov_vod")
     expect_equal(payload["vod_asset"]["state"], "upload_pending")
     expect_equal(payload["vod_asset"]["review_scope"], "selected_window")
+    expect_true(payload["vod_asset"]["private_by_default"], "VOD assets must default private")
+    expect_equal(payload["vod_asset"]["retention_policy"], "retain_private_until_source_delete")
+    expect_equal(payload["vod_asset"]["redacted_sharing_state"], "redacted_copy_required")
+    expect_equal(
+        payload["vod_asset"]["share_link_default_state"],
+        "disabled_until_redacted_copy_exists",
+    )
     expect_equal(payload["vod_analysis_job"]["status"], "created")
     expect_equal(payload["vod_analysis_job"]["review_unit_state"], "not_required_private_beta")
     expect_false(
