@@ -347,6 +347,64 @@ class RenderPatchClientCompatibility:
 
 
 @dataclass(frozen=True, slots=True)
+class RenderReplayControlReadiness:
+    source_session_id: str
+    worker_id_ref: str
+    environment_family: str
+    required_client_version: str
+    render_profile_id: str
+    recording_path_ref: str
+    ready: bool
+    status: str
+    blocked_reason: str | None
+    replay_control_enabled: bool
+    replay_api_reachable: bool
+    replay_api_schema_compatible: bool
+    recording_path_writable: bool
+    patch_client_compatibility: RenderPatchClientCompatibility | None
+    fallback_options: tuple[RenderFallbackOption, ...]
+    tenant_filters: dict[str, str]
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    lease_preview_allowed: bool = False
+    evidence_writes_allowed: bool = False
+    billing_decision_allowed: bool = False
+    local_path_exposed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "source_session_id": self.source_session_id,
+            "worker_id_ref": self.worker_id_ref,
+            "environment_family": self.environment_family,
+            "required_client_version": self.required_client_version,
+            "render_profile_id": self.render_profile_id,
+            "recording_path_ref": self.recording_path_ref,
+            "ready": self.ready,
+            "status": self.status,
+            "blocked_reason": self.blocked_reason,
+            "replay_control_enabled": self.replay_control_enabled,
+            "replay_api_reachable": self.replay_api_reachable,
+            "replay_api_schema_compatible": self.replay_api_schema_compatible,
+            "recording_path_writable": self.recording_path_writable,
+            "patch_client_compatibility": (
+                self.patch_client_compatibility.as_dict()
+                if self.patch_client_compatibility is not None
+                else None
+            ),
+            "fallback_options": [option.value for option in self.fallback_options],
+            "tenant_filters": self.tenant_filters,
+            "post_game_only": self.post_game_only,
+            "selected_window_only": self.selected_window_only,
+            "lease_preview_allowed": self.lease_preview_allowed,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "local_path_exposed": self.local_path_exposed,
+            "secrets_exposed": self.secrets_exposed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class RenderLeasePreview:
     render_job_id: str
     accepted: bool
@@ -957,6 +1015,81 @@ def plan_render_worker_pool_environment(
     )
 
 
+def evaluate_replay_control_readiness(
+    *,
+    scope: TenantScope,
+    source_tenant_id: str,
+    source_user_id: str,
+    source_session_id: str,
+    source_session_state: str,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: RenderWorkerCapabilities,
+    recording_path_ref: str,
+    recording_path_writable: bool,
+    source_deleted: bool = False,
+) -> RenderReplayControlReadiness:
+    _require_post_game(source_session_state, blocked_resource="replay_control_readiness")
+    _require_same_scope(
+        scope,
+        source_tenant_id=source_tenant_id,
+        source_user_id=source_user_id,
+        blocked_resource="replay_control_readiness.source_session_id",
+    )
+    source_session_id = _require_non_empty(source_session_id, field_name="source_session_id")
+    required_client_version = _portable_ref(
+        required_client_version,
+        field_name="required_client_version",
+    )
+    render_profile_id = _portable_ref(render_profile_id, field_name="render_profile_id")
+    recording_path_ref = _portable_ref(recording_path_ref, field_name="recording_path_ref")
+    compatibility: RenderPatchClientCompatibility | None = None
+
+    if source_deleted:
+        return _replay_control_readiness(
+            scope=scope,
+            source_session_id=source_session_id,
+            capabilities=capabilities,
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+            recording_path_ref=recording_path_ref,
+            recording_path_writable=recording_path_writable,
+            ready=False,
+            status="source_deleted",
+            blocked_reason="source_deleted",
+            fallback_options=(),
+            patch_client_compatibility=None,
+        )
+
+    compatibility = detect_patch_client_compatibility(
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        capabilities=(capabilities,),
+        requested_environment_family=capabilities.environment_family,
+    )
+    blocked_reason = _replay_control_blocked_reason(
+        capabilities=capabilities,
+        compatibility=compatibility,
+        recording_path_writable=recording_path_writable,
+    )
+    ready = blocked_reason is None
+
+    return _replay_control_readiness(
+        scope=scope,
+        source_session_id=source_session_id,
+        capabilities=capabilities,
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        recording_path_ref=recording_path_ref,
+        recording_path_writable=recording_path_writable,
+        ready=ready,
+        status="ready" if ready else "worker_preflight_blocked",
+        blocked_reason=blocked_reason,
+        fallback_options=() if ready else _render_fallback_options(),
+        patch_client_compatibility=compatibility,
+    )
+
+
 def preview_render_worker_lease(
     *,
     scope: TenantScope,
@@ -1320,6 +1453,66 @@ def _pool_plan(
         tenant_filters=scope.identity_filters(),
         patch_client_compatibility=patch_client_compatibility,
     )
+
+
+def _replay_control_readiness(
+    *,
+    scope: TenantScope,
+    source_session_id: str,
+    capabilities: RenderWorkerCapabilities,
+    required_client_version: str,
+    render_profile_id: str,
+    recording_path_ref: str,
+    recording_path_writable: bool,
+    ready: bool,
+    status: str,
+    blocked_reason: str | None,
+    fallback_options: tuple[RenderFallbackOption, ...],
+    patch_client_compatibility: RenderPatchClientCompatibility | None,
+) -> RenderReplayControlReadiness:
+    return RenderReplayControlReadiness(
+        source_session_id=source_session_id,
+        worker_id_ref=capabilities.worker_id_ref,
+        environment_family=capabilities.environment_family,
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        recording_path_ref=recording_path_ref,
+        ready=ready,
+        status=status,
+        blocked_reason=blocked_reason,
+        replay_control_enabled=capabilities.replay_control_enabled,
+        replay_api_reachable=capabilities.replay_api_reachable,
+        replay_api_schema_compatible=capabilities.replay_api_schema_compatible,
+        recording_path_writable=recording_path_writable,
+        patch_client_compatibility=patch_client_compatibility,
+        fallback_options=fallback_options,
+        tenant_filters=scope.identity_filters(),
+        lease_preview_allowed=ready,
+        evidence_writes_allowed=ready,
+    )
+
+
+def _replay_control_blocked_reason(
+    *,
+    capabilities: RenderWorkerCapabilities,
+    compatibility: RenderPatchClientCompatibility,
+    recording_path_writable: bool,
+) -> str | None:
+    if compatibility.blocked_reason == "unsupported_patch_or_client":
+        return compatibility.blocked_reason
+    if capabilities.health != RenderWorkerHealth.READY:
+        return "render_worker_not_ready"
+    if not capabilities.replay_control_enabled:
+        return "replay_control_disabled"
+    if not capabilities.replay_api_reachable:
+        return "replay_api_unreachable"
+    if not capabilities.replay_api_schema_compatible:
+        return "replay_api_schema_incompatible"
+    if not recording_path_writable:
+        return "recording_path_not_writable"
+    if not compatibility.compatible:
+        return compatibility.blocked_reason or "render_environment_not_compatible_or_ready"
+    return None
 
 
 def _assert_known_render_job_status(status: str) -> None:

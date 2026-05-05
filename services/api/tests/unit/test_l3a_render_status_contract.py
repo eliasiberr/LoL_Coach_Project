@@ -16,6 +16,7 @@ from app.render_status import (
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
     detect_patch_client_compatibility,
+    evaluate_replay_control_readiness,
     plan_render_worker_pool_environment,
     plan_replay_render_job_orchestration,
     preview_render_queue_admission,
@@ -558,6 +559,159 @@ def test_render_worker_pool_plan_waits_without_compatible_ready_worker__T_L3B_IT
         plan.as_dict()["fallback_options"],
         ["timeline_only_review", "manual_video_upload", "retry_compatible_environment"],
     )
+
+
+@pytest.mark.layer_3b
+def test_replay_control_readiness_accepts_ready_worker_preflight__T_L3B_IT_025() -> None:
+    readiness = evaluate_replay_control_readiness(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        recording_path_ref="worker-scratch-review-folder",
+        recording_path_writable=True,
+    )
+    payload = readiness.as_dict()
+
+    expect_true(readiness.ready, "ready replay control should pass worker preflight")
+    expect_equal(readiness.status, "ready")
+    expect_equal(readiness.blocked_reason, None)
+    expect_equal(readiness.worker_id_ref, "mock-worker-ref")
+    expect_equal(payload["tenant_filters"], {"tenant_id": "tenant-a", "user_id": "user-a"})
+    expect_true(payload["replay_control_enabled"], "Replay API control must be enabled")
+    expect_true(payload["replay_api_reachable"], "Replay API must be reachable")
+    expect_true(payload["replay_api_schema_compatible"], "Replay API schema must be compatible")
+    expect_true(payload["recording_path_writable"], "worker recording path must be writable")
+    expect_true(readiness.lease_preview_allowed, "ready preflight may accept a lease")
+    expect_true(readiness.evidence_writes_allowed, "ready worker may write render evidence")
+    expect_true(readiness.post_game_only, "readiness stays post-game only")
+    expect_true(readiness.selected_window_only, "readiness stays selected-window only")
+    expect_false(payload["local_path_exposed"], "readiness must not expose host-local paths")
+    expect_false(payload["billing_decision_allowed"], "readiness must not decide billing")
+    expect_false(payload["secrets_exposed"], "readiness must not expose secrets")
+    if readiness.patch_client_compatibility is None:
+        raise AssertionError("readiness must include patch/client compatibility details")
+    expect_true(
+        readiness.patch_client_compatibility.compatible,
+        "readiness must require compatible patch/client support",
+    )
+
+
+@pytest.mark.layer_3b
+def test_replay_control_readiness_blocks_missing_replay_api_or_recording_path__T_L3B_IT_025() -> (
+    None
+):
+    unreachable_worker = register_render_worker_capabilities(
+        worker_id_ref="mock-worker-ref",
+        environment_family="mock_replay_control",
+        supported_client_versions=("current_patch",),
+        supported_profiles=(PRIVATE_BETA_RENDER_PROFILE_ID,),
+        max_concurrency=1,
+        health=RenderWorkerHealth.READY,
+        replay_control_enabled=True,
+        replay_api_reachable=False,
+        replay_api_schema_compatible=True,
+    )
+
+    unreachable = evaluate_replay_control_readiness(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=unreachable_worker,
+        recording_path_ref="worker-scratch-review-folder",
+        recording_path_writable=True,
+    )
+    unwritable = evaluate_replay_control_readiness(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        recording_path_ref="worker-scratch-review-folder",
+        recording_path_writable=False,
+    )
+
+    expect_false(unreachable.ready, "unreachable Replay API must block readiness")
+    expect_equal(unreachable.status, "worker_preflight_blocked")
+    expect_equal(unreachable.blocked_reason, "replay_api_unreachable")
+    expect_false(unreachable.lease_preview_allowed, "blocked preflight must not lease")
+    expect_equal(
+        unreachable.as_dict()["fallback_options"],
+        ["timeline_only_review", "manual_video_upload", "retry_compatible_environment"],
+    )
+    expect_false(unwritable.ready, "unwritable local recording area must block readiness")
+    expect_equal(unwritable.blocked_reason, "recording_path_not_writable")
+
+
+@pytest.mark.layer_3b
+def test_replay_control_readiness_blocks_active_cross_tenant_deleted_sources__T_L3B_IT_025() -> (
+    None
+):
+    scope = require_tenant_scope("tenant-a", "user-a")
+    with pytest.raises(RenderStatusContractError) as active:
+        evaluate_replay_control_readiness(
+            scope=scope,
+            source_tenant_id="tenant-a",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="active",
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=compatible_capabilities(),
+            recording_path_ref="worker-scratch-review-folder",
+            recording_path_writable=True,
+        )
+    expect_equal(active.value.error_code, "not_yet_post_game")
+    expect_equal(active.value.blocked_resource, "replay_control_readiness")
+
+    with pytest.raises(RenderStatusContractError) as cross_tenant:
+        evaluate_replay_control_readiness(
+            scope=scope,
+            source_tenant_id="tenant-b",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="processing",
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=compatible_capabilities(),
+            recording_path_ref="worker-scratch-review-folder",
+            recording_path_writable=True,
+        )
+    expect_equal(cross_tenant.value.error_code, "cross_tenant_access_blocked")
+    expect_equal(
+        cross_tenant.value.blocked_resource,
+        "replay_control_readiness.source_session_id",
+    )
+
+    deleted = evaluate_replay_control_readiness(
+        scope=scope,
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="published",
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        recording_path_ref="worker-scratch-review-folder",
+        recording_path_writable=True,
+        source_deleted=True,
+    )
+    expect_false(deleted.ready, "deleted sources must not pass replay-control readiness")
+    expect_equal(deleted.status, "source_deleted")
+    expect_equal(deleted.blocked_reason, "source_deleted")
+    expect_false(deleted.lease_preview_allowed, "deleted sources must not accept leases")
+    expect_false(deleted.evidence_writes_allowed, "deleted sources must not write evidence")
 
 
 def test_non_portable_worker_bindings_are_rejected__T_L3A_CT_017() -> None:

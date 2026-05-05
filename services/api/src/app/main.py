@@ -11,6 +11,7 @@ from app.render_status import (
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
     detect_patch_client_compatibility,
+    evaluate_replay_control_readiness,
     plan_render_worker_pool_environment,
     plan_replay_render_job_orchestration,
     preview_render_queue_admission,
@@ -304,6 +305,19 @@ class RenderWorkerPoolPlanRequest(BaseModel):
     queued_render_jobs: int = Field(ge=0)
     source_deleted: bool = False
     requested_environment_family: str | None = Field(default=None, max_length=128)
+
+
+class ReplayControlReadinessRequest(BaseModel):
+    source_tenant_id: str = Field(min_length=1, max_length=128)
+    source_user_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    required_client_version: str = Field(min_length=1, max_length=128)
+    render_profile_id: str = Field(min_length=1, max_length=128)
+    capabilities: RenderWorkerCapabilitiesRequest
+    recording_path_ref: str = Field(min_length=1, max_length=128)
+    recording_path_writable: bool
+    source_deleted: bool = False
 
 
 app = FastAPI(
@@ -1360,6 +1374,56 @@ def preview_vod_replay_render_worker_pool_plan(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **plan.as_dict(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/replay-control/readiness-preview",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def preview_vod_replay_control_readiness(
+    request: ReplayControlReadinessRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        capabilities = register_render_worker_capabilities(
+            worker_id_ref=request.capabilities.worker_id_ref,
+            environment_family=request.capabilities.environment_family,
+            supported_client_versions=tuple(request.capabilities.supported_client_versions),
+            supported_profiles=tuple(request.capabilities.supported_profiles),
+            max_concurrency=request.capabilities.max_concurrency,
+            health=request.capabilities.health,
+            replay_control_enabled=request.capabilities.replay_control_enabled,
+            replay_api_reachable=request.capabilities.replay_api_reachable,
+            replay_api_schema_compatible=request.capabilities.replay_api_schema_compatible,
+        )
+        readiness = evaluate_replay_control_readiness(
+            scope=scope,
+            source_tenant_id=request.source_tenant_id,
+            source_user_id=request.source_user_id,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            required_client_version=request.required_client_version,
+            render_profile_id=request.render_profile_id,
+            capabilities=capabilities,
+            recording_path_ref=request.recording_path_ref,
+            recording_path_writable=request.recording_path_writable,
+            source_deleted=request.source_deleted,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "replay_control_readiness_previewed",
+        "layer": "L3B",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **readiness.as_dict(),
         "forbidden_surfaces_enabled": [],
     }
 

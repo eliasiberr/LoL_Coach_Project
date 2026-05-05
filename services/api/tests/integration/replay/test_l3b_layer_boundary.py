@@ -344,3 +344,98 @@ def test_l3b_render_worker_pool_plan_api_uses_one_environment_and_private_cap__T
         != "multiple_render_environments_blocked"
     ):
         raise AssertionError("multi-environment rejection must expose a canonical block code")
+
+
+def test_l3b_replay_control_readiness_api_blocks_unready_worker_preflight__T_L3B_IT_025() -> None:
+    client = TestClient(app)
+    headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}
+    worker = {
+        "worker_id_ref": "mock-worker-ref",
+        "environment_family": "mock_replay_control",
+        "supported_client_versions": ["current_patch"],
+        "supported_profiles": ["current_patch_720p30"],
+        "max_concurrency": 1,
+        "health": "ready",
+        "replay_control_enabled": True,
+        "replay_api_reachable": True,
+        "replay_api_schema_compatible": True,
+    }
+    request = {
+        "source_tenant_id": "tenant-a",
+        "source_user_id": "user-a",
+        "source_session_id": "source-session-1",
+        "source_session_state": "processing",
+        "required_client_version": "current_patch",
+        "render_profile_id": "current_patch_720p30",
+        "capabilities": worker,
+        "recording_path_ref": "worker-scratch-review-folder",
+        "recording_path_writable": True,
+    }
+
+    ready_response = client.post(
+        "/vod-replay/replay-control/readiness-preview",
+        headers=headers,
+        json=request,
+    )
+    unreachable_response = client.post(
+        "/vod-replay/replay-control/readiness-preview",
+        headers=headers,
+        json={
+            **request,
+            "capabilities": {**worker, "replay_api_reachable": False},
+        },
+    )
+    unwritable_response = client.post(
+        "/vod-replay/replay-control/readiness-preview",
+        headers=headers,
+        json={**request, "recording_path_writable": False},
+    )
+    active_response = client.post(
+        "/vod-replay/replay-control/readiness-preview",
+        headers=headers,
+        json={**request, "source_session_state": "active"},
+    )
+    cross_tenant_response = client.post(
+        "/vod-replay/replay-control/readiness-preview",
+        headers=headers,
+        json={**request, "source_tenant_id": "tenant-b"},
+    )
+
+    if ready_response.status_code != 202:
+        raise AssertionError(f"expected readiness 202, got {ready_response.status_code}")
+    payload = ready_response.json()
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("replay-control readiness endpoint must remain tenant scoped")
+    if not payload["ready"] or payload["status"] != "ready":
+        raise AssertionError("ready replay-control worker should pass readiness preflight")
+    if not payload["lease_preview_allowed"] or not payload["evidence_writes_allowed"]:
+        raise AssertionError(
+            "ready replay-control worker may accept lease and write render evidence"
+        )
+    if not payload["post_game_only"] or not payload["selected_window_only"]:
+        raise AssertionError(
+            "replay-control readiness must stay post-game and selected-window only"
+        )
+    if payload["local_path_exposed"]:
+        raise AssertionError("readiness endpoint must not expose host-local recording paths")
+    if payload["billing_decision_allowed"] or payload["secrets_exposed"]:
+        raise AssertionError("readiness endpoint must not decide billing or expose secrets")
+    if payload["forbidden_surfaces_enabled"]:
+        raise AssertionError("readiness endpoint must not enable future-layer surfaces")
+
+    if unreachable_response.status_code != 202:
+        raise AssertionError("unreachable Replay API should return a blocked readiness preview")
+    if unreachable_response.json()["blocked_reason"] != "replay_api_unreachable":
+        raise AssertionError("unreachable Replay API must expose a specific blocked reason")
+    if unreachable_response.json()["lease_preview_allowed"]:
+        raise AssertionError("unreachable Replay API must not allow lease preview")
+    if unwritable_response.json()["blocked_reason"] != "recording_path_not_writable":
+        raise AssertionError("unwritable recording path must block readiness")
+    if active_response.status_code != 409:
+        raise AssertionError("active source sessions must be rejected before readiness checks")
+    if active_response.json()["detail"]["error_code"] != "not_yet_post_game":
+        raise AssertionError("active-session readiness rejection must use post-game lockout")
+    if cross_tenant_response.status_code != 409:
+        raise AssertionError("cross-tenant readiness requests must be rejected")
+    if cross_tenant_response.json()["detail"]["error_code"] != "cross_tenant_access_blocked":
+        raise AssertionError("cross-tenant readiness rejection must use tenant isolation")
