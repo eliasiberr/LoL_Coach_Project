@@ -36,7 +36,7 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
     "data-fallback-video",
     "optional_same_selected_window"
   );
-  await expect(pageShell).toHaveAttribute("data-signed-upload-flow", "not_started");
+  await expect(pageShell).toHaveAttribute("data-signed-upload-flow", "intent_contract_ready");
   await expect(pageShell).toHaveAttribute("data-full-game-rendering", "absent");
   await expect(pageShell).toHaveAttribute("data-native-capture", "absent");
 
@@ -50,8 +50,8 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
   await expect(replayInput).toContainText("Downloaded .rofl replay");
   await expect(replayInput.locator('input[type="file"]')).toHaveAttribute("accept", ".rofl");
   await expect(
-    replayInput.getByRole("button", { name: "Waiting for signed upload flow" })
-  ).toBeDisabled();
+    replayInput.getByRole("button", { name: "Request replay upload URL" })
+  ).toBeEnabled();
 
   await expect(fallbackInput).toContainText("Existing selected-window video");
   await expect(fallbackInput).toContainText("exact window");
@@ -60,8 +60,8 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
     "video/mp4,video/webm,video/quicktime"
   );
   await expect(
-    fallbackInput.getByRole("button", { name: "Waiting for signed upload flow" })
-  ).toBeDisabled();
+    fallbackInput.getByRole("button", { name: "Request fallback upload URL" })
+  ).toBeEnabled();
 
   await expect(boundaries).toContainText("processed only after the match is complete");
   await expect(boundaries).toContainText("same reviewed moment");

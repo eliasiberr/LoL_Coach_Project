@@ -9,6 +9,16 @@ const selectedWindow = {
   reviewScope: "selected_window"
 } as const;
 
+const signedUploadFlow = {
+  endpoint: "/api/vod-replay/upload-intents",
+  method: "POST",
+  expiryMinutes: 15,
+  storagePrivacy: "private_object_storage",
+  providerState: "storage_provider_wiring_next",
+  replayIntent: "replay_asset_pending_signed_upload",
+  fallbackIntent: "vod_asset_pending_signed_upload"
+} as const;
+
 const consentItems = [
   "The replay or video is processed only after the match is complete.",
   "The selected review window is the only scope prepared here.",
@@ -38,9 +48,13 @@ export default function ReplayUploadPage() {
         data-native-capture="absent"
         data-normal-input="rofl_replay"
         data-review-scope={selectedWindow.reviewScope}
-        data-signed-upload-flow="not_started"
+        data-signed-upload-endpoint={signedUploadFlow.endpoint}
+        data-signed-upload-flow="intent_contract_ready"
+        data-signed-upload-method={signedUploadFlow.method}
+        data-signed-url-expires-minutes={String(signedUploadFlow.expiryMinutes)}
+        data-storage-privacy={signedUploadFlow.storagePrivacy}
         data-ui="replay-upload-page"
-        data-upload-mode="ui_only_until_signed_upload_flow"
+        data-upload-mode="signed_upload_intent_contract"
       >
         <section className="replay-upload-hero" data-ui="replay-upload-intro">
           <SectionLabel className="eyebrow">Selected-window evidence</SectionLabel>
@@ -86,33 +100,45 @@ export default function ReplayUploadPage() {
 
         <section className="upload-grid" aria-label="Replay and fallback video inputs">
           <form
+            action={signedUploadFlow.endpoint}
             aria-labelledby="replay-input-title"
             className="upload-panel"
             data-input-kind="rofl_replay"
+            data-signed-upload-intent={signedUploadFlow.replayIntent}
+            data-signed-upload-method={signedUploadFlow.method}
+            data-storage-provider-state={signedUploadFlow.providerState}
             data-ui="rofl-replay-upload"
+            method="post"
           >
             <div>
               <SectionLabel className="eyebrow">Preferred input</SectionLabel>
               <h2 id="replay-input-title">Downloaded .rofl replay</h2>
             </div>
             <p>
-              Select the replay file from the completed match. The next service slice
-              will request the private signed upload URL before this form can send it.
+              Select the replay file from the completed match. The upload intent
+              asks the API for a short-lived private URL before the file is sent.
             </p>
             <label className="file-control" htmlFor="rofl-file">
               Replay file
               <input id="rofl-file" name="rofl-file" type="file" accept=".rofl" />
             </label>
-            <button className="secondary-action" disabled type="button">
-              Waiting for signed upload flow
+            <input name="review_scope" type="hidden" value={selectedWindow.reviewScope} />
+            <input name="input_kind" type="hidden" value="rofl_replay" />
+            <button className="secondary-action" type="button">
+              Request replay upload URL
             </button>
           </form>
 
           <form
+            action={signedUploadFlow.endpoint}
             aria-labelledby="fallback-input-title"
             className="upload-panel"
             data-input-kind="fallback_video"
+            data-signed-upload-intent={signedUploadFlow.fallbackIntent}
+            data-signed-upload-method={signedUploadFlow.method}
+            data-storage-provider-state={signedUploadFlow.providerState}
             data-ui="fallback-video-upload"
+            method="post"
           >
             <div>
               <SectionLabel className="eyebrow">Optional fallback</SectionLabel>
@@ -131,10 +157,43 @@ export default function ReplayUploadPage() {
                 accept="video/mp4,video/webm,video/quicktime"
               />
             </label>
-            <button className="secondary-action" disabled type="button">
-              Waiting for signed upload flow
+            <input name="review_scope" type="hidden" value={selectedWindow.reviewScope} />
+            <input name="input_kind" type="hidden" value="fallback_video" />
+            <button className="secondary-action" type="button">
+              Request fallback upload URL
             </button>
           </form>
+        </section>
+
+        <section
+          aria-labelledby="signed-upload-title"
+          className="privacy-panel"
+          data-provider-state={signedUploadFlow.providerState}
+          data-signed-url-expires-minutes={String(signedUploadFlow.expiryMinutes)}
+          data-ui="signed-upload-contract"
+        >
+          <div>
+            <SectionLabel className="eyebrow">Upload contract</SectionLabel>
+            <h2 id="signed-upload-title">Private signed upload intent</h2>
+          </div>
+          <p className="citation">
+            Upload URLs are short-lived, scoped to this user and selected window,
+            and kept out of logs, model context, cassettes, and durable report text.
+          </p>
+          <dl className="upload-summary" aria-label="Signed upload details">
+            <div>
+              <dt>Endpoint</dt>
+              <dd>{signedUploadFlow.endpoint}</dd>
+            </div>
+            <div>
+              <dt>Expiry</dt>
+              <dd>{signedUploadFlow.expiryMinutes} minutes</dd>
+            </div>
+            <div>
+              <dt>Storage</dt>
+              <dd>Private bucket only</dd>
+            </div>
+          </dl>
         </section>
 
         <section
