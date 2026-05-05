@@ -1,0 +1,476 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Final, Literal
+
+from workers.active_match_lockout import assert_worker_post_game_job
+from workers.source_lifecycle import require_worker_source_retrieval_allowed
+from workers.tenant_scope import WorkerTenantScope, require_worker_tenant_scope
+from workers.video_probe import VodAssetOrigin
+
+VOD_SEGMENT_JOB_KIND: Final[str] = "vod_replay_analysis_scheduling"
+VOD_SEGMENT_KEY_VERSION: Final[str] = "vod-segment-key-v1"
+VOD_SEGMENT_ID_VERSION: Final[str] = "vod-segment-id-v1"
+
+ReviewScope = Literal["selected_window"]
+
+
+class VodSegmentState(StrEnum):
+    CANDIDATE = "candidate"
+    SELECTED = "selected"
+    QUEUED = "queued"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    SKIPPED_BUDGET = "skipped_budget"
+    SKIPPED_DUPLICATE = "skipped_duplicate"
+    FAILED_RETRYABLE = "failed_retryable"
+    FAILED_FINAL = "failed_final"
+
+
+class VodSegmentRetryAction(StrEnum):
+    CREATE_SEGMENT = "create_segment"
+    SKIP_DUPLICATE = "skip_duplicate"
+    REUSE_SUCCEEDED_SEGMENT = "reuse_succeeded_segment"
+    RETRY_SEGMENT = "retry_segment"
+    WAIT_FOR_IN_PROGRESS_SEGMENT = "wait_for_in_progress_segment"
+    MARK_FAILED_FINAL = "mark_failed_final"
+
+
+@dataclass(frozen=True, slots=True)
+class VodSegmentPlanningInput:
+    tenant_id: str
+    user_id: str
+    source_session_id: str
+    source_session_state: str
+    source_object_id: str
+    source_lifecycle_status: str
+    retrieval_allowed: bool
+    model_context_allowed: bool
+    vod_analysis_job_id: str
+    vod_asset_id: str
+    asset_origin: VodAssetOrigin
+    review_window_id: str
+    review_scope: ReviewScope
+    selection_reason: str
+    priority: int
+    video_start_ms: int
+    video_end_ms: int
+    game_start_ms: int | None = None
+    game_end_ms: int | None = None
+    alignment_status: str = "aligned"
+    citation_mode: str = "selected_window_only"
+    segment_kind: str = "primary_review_window"
+    allow_full_game_analysis: bool = False
+    max_attempts: int = 3
+
+    def worker_payload(self) -> dict[str, object]:
+        return {
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+            "source_session_id": self.source_session_id,
+            "source_session_state": self.source_session_state,
+            "job_kind": VOD_SEGMENT_JOB_KIND,
+            "source_object_id": self.source_object_id,
+            "source_lifecycle_status": self.source_lifecycle_status,
+            "retrieval_allowed": self.retrieval_allowed,
+            "model_context_allowed": self.model_context_allowed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedVodSegment:
+    tenant_id: str
+    user_id: str
+    source_session_id: str
+    vod_analysis_job_id: str
+    vod_asset_id: str
+    asset_origin: VodAssetOrigin
+    review_window_id: str
+    review_scope: ReviewScope
+    state: VodSegmentState
+    segment_key: str
+    vod_segment_id: str
+    idempotency_key: str
+    selection_reason: str
+    priority: int
+    video_start_ms: int
+    video_end_ms: int
+    game_start_ms: int | None
+    game_end_ms: int | None
+    alignment_status: str
+    citation_mode: str
+    segment_kind: str
+    attempt_count: int
+    max_attempts: int
+    analysis_allowed: bool
+    cost_increment_allowed: bool
+    post_game_only: bool
+    source_retrieval_allowed: bool
+    state_transition_anchors: tuple[str, ...]
+    created_at: datetime
+    duplicate_of_segment_key: str | None = None
+    retry_action: VodSegmentRetryAction = VodSegmentRetryAction.CREATE_SEGMENT
+
+    def as_dict(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["asset_origin"] = self.asset_origin.value
+        payload["state"] = self.state.value
+        payload["retry_action"] = self.retry_action.value
+        payload["created_at"] = self.created_at.isoformat()
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
+class PersistedVodSegment:
+    tenant_id: str
+    user_id: str
+    vod_analysis_job_id: str
+    vod_asset_id: str
+    segment_key: str
+    state: VodSegmentState
+    attempt_count: int
+    max_attempts: int
+    observation_payload_json: Mapping[str, object] | None = None
+    evidence_item_id: str | None = None
+    finding_id: str | None = None
+    claim_id: str | None = None
+    last_error_code: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VodSegmentRetryDecision:
+    tenant_id: str
+    user_id: str
+    vod_analysis_job_id: str
+    vod_asset_id: str
+    segment_key: str
+    previous_state: VodSegmentState | None
+    next_state: VodSegmentState
+    action: VodSegmentRetryAction
+    should_run_model: bool
+    reuse_existing_output: bool
+    cost_increment_allowed: bool
+    next_attempt_count: int
+    max_attempts: int
+    evidence_item_id: str | None
+    finding_id: str | None
+    claim_id: str | None
+    last_error_code: str | None
+    state_transition_anchors: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["previous_state"] = (
+            None if self.previous_state is None else self.previous_state.value
+        )
+        payload["next_state"] = self.next_state.value
+        payload["action"] = self.action.value
+        return payload
+
+
+def plan_vod_segments(
+    segment_inputs: Sequence[VodSegmentPlanningInput],
+    *,
+    now: datetime | None = None,
+) -> tuple[PlannedVodSegment, ...]:
+    planned_at = now if now is not None else datetime.now(UTC)
+    seen_keys: set[str] = set()
+    segments: list[PlannedVodSegment] = []
+
+    for segment_input in segment_inputs:
+        scope = _validated_scope(segment_input)
+        _validate_selected_window(segment_input)
+        segment_key = build_vod_segment_key(segment_input)
+        duplicate = segment_key in seen_keys
+        seen_keys.add(segment_key)
+        state = VodSegmentState.SKIPPED_DUPLICATE if duplicate else VodSegmentState.QUEUED
+        retry_action = (
+            VodSegmentRetryAction.SKIP_DUPLICATE
+            if duplicate
+            else VodSegmentRetryAction.CREATE_SEGMENT
+        )
+        segments.append(
+            PlannedVodSegment(
+                tenant_id=scope.tenant_id,
+                user_id=scope.user_id,
+                source_session_id=segment_input.source_session_id,
+                vod_analysis_job_id=segment_input.vod_analysis_job_id,
+                vod_asset_id=segment_input.vod_asset_id,
+                asset_origin=segment_input.asset_origin,
+                review_window_id=segment_input.review_window_id,
+                review_scope=segment_input.review_scope,
+                state=state,
+                segment_key=segment_key,
+                vod_segment_id=build_vod_segment_id(segment_input, segment_key),
+                idempotency_key=build_vod_segment_idempotency_key(
+                    segment_input.vod_analysis_job_id,
+                    segment_key,
+                ),
+                selection_reason=segment_input.selection_reason,
+                priority=segment_input.priority,
+                video_start_ms=segment_input.video_start_ms,
+                video_end_ms=segment_input.video_end_ms,
+                game_start_ms=segment_input.game_start_ms,
+                game_end_ms=segment_input.game_end_ms,
+                alignment_status=segment_input.alignment_status,
+                citation_mode=segment_input.citation_mode,
+                segment_kind=segment_input.segment_kind,
+                attempt_count=0,
+                max_attempts=segment_input.max_attempts,
+                analysis_allowed=not duplicate,
+                cost_increment_allowed=not duplicate,
+                post_game_only=True,
+                source_retrieval_allowed=True,
+                state_transition_anchors=(
+                    ("ST-§10.0-SEG-002",) if not duplicate else ("ST-§10.0-SEG-TERMINAL",)
+                ),
+                created_at=planned_at,
+                duplicate_of_segment_key=segment_key if duplicate else None,
+                retry_action=retry_action,
+            )
+        )
+
+    return tuple(segments)
+
+
+def decide_vod_segment_retry(
+    planned_segment: PlannedVodSegment,
+    existing_segment: PersistedVodSegment | None,
+) -> VodSegmentRetryDecision:
+    if existing_segment is None:
+        return VodSegmentRetryDecision(
+            tenant_id=planned_segment.tenant_id,
+            user_id=planned_segment.user_id,
+            vod_analysis_job_id=planned_segment.vod_analysis_job_id,
+            vod_asset_id=planned_segment.vod_asset_id,
+            segment_key=planned_segment.segment_key,
+            previous_state=None,
+            next_state=VodSegmentState.QUEUED,
+            action=VodSegmentRetryAction.CREATE_SEGMENT,
+            should_run_model=True,
+            reuse_existing_output=False,
+            cost_increment_allowed=True,
+            next_attempt_count=0,
+            max_attempts=planned_segment.max_attempts,
+            evidence_item_id=None,
+            finding_id=None,
+            claim_id=None,
+            last_error_code=None,
+            state_transition_anchors=("ST-§10.0-SEG-002",),
+        )
+
+    _assert_existing_segment_matches_plan(planned_segment, existing_segment)
+
+    if existing_segment.state == VodSegmentState.SUCCEEDED:
+        if existing_segment.observation_payload_json is None:
+            return _terminal_or_waiting_decision(
+                planned_segment,
+                existing_segment,
+                next_state=VodSegmentState.FAILED_FINAL,
+                action=VodSegmentRetryAction.MARK_FAILED_FINAL,
+                last_error_code="succeeded_segment_missing_observation_payload",
+            )
+        return VodSegmentRetryDecision(
+            tenant_id=planned_segment.tenant_id,
+            user_id=planned_segment.user_id,
+            vod_analysis_job_id=planned_segment.vod_analysis_job_id,
+            vod_asset_id=planned_segment.vod_asset_id,
+            segment_key=planned_segment.segment_key,
+            previous_state=existing_segment.state,
+            next_state=VodSegmentState.SUCCEEDED,
+            action=VodSegmentRetryAction.REUSE_SUCCEEDED_SEGMENT,
+            should_run_model=False,
+            reuse_existing_output=True,
+            cost_increment_allowed=False,
+            next_attempt_count=existing_segment.attempt_count,
+            max_attempts=existing_segment.max_attempts,
+            evidence_item_id=existing_segment.evidence_item_id,
+            finding_id=existing_segment.finding_id,
+            claim_id=existing_segment.claim_id,
+            last_error_code=None,
+            state_transition_anchors=("ST-§10.0-SEG-004",),
+        )
+
+    if existing_segment.state in {VodSegmentState.QUEUED, VodSegmentState.RUNNING}:
+        return _terminal_or_waiting_decision(
+            planned_segment,
+            existing_segment,
+            next_state=existing_segment.state,
+            action=VodSegmentRetryAction.WAIT_FOR_IN_PROGRESS_SEGMENT,
+            last_error_code=None,
+        )
+
+    if existing_segment.state == VodSegmentState.FAILED_RETRYABLE:
+        if existing_segment.attempt_count >= existing_segment.max_attempts:
+            return _terminal_or_waiting_decision(
+                planned_segment,
+                existing_segment,
+                next_state=VodSegmentState.FAILED_FINAL,
+                action=VodSegmentRetryAction.MARK_FAILED_FINAL,
+                last_error_code=existing_segment.last_error_code,
+            )
+        return VodSegmentRetryDecision(
+            tenant_id=planned_segment.tenant_id,
+            user_id=planned_segment.user_id,
+            vod_analysis_job_id=planned_segment.vod_analysis_job_id,
+            vod_asset_id=planned_segment.vod_asset_id,
+            segment_key=planned_segment.segment_key,
+            previous_state=existing_segment.state,
+            next_state=VodSegmentState.QUEUED,
+            action=VodSegmentRetryAction.RETRY_SEGMENT,
+            should_run_model=True,
+            reuse_existing_output=False,
+            cost_increment_allowed=True,
+            next_attempt_count=existing_segment.attempt_count + 1,
+            max_attempts=existing_segment.max_attempts,
+            evidence_item_id=None,
+            finding_id=None,
+            claim_id=None,
+            last_error_code=existing_segment.last_error_code,
+            state_transition_anchors=("ST-§10.0-SEG-002", "ST-§10.0-SEG-003"),
+        )
+
+    return _terminal_or_waiting_decision(
+        planned_segment,
+        existing_segment,
+        next_state=existing_segment.state,
+        action=VodSegmentRetryAction.MARK_FAILED_FINAL
+        if existing_segment.state == VodSegmentState.FAILED_FINAL
+        else VodSegmentRetryAction.SKIP_DUPLICATE,
+        last_error_code=existing_segment.last_error_code,
+    )
+
+
+def build_vod_segment_key(segment_input: VodSegmentPlanningInput) -> str:
+    _validate_selected_window(segment_input)
+    digest = hashlib.sha256(_stable_segment_material(segment_input).encode("utf-8")).hexdigest()
+    return f"vodseg_{digest[:32]}"
+
+
+def build_vod_segment_id(
+    segment_input: VodSegmentPlanningInput,
+    segment_key: str,
+) -> str:
+    material = _stable_json(
+        {
+            "version": VOD_SEGMENT_ID_VERSION,
+            "tenant_id": segment_input.tenant_id,
+            "user_id": segment_input.user_id,
+            "vod_analysis_job_id": segment_input.vod_analysis_job_id,
+            "segment_key": segment_key,
+        }
+    )
+    return f"vod_segment_{hashlib.sha256(material.encode('utf-8')).hexdigest()[:32]}"
+
+
+def build_vod_segment_idempotency_key(vod_analysis_job_id: str, segment_key: str) -> str:
+    return f"{vod_analysis_job_id}:{segment_key}"
+
+
+def _validated_scope(segment_input: VodSegmentPlanningInput) -> WorkerTenantScope:
+    payload = segment_input.worker_payload()
+    scope = require_worker_tenant_scope(payload)
+    assert_worker_post_game_job(payload)
+    require_worker_source_retrieval_allowed(
+        scope,
+        payload,
+        resource_name="vod_segment_planning",
+    )
+    return scope
+
+
+def _validate_selected_window(segment_input: VodSegmentPlanningInput) -> None:
+    if segment_input.review_scope != "selected_window" or segment_input.allow_full_game_analysis:
+        raise ValueError("L3A VOD analysis may only plan selected-window segments")
+    if (
+        segment_input.video_start_ms < 0
+        or segment_input.video_end_ms <= segment_input.video_start_ms
+    ):
+        raise ValueError("video segment bounds must be positive and ordered")
+    if (
+        segment_input.game_start_ms is not None
+        and segment_input.game_end_ms is not None
+        and (
+            segment_input.game_start_ms < 0
+            or segment_input.game_end_ms <= segment_input.game_start_ms
+        )
+    ):
+        raise ValueError("game segment bounds must be positive and ordered when present")
+    if segment_input.max_attempts < 1:
+        raise ValueError("VOD segment retry policy must allow at least one attempt")
+
+
+def _stable_segment_material(segment_input: VodSegmentPlanningInput) -> str:
+    return _stable_json(
+        {
+            "version": VOD_SEGMENT_KEY_VERSION,
+            "tenant_id": segment_input.tenant_id,
+            "user_id": segment_input.user_id,
+            "vod_asset_id": segment_input.vod_asset_id,
+            "asset_origin": segment_input.asset_origin.value,
+            "review_window_id": segment_input.review_window_id,
+            "review_scope": segment_input.review_scope,
+            "selection_reason": segment_input.selection_reason,
+            "priority": segment_input.priority,
+            "video_start_ms": segment_input.video_start_ms,
+            "video_end_ms": segment_input.video_end_ms,
+            "game_start_ms": segment_input.game_start_ms,
+            "game_end_ms": segment_input.game_end_ms,
+            "alignment_status": segment_input.alignment_status,
+            "citation_mode": segment_input.citation_mode,
+            "segment_kind": segment_input.segment_kind,
+        }
+    )
+
+
+def _stable_json(payload: Mapping[str, object]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _assert_existing_segment_matches_plan(
+    planned_segment: PlannedVodSegment,
+    existing_segment: PersistedVodSegment,
+) -> None:
+    if (
+        planned_segment.tenant_id != existing_segment.tenant_id
+        or planned_segment.user_id != existing_segment.user_id
+        or planned_segment.vod_analysis_job_id != existing_segment.vod_analysis_job_id
+        or planned_segment.vod_asset_id != existing_segment.vod_asset_id
+        or planned_segment.segment_key != existing_segment.segment_key
+    ):
+        raise ValueError("existing VOD segment is outside the planned tenant/job/key scope")
+
+
+def _terminal_or_waiting_decision(
+    planned_segment: PlannedVodSegment,
+    existing_segment: PersistedVodSegment,
+    *,
+    next_state: VodSegmentState,
+    action: VodSegmentRetryAction,
+    last_error_code: str | None,
+) -> VodSegmentRetryDecision:
+    return VodSegmentRetryDecision(
+        tenant_id=planned_segment.tenant_id,
+        user_id=planned_segment.user_id,
+        vod_analysis_job_id=planned_segment.vod_analysis_job_id,
+        vod_asset_id=planned_segment.vod_asset_id,
+        segment_key=planned_segment.segment_key,
+        previous_state=existing_segment.state,
+        next_state=next_state,
+        action=action,
+        should_run_model=False,
+        reuse_existing_output=False,
+        cost_increment_allowed=False,
+        next_attempt_count=existing_segment.attempt_count,
+        max_attempts=existing_segment.max_attempts,
+        evidence_item_id=None,
+        finding_id=None,
+        claim_id=None,
+        last_error_code=last_error_code,
+        state_transition_anchors=("ST-§10.0-SEG-TERMINAL",),
+    )
