@@ -17,7 +17,9 @@ from app.render_status import (
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
     detect_patch_client_compatibility,
+    evaluate_patch_rollover_render_gate,
     evaluate_replay_control_readiness,
+    l3b_review_outcome_policy,
     map_render_failure_to_user_message,
     plan_render_worker_pool_environment,
     plan_rendered_replay_output_upload,
@@ -416,6 +418,85 @@ def test_render_job_orchestration_waits_for_unsupported_patch__T_L3B_UT_027() ->
     if plan.patch_client_compatibility is None:
         raise AssertionError("waiting orchestration must expose compatibility details")
     expect_equal(plan.patch_client_compatibility.blocked_reason, "unsupported_patch_or_client")
+
+
+@pytest.mark.layer_3b
+def test_l3b_partial_limited_outcomes_require_acceptance_or_restore__T_L3B_E2E_002() -> None:
+    needs_more_context = l3b_review_outcome_policy(outcome="needs_more_context")
+    partial_waiting = l3b_review_outcome_policy(outcome="completed_partial")
+    partial_accepted = l3b_review_outcome_policy(
+        outcome="completed_partial",
+        user_accepted=True,
+    )
+    limited_waiting = l3b_review_outcome_policy(outcome="limited_data")
+
+    expect_true(needs_more_context.needs_more_context, "needs_more_context flag must be explicit")
+    expect_false(
+        needs_more_context.usable_review_available,
+        "needs_more_context cannot consume a review unit",
+    )
+    expect_true(needs_more_context.review_unit_restored, "unusable outcomes restore units")
+    expect_true(needs_more_context.refund_required, "unusable outcomes require refund/release")
+
+    expect_true(partial_waiting.completed_partial, "partial flag must be independent")
+    expect_false(partial_waiting.limited_data, "partial alone must not imply limited data")
+    expect_true(
+        partial_waiting.user_acceptance_required,
+        "partial usable reviews require acceptance before unit use",
+    )
+    expect_false(partial_waiting.review_unit_consumed, "partial waits before acceptance")
+    expect_true(partial_waiting.review_unit_restored, "partial restores until accepted")
+    expect_equal(
+        partial_waiting.next_actions,
+        ("accept_partial_review", "retry_missing_window", "release_review_unit"),
+    )
+
+    expect_true(partial_accepted.review_unit_consumed, "accepted partial consumes one unit")
+    expect_false(partial_accepted.review_unit_restored, "accepted partial no longer restores")
+    expect_true(
+        partial_accepted.memory_eligible, "accepted strong partial may become memory eligible"
+    )
+    expect_false(
+        partial_accepted.mistake_occurrence_written,
+        "L3B must not write mistake occurrences before L4",
+    )
+
+    expect_true(limited_waiting.limited_data, "limited_data flag must be explicit")
+    expect_true(
+        limited_waiting.user_acceptance_required,
+        "limited usable reviews require explicit acceptance",
+    )
+    expect_false(limited_waiting.memory_eligible, "limited data is not memory eligible in L3B")
+    expect_false(limited_waiting.review_unit_consumed, "limited waits before acceptance")
+    expect_true(limited_waiting.review_unit_restored, "limited restores until accepted")
+
+
+@pytest.mark.layer_3b
+def test_patch_rollover_render_gate_blocks_public_expansion_until_canary__T_L3B_IT_028() -> None:
+    passed = evaluate_patch_rollover_render_gate(
+        current_patch_successful=True,
+        old_replay_status="unsupported_patch",
+    )
+    blocked = evaluate_patch_rollover_render_gate(
+        current_patch_successful=True,
+        old_replay_status="completed",
+    )
+
+    expect_true(passed.public_expansion_allowed, "successful rollover canary may open expansion")
+    expect_equal(passed.failure_code, RenderFailureCode.UNSUPPORTED_PATCH)
+    expect_true(passed.review_unit_restored, "old replay unsupported patch restores unit")
+    expect_equal(
+        passed.as_dict()["fallback_options"],
+        ["timeline_only_review", "manual_video_upload", "retry_compatible_environment"],
+    )
+    expect_true(passed.selected_window_only, "rollover gate remains selected-window scoped")
+    expect_false(
+        passed.full_game_rendering_allowed, "rollover gate must not enable full-game render"
+    )
+    expect_false(passed.public_sla_promise_allowed, "rollover gate must not promise public SLA")
+
+    expect_false(blocked.public_expansion_allowed, "unexpected old replay success blocks expansion")
+    expect_equal(blocked.reason_code, "patch_rollover_gate_blocks_public_expansion")
 
 
 @pytest.mark.layer_3b

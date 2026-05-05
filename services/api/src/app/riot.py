@@ -811,6 +811,8 @@ class CoachingClaimRow:
     unknown: tuple[str, ...]
     evidence_ref_ids: tuple[str, ...]
     data_limitations: tuple[str, ...]
+    memory_eligible: bool = False
+    memory_occurrence_written: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -837,6 +839,8 @@ class CoachingFindingRow:
     inferred: tuple[str, ...]
     unknown: tuple[str, ...]
     source_deleted_at: str | None = None
+    memory_eligible: bool = False
+    memory_occurrence_written: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -3771,6 +3775,7 @@ def write_vod_confirmed_claims_under_canonical_finding(
                 unknown=claim.unknown,
                 evidence_ref_ids=tuple(ref.id for ref in evidence_ref_rows),
                 data_limitations=claim.data_limitations,
+                memory_eligible=True,
             )
         )
 
@@ -3799,6 +3804,7 @@ def write_vod_confirmed_claims_under_canonical_finding(
         known=tuple(item for claim in claims for item in claim.known),
         inferred=tuple(item for claim in claims for item in claim.inferred),
         unknown=tuple(dict.fromkeys(item for claim in claims for item in claim.unknown)),
+        memory_eligible=True,
     )
     return VodConfirmedCanonicalFindingWriteResult(
         status="vod_confirmed_claims_written",

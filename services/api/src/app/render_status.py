@@ -438,6 +438,52 @@ class RenderPatchClientCompatibility:
 
 
 @dataclass(frozen=True, slots=True)
+class L3BReviewOutcomePolicy:
+    outcome: str
+    completed_partial: bool
+    limited_data: bool
+    needs_more_context: bool
+    usable_review_available: bool
+    user_acceptance_required: bool
+    review_unit_consumed: bool
+    review_unit_restored: bool
+    refund_required: bool
+    memory_eligible: bool
+    mistake_occurrence_written: bool
+    next_actions: tuple[str, ...]
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    billing_decision_allowed: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class PatchRolloverRenderGate:
+    gate_id: str
+    current_patch_successful: bool
+    old_replay_status: str
+    public_expansion_allowed: bool
+    review_unit_restored: bool
+    fallback_options: tuple[RenderFallbackOption, ...]
+    failure_code: RenderFailureCode | None
+    reason_code: str
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    full_game_rendering_allowed: bool = False
+    public_sla_promise_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["failure_code"] = self.failure_code.value if self.failure_code is not None else None
+        payload["fallback_options"] = [option.value for option in self.fallback_options]
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
 class RenderReplayControlReadiness:
     source_session_id: str
     worker_id_ref: str
@@ -1188,6 +1234,102 @@ def detect_patch_client_compatibility(
         incompatible_worker_refs=incompatible_worker_refs,
         preflight_blocked_worker_refs=preflight_blocked_worker_refs,
         fallback_options=() if compatible else _render_fallback_options(),
+    )
+
+
+def l3b_review_outcome_policy(
+    *,
+    outcome: str,
+    user_accepted: bool = False,
+) -> L3BReviewOutcomePolicy:
+    if outcome == "needs_more_context":
+        return L3BReviewOutcomePolicy(
+            outcome=outcome,
+            completed_partial=False,
+            limited_data=False,
+            needs_more_context=True,
+            usable_review_available=False,
+            user_acceptance_required=False,
+            review_unit_consumed=False,
+            review_unit_restored=True,
+            refund_required=True,
+            memory_eligible=False,
+            mistake_occurrence_written=False,
+            next_actions=("retry_render", "upload_fallback_video", "continue_timeline_only"),
+        )
+    if outcome == "completed_partial":
+        return L3BReviewOutcomePolicy(
+            outcome=outcome,
+            completed_partial=True,
+            limited_data=False,
+            needs_more_context=False,
+            usable_review_available=True,
+            user_acceptance_required=True,
+            review_unit_consumed=user_accepted,
+            review_unit_restored=not user_accepted,
+            refund_required=not user_accepted,
+            memory_eligible=user_accepted,
+            mistake_occurrence_written=False,
+            next_actions=("accept_partial_review", "retry_missing_window", "release_review_unit"),
+        )
+    if outcome == "limited_data":
+        return L3BReviewOutcomePolicy(
+            outcome=outcome,
+            completed_partial=False,
+            limited_data=True,
+            needs_more_context=False,
+            usable_review_available=True,
+            user_acceptance_required=True,
+            review_unit_consumed=user_accepted,
+            review_unit_restored=not user_accepted,
+            refund_required=not user_accepted,
+            memory_eligible=False,
+            mistake_occurrence_written=False,
+            next_actions=("accept_limited_review", "retry_render", "upload_fallback_video"),
+        )
+    raise RenderStatusContractError(
+        error_code="unsupported_l3b_review_outcome",
+        reason=(
+            "L3B review outcome policy supports needs_more_context, completed_partial, "
+            "or limited_data."
+        ),
+        blocked_resource="l3b_review_outcome",
+    )
+
+
+def evaluate_patch_rollover_render_gate(
+    *,
+    current_patch_successful: bool,
+    old_replay_status: str,
+    public_expansion_requested: bool = True,
+) -> PatchRolloverRenderGate:
+    normalized_status = _portable_ref(old_replay_status, field_name="old_replay_status")
+    rollover_passed = current_patch_successful and normalized_status == "unsupported_patch"
+    return PatchRolloverRenderGate(
+        gate_id="T-L3B-IT-028",
+        current_patch_successful=current_patch_successful,
+        old_replay_status=normalized_status,
+        public_expansion_allowed=bool(public_expansion_requested and rollover_passed),
+        review_unit_restored=normalized_status == "unsupported_patch",
+        fallback_options=(
+            (
+                RenderFallbackOption.TIMELINE_ONLY_REVIEW,
+                RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
+                RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+            )
+            if normalized_status == "unsupported_patch"
+            else ()
+        ),
+        failure_code=(
+            RenderFailureCode.UNSUPPORTED_PATCH
+            if normalized_status == "unsupported_patch"
+            else None
+        ),
+        reason_code=(
+            "patch_rollover_gate_passed"
+            if rollover_passed
+            else "patch_rollover_gate_blocks_public_expansion"
+        ),
     )
 
 

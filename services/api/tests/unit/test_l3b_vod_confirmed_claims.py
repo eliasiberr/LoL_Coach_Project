@@ -123,6 +123,8 @@ class TestL3BVodConfirmedCanonicalClaims(unittest.TestCase):
         finding = result.coaching_findings[0]
         self.assertEqual("vod_confirmed_coach_card", finding.finding_type)
         self.assertEqual("vod_confirmed", finding.support_label)
+        self.assertTrue(finding.memory_eligible)
+        self.assertFalse(finding.memory_occurrence_written)
         self.assertEqual("tenant-1", finding.tenant_id)
         self.assertEqual("user-1", finding.user_id)
         self.assertEqual("NA1_12345", finding.riot_match_id)
@@ -139,6 +141,8 @@ class TestL3BVodConfirmedCanonicalClaims(unittest.TestCase):
         for claim in result.coaching_claims:
             self.assertEqual(finding.id, claim.finding_id)
             self.assertEqual("vod_confirmed", claim.support_label)
+            self.assertTrue(claim.memory_eligible)
+            self.assertFalse(claim.memory_occurrence_written)
             self.assertTrue(claim.evidence_ref_ids)
             self.assertIn(claim.source_candidate_claim_id, {primary_claim.id, positive_claim.id})
             self.assertIn("player-POV", claim.data_limitations[0])
