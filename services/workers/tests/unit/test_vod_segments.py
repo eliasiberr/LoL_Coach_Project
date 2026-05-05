@@ -6,6 +6,9 @@ from workers.active_match_lockout import WorkerActiveMatchLockoutError
 from workers.source_lifecycle import WorkerSourceLifecycleError
 from workers.video_probe import VodAssetOrigin
 from workers.vod_segments import (
+    AlignmentSource,
+    AlignmentStatus,
+    CitationMode,
     PersistedVodSegment,
     PlannedVodSegment,
     ReviewScope,
@@ -37,6 +40,11 @@ def segment_input(
     video_end_ms: int = 70_000,
     game_start_ms: int | None = 815_000,
     game_end_ms: int | None = 860_000,
+    alignment_source: AlignmentSource = AlignmentSource.RENDER_WORKER,
+    alignment_status: AlignmentStatus = AlignmentStatus.HIGH,
+    alignment_error_ms: int | None = 1_000,
+    alignment_confidence: float = 0.95,
+    citation_mode: CitationMode = CitationMode.GAME_AND_VIDEO_TIME,
     review_scope: ReviewScope = "selected_window",
     allow_full_game_analysis: bool = False,
 ) -> VodSegmentPlanningInput:
@@ -60,8 +68,11 @@ def segment_input(
         video_end_ms=video_end_ms,
         game_start_ms=game_start_ms,
         game_end_ms=game_end_ms,
-        alignment_status="aligned",
-        citation_mode="selected_window_only",
+        alignment_source=alignment_source,
+        alignment_status=alignment_status,
+        alignment_error_ms=alignment_error_ms,
+        alignment_confidence=alignment_confidence,
+        citation_mode=citation_mode,
         segment_kind="primary_review_window",
         allow_full_game_analysis=allow_full_game_analysis,
         max_attempts=3,
@@ -89,6 +100,11 @@ def test_segment_keys_are_deterministic_and_idempotency_uses_job_plus_key__T_L3A
     assert planned.cost_increment_allowed
     assert planned.post_game_only
     assert planned.source_retrieval_allowed
+    assert planned.alignment_source == AlignmentSource.RENDER_WORKER
+    assert planned.alignment_status == AlignmentStatus.HIGH
+    assert planned.alignment_error_ms == 1_000
+    assert planned.alignment_confidence == 0.95
+    assert planned.citation_mode == CitationMode.GAME_AND_VIDEO_TIME
     assert planned.state_transition_anchors == ("ST-§10.0-SEG-002",)
 
     changed_range_key = build_vod_segment_key(segment_input(video_end_ms=71_000))
@@ -99,6 +115,103 @@ def test_segment_keys_are_deterministic_and_idempotency_uses_job_plus_key__T_L3A
     for secret_name in ("RIOT_API_KEY", "SUPABASE_SERVICE_ROLE_KEY", "OPENAI_API_KEY"):
         if secret_name in serialized_text:
             raise AssertionError(f"{secret_name} must not appear in segment planning output")
+
+
+def test_alignment_policy_derives_citation_boundaries__T_L3A_UT_101() -> None:
+    high = plan_vod_segments(
+        [
+            segment_input(
+                alignment_status=AlignmentStatus.HIGH,
+                alignment_error_ms=2_000,
+                alignment_confidence=0.91,
+                citation_mode=CitationMode.GAME_AND_VIDEO_TIME,
+            )
+        ],
+        now=NOW,
+    )[0]
+    medium = plan_vod_segments(
+        [
+            segment_input(
+                alignment_status=AlignmentStatus.MEDIUM,
+                alignment_error_ms=7_000,
+                alignment_confidence=0.74,
+                citation_mode=CitationMode.APPROXIMATE_GAME_AND_VIDEO_TIME,
+            )
+        ],
+        now=NOW,
+    )[0]
+    low = plan_vod_segments(
+        [
+            segment_input(
+                alignment_source=AlignmentSource.MANUAL_UPLOAD,
+                alignment_status=AlignmentStatus.LOW,
+                alignment_error_ms=9_000,
+                alignment_confidence=0.42,
+                citation_mode=CitationMode.VIDEO_TIME_ONLY,
+            )
+        ],
+        now=NOW,
+    )[0]
+    unaligned = plan_vod_segments(
+        [
+            segment_input(
+                alignment_source=AlignmentSource.UNKNOWN,
+                alignment_status=AlignmentStatus.UNALIGNED,
+                alignment_error_ms=None,
+                alignment_confidence=0.0,
+                citation_mode=CitationMode.TIMELINE_ONLY,
+                game_start_ms=None,
+                game_end_ms=None,
+            )
+        ],
+        now=NOW,
+    )[0]
+
+    assert high.citation_mode == CitationMode.GAME_AND_VIDEO_TIME
+    assert medium.citation_mode == CitationMode.APPROXIMATE_GAME_AND_VIDEO_TIME
+    assert low.citation_mode == CitationMode.VIDEO_TIME_ONLY
+    assert unaligned.citation_mode == CitationMode.TIMELINE_ONLY
+    assert unaligned.game_start_ms is None
+    assert unaligned.game_end_ms is None
+
+
+def test_invalid_alignment_policy_blocks_exact_game_time_claims__T_L3A_UT_101() -> None:
+    with pytest.raises(ValueError, match="high alignment"):
+        plan_vod_segments(
+            [segment_input(alignment_status=AlignmentStatus.HIGH, alignment_error_ms=2_001)],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="medium alignment"):
+        plan_vod_segments(
+            [
+                segment_input(
+                    alignment_status=AlignmentStatus.MEDIUM,
+                    alignment_error_ms=7_001,
+                    citation_mode=CitationMode.APPROXIMATE_GAME_AND_VIDEO_TIME,
+                )
+            ],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="low alignment"):
+        plan_vod_segments(
+            [
+                segment_input(
+                    alignment_status=AlignmentStatus.LOW,
+                    citation_mode=CitationMode.GAME_AND_VIDEO_TIME,
+                )
+            ],
+            now=NOW,
+        )
+    with pytest.raises(ValueError, match="must not carry exact game-time bounds"):
+        plan_vod_segments(
+            [
+                segment_input(
+                    alignment_status=AlignmentStatus.UNALIGNED,
+                    citation_mode=CitationMode.TIMELINE_ONLY,
+                )
+            ],
+            now=NOW,
+        )
 
 
 def test_segment_planning_deduplicates_same_window_before_processing__T_L3A_SEC_027() -> None:

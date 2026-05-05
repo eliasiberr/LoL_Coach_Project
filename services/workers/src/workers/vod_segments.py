@@ -20,6 +20,27 @@ VOD_SEGMENT_ID_VERSION: Final[str] = "vod-segment-id-v1"
 ReviewScope = Literal["selected_window"]
 
 
+class AlignmentSource(StrEnum):
+    RENDER_WORKER = "render_worker"
+    MANUAL_UPLOAD = "manual_upload"
+    TIMELINE_ANCHOR = "timeline_anchor"
+    UNKNOWN = "unknown"
+
+
+class AlignmentStatus(StrEnum):
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    UNALIGNED = "unaligned"
+
+
+class CitationMode(StrEnum):
+    GAME_AND_VIDEO_TIME = "game_and_video_time"
+    APPROXIMATE_GAME_AND_VIDEO_TIME = "approximate_game_and_video_time"
+    VIDEO_TIME_ONLY = "video_time_only"
+    TIMELINE_ONLY = "timeline_only"
+
+
 class VodSegmentState(StrEnum):
     CANDIDATE = "candidate"
     SELECTED = "selected"
@@ -62,8 +83,11 @@ class VodSegmentPlanningInput:
     video_end_ms: int
     game_start_ms: int | None = None
     game_end_ms: int | None = None
-    alignment_status: str = "aligned"
-    citation_mode: str = "selected_window_only"
+    alignment_source: AlignmentSource = AlignmentSource.RENDER_WORKER
+    alignment_status: AlignmentStatus = AlignmentStatus.HIGH
+    alignment_error_ms: int | None = 1_000
+    alignment_confidence: float = 0.95
+    citation_mode: CitationMode = CitationMode.GAME_AND_VIDEO_TIME
     segment_kind: str = "primary_review_window"
     allow_full_game_analysis: bool = False
     max_attempts: int = 3
@@ -102,8 +126,11 @@ class PlannedVodSegment:
     video_end_ms: int
     game_start_ms: int | None
     game_end_ms: int | None
-    alignment_status: str
-    citation_mode: str
+    alignment_source: AlignmentSource
+    alignment_status: AlignmentStatus
+    alignment_error_ms: int | None
+    alignment_confidence: float
+    citation_mode: CitationMode
     segment_kind: str
     attempt_count: int
     max_attempts: int
@@ -119,7 +146,10 @@ class PlannedVodSegment:
     def as_dict(self) -> dict[str, object]:
         payload = asdict(self)
         payload["asset_origin"] = self.asset_origin.value
+        payload["alignment_source"] = self.alignment_source.value
         payload["state"] = self.state.value
+        payload["alignment_status"] = self.alignment_status.value
+        payload["citation_mode"] = self.citation_mode.value
         payload["retry_action"] = self.retry_action.value
         payload["created_at"] = self.created_at.isoformat()
         return payload
@@ -217,7 +247,10 @@ def plan_vod_segments(
                 video_end_ms=segment_input.video_end_ms,
                 game_start_ms=segment_input.game_start_ms,
                 game_end_ms=segment_input.game_end_ms,
+                alignment_source=segment_input.alignment_source,
                 alignment_status=segment_input.alignment_status,
+                alignment_error_ms=segment_input.alignment_error_ms,
+                alignment_confidence=segment_input.alignment_confidence,
                 citation_mode=segment_input.citation_mode,
                 segment_kind=segment_input.segment_kind,
                 attempt_count=0,
@@ -403,6 +436,37 @@ def _validate_selected_window(segment_input: VodSegmentPlanningInput) -> None:
         raise ValueError("game segment bounds must be positive and ordered when present")
     if segment_input.max_attempts < 1:
         raise ValueError("VOD segment retry policy must allow at least one attempt")
+    _validate_alignment_policy(segment_input)
+
+
+def _validate_alignment_policy(segment_input: VodSegmentPlanningInput) -> None:
+    if segment_input.alignment_confidence < 0 or segment_input.alignment_confidence > 1:
+        raise ValueError("alignment confidence must be between 0 and 1")
+    if segment_input.alignment_error_ms is not None and segment_input.alignment_error_ms < 0:
+        raise ValueError("alignment estimated error must be non-negative when present")
+    if segment_input.alignment_status == AlignmentStatus.HIGH:
+        if segment_input.alignment_error_ms is None or segment_input.alignment_error_ms > 2_000:
+            raise ValueError("high alignment requires estimated error <= 2000ms")
+        if segment_input.citation_mode != CitationMode.GAME_AND_VIDEO_TIME:
+            raise ValueError("high alignment must cite both game time and video time")
+    if segment_input.alignment_status == AlignmentStatus.MEDIUM:
+        if segment_input.alignment_error_ms is None or segment_input.alignment_error_ms > 7_000:
+            raise ValueError("medium alignment requires estimated error <= 7000ms")
+        if segment_input.citation_mode != CitationMode.APPROXIMATE_GAME_AND_VIDEO_TIME:
+            raise ValueError("medium alignment must cite approximate game time and video time")
+    if (
+        segment_input.alignment_status == AlignmentStatus.LOW
+        and segment_input.citation_mode != CitationMode.VIDEO_TIME_ONLY
+    ):
+        raise ValueError("low alignment may cite video time only")
+    if segment_input.alignment_status == AlignmentStatus.UNALIGNED:
+        if segment_input.citation_mode not in {
+            CitationMode.VIDEO_TIME_ONLY,
+            CitationMode.TIMELINE_ONLY,
+        }:
+            raise ValueError("unaligned segments may cite only video time or timeline context")
+        if segment_input.game_start_ms is not None or segment_input.game_end_ms is not None:
+            raise ValueError("unaligned VOD segments must not carry exact game-time bounds")
 
 
 def _stable_segment_material(segment_input: VodSegmentPlanningInput) -> str:
@@ -421,8 +485,11 @@ def _stable_segment_material(segment_input: VodSegmentPlanningInput) -> str:
             "video_end_ms": segment_input.video_end_ms,
             "game_start_ms": segment_input.game_start_ms,
             "game_end_ms": segment_input.game_end_ms,
-            "alignment_status": segment_input.alignment_status,
-            "citation_mode": segment_input.citation_mode,
+            "alignment_source": segment_input.alignment_source.value,
+            "alignment_status": segment_input.alignment_status.value,
+            "alignment_error_ms": segment_input.alignment_error_ms,
+            "alignment_confidence": segment_input.alignment_confidence,
+            "citation_mode": segment_input.citation_mode.value,
             "segment_kind": segment_input.segment_kind,
         }
     )

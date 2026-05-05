@@ -114,18 +114,24 @@ REVIEW_UNIT_STATES: Final[tuple[str, ...]] = (
 )
 
 ALIGNMENT_STATUSES: Final[tuple[str, ...]] = (
-    "unknown",
-    "aligned",
-    "estimated",
-    "low_confidence",
-    "failed",
+    "high",
+    "medium",
+    "low",
+    "unaligned",
 )
 
 CITATION_MODES: Final[tuple[str, ...]] = (
-    "clip_timestamp",
-    "video_range",
-    "timeline_context",
-    "limitation_only",
+    "game_and_video_time",
+    "approximate_game_and_video_time",
+    "video_time_only",
+    "timeline_only",
+)
+
+ALIGNMENT_SOURCES: Final[tuple[str, ...]] = (
+    "render_worker",
+    "manual_upload",
+    "timeline_anchor",
+    "unknown",
 )
 
 RENDER_FAILURE_CODES: Final[tuple[str, ...]] = (
@@ -296,8 +302,26 @@ def upgrade() -> None:
         sa.Column("render_worker_id", sa.String(length=120), nullable=True),
         sa.Column("render_environment_version", sa.String(length=120), nullable=True),
         sa.Column("output_vod_asset_id", sa.String(length=64), nullable=True),
+        sa.Column(
+            "alignment_source",
+            sa.String(length=48),
+            nullable=False,
+            server_default="unknown",
+        ),
+        sa.Column(
+            "alignment_status",
+            sa.String(length=48),
+            nullable=False,
+            server_default="unaligned",
+        ),
         sa.Column("alignment_confidence", sa.Numeric(precision=5, scale=4), nullable=True),
         sa.Column("alignment_error_ms", sa.Integer(), nullable=True),
+        sa.Column(
+            "citation_mode",
+            sa.String(length=48),
+            nullable=False,
+            server_default="video_time_only",
+        ),
         sa.Column("failure_stage", sa.String(length=80), nullable=True),
         sa.Column("failure_code", sa.String(length=80), nullable=True),
         sa.Column("retryable", sa.Boolean(), nullable=False, server_default=sa.false()),
@@ -312,6 +336,21 @@ def upgrade() -> None:
         sa.Column("source_deleted_at", sa.DateTime(timezone=True), nullable=True),
         *_timestamps(),
         _in_constraint("status", REPLAY_RENDER_JOB_STATES, "ck_replay_render_jobs_status"),
+        _in_constraint(
+            "alignment_source",
+            ALIGNMENT_SOURCES,
+            "ck_replay_render_jobs_alignment_source",
+        ),
+        _in_constraint(
+            "alignment_status",
+            ALIGNMENT_STATUSES,
+            "ck_replay_render_jobs_alignment_status",
+        ),
+        _in_constraint(
+            "citation_mode",
+            CITATION_MODES,
+            "ck_replay_render_jobs_citation_mode",
+        ),
         sa.CheckConstraint(
             "failure_code is null or failure_code in ("
             + ", ".join(f"'{failure_code}'" for failure_code in RENDER_FAILURE_CODES)
@@ -326,6 +365,10 @@ def upgrade() -> None:
             "alignment_confidence is null "
             "or (alignment_confidence >= 0 and alignment_confidence <= 1)",
             name="ck_replay_render_jobs_alignment_confidence",
+        ),
+        sa.CheckConstraint(
+            "alignment_error_ms is null or alignment_error_ms >= 0",
+            name="ck_replay_render_jobs_alignment_error",
         ),
         sa.CheckConstraint(
             "cost_estimate_cents >= 0",
@@ -401,6 +444,31 @@ def upgrade() -> None:
         sa.Column(
             "audio_processing_allowed", sa.Boolean(), nullable=False, server_default=sa.false()
         ),
+        sa.Column(
+            "alignment_source",
+            sa.String(length=48),
+            nullable=False,
+            server_default="unknown",
+        ),
+        sa.Column(
+            "alignment_status",
+            sa.String(length=48),
+            nullable=False,
+            server_default="unaligned",
+        ),
+        sa.Column(
+            "alignment_confidence",
+            sa.Numeric(precision=5, scale=4),
+            nullable=False,
+            server_default="0",
+        ),
+        sa.Column("alignment_error_ms", sa.Integer(), nullable=True),
+        sa.Column(
+            "citation_mode",
+            sa.String(length=48),
+            nullable=False,
+            server_default="video_time_only",
+        ),
         sa.Column("metadata_json", sa.JSON(), nullable=False),
         sa.Column("idempotency_key", sa.String(length=180), nullable=False),
         sa.Column("retrieval_allowed", sa.Boolean(), nullable=False, server_default=sa.true()),
@@ -413,9 +481,20 @@ def upgrade() -> None:
         sa.Column("source_deleted_at", sa.DateTime(timezone=True), nullable=True),
         *_timestamps(),
         _in_constraint("state", VOD_ASSET_STATES, "ck_vod_assets_state"),
+        _in_constraint("alignment_source", ALIGNMENT_SOURCES, "ck_vod_assets_alignment_source"),
+        _in_constraint("alignment_status", ALIGNMENT_STATUSES, "ck_vod_assets_alignment_status"),
+        _in_constraint("citation_mode", CITATION_MODES, "ck_vod_assets_citation_mode"),
         sa.CheckConstraint(
             "asset_origin in ('uploaded_player_pov_vod', 'replay_world_vod')",
             name="ck_vod_assets_origin",
+        ),
+        sa.CheckConstraint(
+            "alignment_confidence >= 0 and alignment_confidence <= 1",
+            name="ck_vod_assets_alignment_confidence",
+        ),
+        sa.CheckConstraint(
+            "alignment_error_ms is null or alignment_error_ms >= 0",
+            name="ck_vod_assets_alignment_error",
         ),
         sa.CheckConstraint("byte_size >= 0", name="ck_vod_assets_byte_size_nonnegative"),
         sa.CheckConstraint(
@@ -479,6 +558,31 @@ def upgrade() -> None:
         sa.Column("segment_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("succeeded_segment_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("failed_segment_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column(
+            "alignment_source",
+            sa.String(length=48),
+            nullable=False,
+            server_default="unknown",
+        ),
+        sa.Column(
+            "alignment_status",
+            sa.String(length=48),
+            nullable=False,
+            server_default="unaligned",
+        ),
+        sa.Column(
+            "alignment_confidence",
+            sa.Numeric(precision=5, scale=4),
+            nullable=False,
+            server_default="0",
+        ),
+        sa.Column("alignment_error_ms", sa.Integer(), nullable=True),
+        sa.Column(
+            "citation_mode",
+            sa.String(length=48),
+            nullable=False,
+            server_default="video_time_only",
+        ),
         sa.Column("cost_estimate_cents", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("cost_actual_cents", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("idempotency_key", sa.String(length=220), nullable=False),
@@ -493,6 +597,29 @@ def upgrade() -> None:
             "review_unit_state",
             REVIEW_UNIT_STATES,
             "ck_vod_analysis_jobs_review_unit_state",
+        ),
+        _in_constraint(
+            "alignment_source",
+            ALIGNMENT_SOURCES,
+            "ck_vod_analysis_jobs_alignment_source",
+        ),
+        _in_constraint(
+            "alignment_status",
+            ALIGNMENT_STATUSES,
+            "ck_vod_analysis_jobs_alignment_status",
+        ),
+        _in_constraint(
+            "citation_mode",
+            CITATION_MODES,
+            "ck_vod_analysis_jobs_citation_mode",
+        ),
+        sa.CheckConstraint(
+            "alignment_confidence >= 0 and alignment_confidence <= 1",
+            name="ck_vod_analysis_jobs_alignment_confidence",
+        ),
+        sa.CheckConstraint(
+            "alignment_error_ms is null or alignment_error_ms >= 0",
+            name="ck_vod_analysis_jobs_alignment_error",
         ),
         sa.CheckConstraint(
             "segment_count >= 0 and succeeded_segment_count >= 0 and failed_segment_count >= 0",
@@ -545,7 +672,20 @@ def upgrade() -> None:
         sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("max_attempts", sa.Integer(), nullable=False, server_default="3"),
         sa.Column("model_version", sa.String(length=120), nullable=True),
+        sa.Column(
+            "alignment_source",
+            sa.String(length=48),
+            nullable=False,
+            server_default="unknown",
+        ),
         sa.Column("alignment_status", sa.String(length=48), nullable=False),
+        sa.Column("alignment_error_ms", sa.Integer(), nullable=True),
+        sa.Column(
+            "alignment_confidence",
+            sa.Numeric(precision=5, scale=4),
+            nullable=False,
+            server_default="0",
+        ),
         sa.Column("citation_mode", sa.String(length=48), nullable=False),
         sa.Column("cost_estimate_cents", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("cost_actual_cents", sa.Integer(), nullable=False, server_default="0"),
@@ -557,8 +697,34 @@ def upgrade() -> None:
         sa.Column("source_deleted_at", sa.DateTime(timezone=True), nullable=True),
         *_timestamps(),
         _in_constraint("state", VOD_SEGMENT_STATES, "ck_vod_segments_state"),
+        _in_constraint(
+            "alignment_source",
+            ALIGNMENT_SOURCES,
+            "ck_vod_segments_alignment_source",
+        ),
         _in_constraint("alignment_status", ALIGNMENT_STATUSES, "ck_vod_segments_alignment"),
         _in_constraint("citation_mode", CITATION_MODES, "ck_vod_segments_citation_mode"),
+        sa.CheckConstraint(
+            "alignment_confidence >= 0 and alignment_confidence <= 1",
+            name="ck_vod_segments_alignment_confidence",
+        ),
+        sa.CheckConstraint(
+            "alignment_error_ms is null or alignment_error_ms >= 0",
+            name="ck_vod_segments_alignment_error",
+        ),
+        sa.CheckConstraint(
+            "(alignment_status <> 'high' or "
+            "(alignment_error_ms is not null and alignment_error_ms <= 2000 "
+            "and citation_mode = 'game_and_video_time')) and "
+            "(alignment_status <> 'medium' or "
+            "(alignment_error_ms is not null and alignment_error_ms <= 7000 "
+            "and citation_mode = 'approximate_game_and_video_time')) and "
+            "(alignment_status <> 'low' or citation_mode = 'video_time_only') and "
+            "(alignment_status <> 'unaligned' or "
+            "(citation_mode in ('video_time_only', 'timeline_only') "
+            "and game_start_ms is null and game_end_ms is null))",
+            name="ck_vod_segments_alignment_publication_policy",
+        ),
         sa.CheckConstraint(
             "video_start_ms >= 0 and video_end_ms > video_start_ms",
             name="ck_vod_segments_video_range",

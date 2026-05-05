@@ -405,8 +405,11 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
                 "render_worker_id",
                 "render_environment_version",
                 "output_vod_asset_id",
+                "alignment_source",
+                "alignment_status",
                 "alignment_confidence",
                 "alignment_error_ms",
+                "citation_mode",
                 "failure_stage",
                 "failure_code",
                 "retryable",
@@ -418,6 +421,9 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
             }.issubset(columns)
         )
         self.assertIn("ck_replay_render_jobs_status", constraints)
+        self.assertIn("ck_replay_render_jobs_alignment_source", constraints)
+        self.assertIn("ck_replay_render_jobs_alignment_status", constraints)
+        self.assertIn("ck_replay_render_jobs_citation_mode", constraints)
         self.assertIn("ck_replay_render_jobs_failure_code", constraints)
         self.assertIn(
             "waiting_for_supported_environment",
@@ -527,6 +533,11 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
                 "codec_name",
                 "contains_audio",
                 "audio_processing_allowed",
+                "alignment_source",
+                "alignment_status",
+                "alignment_confidence",
+                "alignment_error_ms",
+                "citation_mode",
                 "retrieval_allowed",
                 "signed_url_allowed",
                 "analysis_allowed",
@@ -534,6 +545,9 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
             }.issubset(columns)
         )
         self.assertIn("ck_vod_assets_state", constraints)
+        self.assertIn("ck_vod_assets_alignment_source", constraints)
+        self.assertIn("ck_vod_assets_alignment_status", constraints)
+        self.assertIn("ck_vod_assets_citation_mode", constraints)
         self.assertIn("ck_vod_assets_terminal_disables_access", constraints)
         self.assertIn("ck_vod_assets_deleted_retrieval_disabled", constraints)
         self.assertIn("ready_for_analysis", tuple_constant(l3a_migration, "VOD_ASSET_STATES"))
@@ -573,6 +587,11 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
                 "segment_count",
                 "succeeded_segment_count",
                 "failed_segment_count",
+                "alignment_source",
+                "alignment_status",
+                "alignment_confidence",
+                "alignment_error_ms",
+                "citation_mode",
                 "cost_estimate_cents",
                 "cost_actual_cents",
                 "idempotency_key",
@@ -582,6 +601,9 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
         )
         self.assertIn("ck_vod_analysis_jobs_status", constraints)
         self.assertIn("ck_vod_analysis_jobs_review_unit_state", constraints)
+        self.assertIn("ck_vod_analysis_jobs_alignment_source", constraints)
+        self.assertIn("ck_vod_analysis_jobs_alignment_status", constraints)
+        self.assertIn("ck_vod_analysis_jobs_citation_mode", constraints)
         self.assertIn("ck_vod_analysis_jobs_failed_no_publication_or_credit", constraints)
         self.assertIn("limited_data", tuple_constant(l3a_migration, "VOD_ANALYSIS_JOB_STATES"))
         self.assertIn("source_deleted", tuple_constant(l3a_migration, "VOD_ANALYSIS_JOB_STATES"))
@@ -618,7 +640,10 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
                 "video_end_ms",
                 "attempt_count",
                 "model_version",
+                "alignment_source",
                 "alignment_status",
+                "alignment_error_ms",
+                "alignment_confidence",
                 "citation_mode",
                 "cost_estimate_cents",
                 "cost_actual_cents",
@@ -629,9 +654,97 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
             }.issubset(columns)
         )
         self.assertIn("ck_vod_segments_state", constraints)
+        self.assertIn("ck_vod_segments_alignment_source", constraints)
+        self.assertIn("ck_vod_segments_alignment_confidence", constraints)
+        self.assertIn("ck_vod_segments_alignment_publication_policy", constraints)
         self.assertIn("ck_vod_segments_failed_no_evidence_or_claims", constraints)
         self.assertIn("succeeded", tuple_constant(l3a_migration, "VOD_SEGMENT_STATES"))
         self.assertIn("skipped_duplicate", tuple_constant(l3a_migration, "VOD_SEGMENT_STATES"))
+
+    def test_vod_alignment_fields_and_policy_values__T_L3A_UT_101(self) -> None:
+        l3a_migration = load_migration(L3A_MIGRATION_PATH)
+        engine = create_engine("sqlite:///:memory:")
+
+        with engine.begin() as connection:
+            context = MigrationContext.configure(connection)
+            operations = Operations(context)
+            for path in MIGRATION_PATHS:
+                run_upgrade(load_migration(path), operations)
+
+            connection.execute(
+                sa.text(
+                    "insert into vod_segments ("
+                    "id, tenant_id, user_id, vod_analysis_job_id, vod_asset_id, state, "
+                    "segment_key, selection_reason, priority, game_start_ms, game_end_ms, "
+                    "video_start_ms, video_end_ms, alignment_source, alignment_status, "
+                    "alignment_error_ms, alignment_confidence, citation_mode"
+                    ") values ("
+                    "'segment-high', 'tenant', 'user', 'analysis', 'vod', 'queued', "
+                    "'segment-key-high', 'alignment-test', 1, 1000, 3000, 100, 2100, "
+                    "'render_worker', 'high', 2000, 0.9100, 'game_and_video_time'"
+                    ")"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "insert into vod_segments ("
+                    "id, tenant_id, user_id, vod_analysis_job_id, vod_asset_id, state, "
+                    "segment_key, selection_reason, priority, game_start_ms, game_end_ms, "
+                    "video_start_ms, video_end_ms, alignment_source, alignment_status, "
+                    "alignment_error_ms, alignment_confidence, citation_mode"
+                    ") values ("
+                    "'segment-medium', 'tenant', 'user', 'analysis', 'vod', 'queued', "
+                    "'segment-key-medium', 'alignment-test', 1, 1000, 3000, 100, 2100, "
+                    "'timeline_anchor', 'medium', 7000, 0.7400, "
+                    "'approximate_game_and_video_time'"
+                    ")"
+                )
+            )
+            connection.execute(
+                sa.text(
+                    "insert into vod_segments ("
+                    "id, tenant_id, user_id, vod_analysis_job_id, vod_asset_id, state, "
+                    "segment_key, selection_reason, priority, video_start_ms, video_end_ms, "
+                    "alignment_source, alignment_status, alignment_error_ms, "
+                    "alignment_confidence, citation_mode"
+                    ") values ("
+                    "'segment-unaligned', 'tenant', 'user', 'analysis', 'vod', 'queued', "
+                    "'segment-key-unaligned', 'alignment-test', 1, 100, 2100, "
+                    "'unknown', 'unaligned', null, 0.0000, 'timeline_only'"
+                    ")"
+                )
+            )
+            rows = tuple(
+                connection.execute(
+                    sa.text("select alignment_status, citation_mode from vod_segments order by id")
+                )
+            )
+
+        self.assertEqual(
+            tuple_constant(l3a_migration, "ALIGNMENT_STATUSES"),
+            ("high", "medium", "low", "unaligned"),
+        )
+        self.assertEqual(
+            tuple_constant(l3a_migration, "CITATION_MODES"),
+            (
+                "game_and_video_time",
+                "approximate_game_and_video_time",
+                "video_time_only",
+                "timeline_only",
+            ),
+        )
+        self.assertEqual(
+            tuple_constant(l3a_migration, "ALIGNMENT_SOURCES"),
+            ("render_worker", "manual_upload", "timeline_anchor", "unknown"),
+        )
+        self.assertEqual(
+            rows,
+            (
+                ("high", "game_and_video_time"),
+                ("medium", "approximate_game_and_video_time"),
+                ("unaligned", "timeline_only"),
+            ),
+        )
 
     def test_vod_assets_terminal_states_revoke_access__T_L3A_IT_074(self) -> None:
         engine = create_engine("sqlite:///:memory:")
@@ -760,7 +873,7 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
                         "alignment_status, citation_mode"
                         ") values ("
                         ":id, 'tenant', 'user', 'analysis', 'vod', :state, :segment_key, "
-                        "'terminal-test', 1, 1000, 2000, 'unknown', 'limitation_only'"
+                        "'terminal-test', 1, 1000, 2000, 'unaligned', 'video_time_only'"
                         ")"
                     ),
                     {
