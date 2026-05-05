@@ -14,11 +14,13 @@ from workers.vod_segments import (
     PlannedVodSegment,
     ReviewScope,
     SelectedWindowExtractionRequest,
+    VodSegmentObservationInput,
     VodSegmentPlanningInput,
     VodSegmentRetryAction,
     VodSegmentState,
     build_vod_segment_idempotency_key,
     build_vod_segment_key,
+    build_vod_segment_observation_evidence_item,
     decide_vod_segment_retry,
     extract_selected_window_segments,
     plan_vod_segments,
@@ -84,6 +86,44 @@ def segment_input(
 
 def planned_segment() -> tuple[PlannedVodSegment, ...]:
     return plan_vod_segments([segment_input()], now=NOW)
+
+
+def observation_input(
+    *,
+    planned: PlannedVodSegment | None = None,
+    tenant_id: str = "tenant-a",
+    user_id: str = "user-a",
+    source_session_state: str = "processing",
+    source_lifecycle_status: str = "published",
+    retrieval_allowed: bool = True,
+    model_context_allowed: bool = True,
+    summary: str = "The uploaded VOD segment shows the selected reviewed moment.",
+    support_label: str = "vod_confirmed",
+    observation_payload_json: dict[str, object] | None = None,
+    source_deleted_at: str | None = None,
+) -> VodSegmentObservationInput:
+    return VodSegmentObservationInput(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        source_session_id="source-session-1",
+        source_session_state=source_session_state,
+        source_object_id="source-object-1",
+        source_lifecycle_status=source_lifecycle_status,
+        retrieval_allowed=retrieval_allowed,
+        model_context_allowed=model_context_allowed,
+        riot_match_id="NA1_424242",
+        user_match_subject_id="subject-1",
+        planned_segment=planned or planned_segment()[0],
+        observation_payload_json={
+            "observed_event": "late_rotation",
+            "visible_outcome": "arrived after fight started",
+        }
+        if observation_payload_json is None
+        else observation_payload_json,
+        summary=summary,
+        support_label=support_label,
+        source_deleted_at=source_deleted_at,
+    )
 
 
 def extraction_request(
@@ -358,6 +398,88 @@ def test_selected_window_extraction_blocks_active_or_deleted_sources__T_L3A_UT_1
                 )
             ],
             now=NOW,
+        )
+    assert deleted_error.value.violation.error_code == "source_retrieval_disabled"
+
+
+def test_segment_observation_builds_durable_evidence_item__T_L3A_UT_103() -> None:
+    segment = planned_segment()[0]
+    first = build_vod_segment_observation_evidence_item(
+        observation_input(planned=segment),
+    )
+    second = build_vod_segment_observation_evidence_item(
+        observation_input(planned=segment),
+    )
+
+    if first.tenant_id != segment.tenant_id or first.user_id != segment.user_id:
+        raise AssertionError("VOD observation evidence must preserve segment tenant scope")
+    if first.evidence_type != "vod_segment_observation":
+        raise AssertionError("VOD segment observations must be stored as evidence_items")
+    if first.support_label != "vod_confirmed":
+        raise AssertionError("VOD observation evidence must use canonical support labels")
+    assert first.id == second.id
+    assert first.riot_match_id == "NA1_424242"
+    assert first.user_match_subject_id == "subject-1"
+    assert first.source_object_id == "source-object-1"
+    assert first.summary == "The uploaded VOD segment shows the selected reviewed moment."
+    assert first.retrieval_allowed
+    assert first.source_deleted_at is None
+    assert first.payload["schema_version"] == "vod-segment-observation-v1"
+    assert first.payload["vod_segment_id"] == segment.vod_segment_id
+    assert first.payload["segment_key"] == segment.segment_key
+    if first.payload["review_scope"] != "selected_window":
+        raise AssertionError("VOD observation evidence must stay in selected_window scope")
+    assert first.payload["video_start_ms"] == 25_000
+    assert first.payload["video_end_ms"] == 70_000
+    assert first.payload["game_start_ms"] == 815_000
+    assert first.payload["game_end_ms"] == 860_000
+    assert first.payload["alignment_status"] == "high"
+    assert first.payload["citation_mode"] == "game_and_video_time"
+    assert first.payload["observation"] == {
+        "observed_event": "late_rotation",
+        "visible_outcome": "arrived after fight started",
+    }
+
+
+def test_segment_observation_rejects_out_of_scope_or_non_evidence_segments__T_L3A_UT_103() -> None:
+    segment = planned_segment()[0]
+    with pytest.raises(ValueError, match="tenant/user scope"):
+        build_vod_segment_observation_evidence_item(
+            observation_input(planned=segment, tenant_id="tenant-b"),
+        )
+
+    duplicate_segment = plan_vod_segments([segment_input(), segment_input()], now=NOW)[1]
+    with pytest.raises(ValueError, match="cannot create evidence items"):
+        build_vod_segment_observation_evidence_item(
+            observation_input(planned=duplicate_segment),
+        )
+
+    with pytest.raises(ValueError, match="legacy support labels"):
+        build_vod_segment_observation_evidence_item(
+            observation_input(support_label="confirmed_from_vod"),
+        )
+
+    with pytest.raises(ValueError, match="non-empty observation payload"):
+        build_vod_segment_observation_evidence_item(
+            observation_input(observation_payload_json={}),
+        )
+
+
+def test_segment_observation_blocks_active_or_deleted_sources__T_L3A_UT_103() -> None:
+    with pytest.raises(WorkerActiveMatchLockoutError) as active_error:
+        build_vod_segment_observation_evidence_item(
+            observation_input(source_session_state="unfinalized"),
+        )
+    assert active_error.value.violation.error_code == "not_yet_post_game"
+
+    with pytest.raises(WorkerSourceLifecycleError) as deleted_error:
+        build_vod_segment_observation_evidence_item(
+            observation_input(
+                source_lifecycle_status="retrieval_disabled",
+                retrieval_allowed=False,
+                model_context_allowed=False,
+                source_deleted_at="2026-05-05T09:00:00Z",
+            ),
         )
     assert deleted_error.value.violation.error_code == "source_retrieval_disabled"
 

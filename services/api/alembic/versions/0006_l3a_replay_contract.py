@@ -690,7 +690,12 @@ def upgrade() -> None:
         sa.Column("cost_estimate_cents", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("cost_actual_cents", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("observation_payload_json", sa.JSON(), nullable=True),
-        sa.Column("evidence_item_id", sa.String(length=64), nullable=True),
+        sa.Column(
+            "evidence_item_id",
+            sa.String(length=64),
+            sa.ForeignKey("evidence_items.id"),
+            nullable=True,
+        ),
         sa.Column("finding_id", sa.String(length=64), nullable=True),
         sa.Column("claim_id", sa.String(length=64), nullable=True),
         sa.Column("last_error_code", sa.String(length=120), nullable=True),

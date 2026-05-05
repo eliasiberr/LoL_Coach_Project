@@ -86,6 +86,7 @@ EVIDENCE_ITEM_TYPES: Final[tuple[str, ...]] = (
     "riot_timeline_event",
     "riot_match_fact",
     "derived_metric_window",
+    "vod_segment_observation",
 )
 
 REVIEW_WINDOW_TYPES: Final[tuple[str, ...]] = (

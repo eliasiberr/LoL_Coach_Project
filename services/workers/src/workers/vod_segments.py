@@ -16,8 +16,32 @@ from workers.video_probe import VodAssetOrigin
 VOD_SEGMENT_JOB_KIND: Final[str] = "vod_replay_analysis_scheduling"
 VOD_SEGMENT_KEY_VERSION: Final[str] = "vod-segment-key-v1"
 VOD_SEGMENT_ID_VERSION: Final[str] = "vod-segment-id-v1"
+VOD_SEGMENT_OBSERVATION_EVIDENCE_ID_VERSION: Final[str] = "vod-segment-observation-evidence-id-v1"
+VOD_SEGMENT_OBSERVATION_SCHEMA_VERSION: Final[str] = "vod-segment-observation-v1"
+VOD_SEGMENT_OBSERVATION_EVIDENCE_TYPE: Final[str] = "vod_segment_observation"
 
 ReviewScope = Literal["selected_window"]
+SupportLabel = Literal[
+    "vod_confirmed",
+    "timeline_supported",
+    "local_log_supported",
+    "stat_inferred",
+    "knowledge_based",
+    "limited_data",
+]
+CANONICAL_SUPPORT_LABELS: Final[tuple[str, ...]] = (
+    "vod_confirmed",
+    "timeline_supported",
+    "local_log_supported",
+    "stat_inferred",
+    "knowledge_based",
+    "limited_data",
+)
+LEGACY_SUPPORT_LABELS: Final[tuple[str, ...]] = (
+    "confirmed_from_vod",
+    "supported_by_timeline",
+    "inferred_from_stats",
+)
 
 
 class AlignmentSource(StrEnum):
@@ -250,6 +274,57 @@ class SelectedWindowExtractionPlan:
             "video_duration_ms": self.video_duration_ms,
             "extracted_segments": tuple(segment.as_dict() for segment in self.extracted_segments),
         }
+
+
+@dataclass(frozen=True, slots=True)
+class VodSegmentObservationInput:
+    tenant_id: str
+    user_id: str
+    source_session_id: str
+    source_session_state: str
+    source_object_id: str
+    source_lifecycle_status: str
+    retrieval_allowed: bool
+    model_context_allowed: bool
+    riot_match_id: str
+    user_match_subject_id: str
+    planned_segment: PlannedVodSegment
+    observation_payload_json: Mapping[str, object]
+    summary: str
+    support_label: str = "vod_confirmed"
+    source_deleted_at: str | None = None
+
+    def worker_payload(self) -> dict[str, object]:
+        return {
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+            "source_session_id": self.source_session_id,
+            "source_session_state": self.source_session_state,
+            "job_kind": VOD_SEGMENT_JOB_KIND,
+            "source_object_id": self.source_object_id,
+            "source_lifecycle_status": self.source_lifecycle_status,
+            "retrieval_allowed": self.retrieval_allowed,
+            "model_context_allowed": self.model_context_allowed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class VodSegmentObservationEvidenceItem:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    source_object_id: str
+    evidence_type: str
+    support_label: str
+    summary: str
+    payload: Mapping[str, object]
+    retrieval_allowed: bool
+    source_deleted_at: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -502,6 +577,52 @@ def decide_vod_segment_retry(
     )
 
 
+def build_vod_segment_observation_evidence_item(
+    observation_input: VodSegmentObservationInput,
+) -> VodSegmentObservationEvidenceItem:
+    scope = _validated_observation_scope(observation_input)
+    _validate_observation_segment(observation_input)
+    evidence_payload = _vod_observation_evidence_payload(observation_input)
+    evidence_item_id = build_vod_observation_evidence_item_id(
+        observation_input,
+        evidence_payload,
+    )
+    return VodSegmentObservationEvidenceItem(
+        id=evidence_item_id,
+        tenant_id=scope.tenant_id,
+        user_id=scope.user_id,
+        riot_match_id=observation_input.riot_match_id,
+        user_match_subject_id=observation_input.user_match_subject_id,
+        source_object_id=observation_input.source_object_id,
+        evidence_type=VOD_SEGMENT_OBSERVATION_EVIDENCE_TYPE,
+        support_label=observation_input.support_label,
+        summary=observation_input.summary.strip(),
+        payload=evidence_payload,
+        retrieval_allowed=True,
+        source_deleted_at=None,
+    )
+
+
+def build_vod_observation_evidence_item_id(
+    observation_input: VodSegmentObservationInput,
+    evidence_payload: Mapping[str, object],
+) -> str:
+    material = _stable_json(
+        {
+            "version": VOD_SEGMENT_OBSERVATION_EVIDENCE_ID_VERSION,
+            "tenant_id": observation_input.tenant_id,
+            "user_id": observation_input.user_id,
+            "riot_match_id": observation_input.riot_match_id,
+            "user_match_subject_id": observation_input.user_match_subject_id,
+            "source_object_id": observation_input.source_object_id,
+            "vod_segment_id": observation_input.planned_segment.vod_segment_id,
+            "support_label": observation_input.support_label,
+            "payload": evidence_payload,
+        }
+    )
+    return f"evidence_item_{hashlib.sha256(material.encode('utf-8')).hexdigest()[:32]}"
+
+
 def build_vod_segment_key(segment_input: VodSegmentPlanningInput) -> str:
     _validate_selected_window(segment_input)
     digest = hashlib.sha256(_stable_segment_material(segment_input).encode("utf-8")).hexdigest()
@@ -536,6 +657,20 @@ def _validated_scope(segment_input: VodSegmentPlanningInput) -> WorkerTenantScop
         scope,
         payload,
         resource_name="vod_segment_planning",
+    )
+    return scope
+
+
+def _validated_observation_scope(
+    observation_input: VodSegmentObservationInput,
+) -> WorkerTenantScope:
+    payload = observation_input.worker_payload()
+    scope = require_worker_tenant_scope(payload)
+    assert_worker_post_game_job(payload)
+    require_worker_source_retrieval_allowed(
+        scope,
+        payload,
+        resource_name="vod_segment_observation_evidence",
     )
     return scope
 
@@ -596,6 +731,70 @@ def _validate_selected_window_extraction_request(
         )
     ):
         raise ValueError("selected-window game bounds must be positive and ordered when present")
+
+
+def _validate_observation_segment(observation_input: VodSegmentObservationInput) -> None:
+    segment = observation_input.planned_segment
+    if (
+        observation_input.tenant_id != segment.tenant_id
+        or observation_input.user_id != segment.user_id
+    ):
+        raise ValueError("VOD observation evidence must stay inside the segment tenant/user scope")
+    if observation_input.source_deleted_at is not None:
+        raise ValueError("deleted source observations cannot create evidence items")
+    if not observation_input.riot_match_id.strip():
+        raise ValueError("riot_match_id is required for VOD observation evidence")
+    if not observation_input.user_match_subject_id.strip():
+        raise ValueError("user_match_subject_id is required for VOD observation evidence")
+    if not observation_input.source_object_id.strip():
+        raise ValueError("source_object_id is required for VOD observation evidence")
+    if segment.review_scope != "selected_window":
+        raise ValueError("VOD observation evidence may only cite selected-window segments in L3A")
+    if not segment.analysis_allowed:
+        raise ValueError("skipped or duplicate VOD segments cannot create evidence items")
+    if segment.state in {
+        VodSegmentState.SKIPPED_BUDGET,
+        VodSegmentState.SKIPPED_DUPLICATE,
+        VodSegmentState.FAILED_RETRYABLE,
+        VodSegmentState.FAILED_FINAL,
+    }:
+        raise ValueError("terminal failed or skipped VOD segments cannot create evidence items")
+    if observation_input.support_label in LEGACY_SUPPORT_LABELS:
+        raise ValueError("legacy support labels cannot be stored on VOD observation evidence")
+    if observation_input.support_label not in CANONICAL_SUPPORT_LABELS:
+        raise ValueError("VOD observation evidence requires a canonical support label")
+    if not observation_input.summary.strip():
+        raise ValueError("VOD observation evidence requires a user-facing summary")
+    if len(observation_input.summary.strip()) > 240:
+        raise ValueError("VOD observation evidence summary must fit evidence_items.summary")
+    if not observation_input.observation_payload_json:
+        raise ValueError("VOD observation evidence requires a non-empty observation payload")
+
+
+def _vod_observation_evidence_payload(
+    observation_input: VodSegmentObservationInput,
+) -> dict[str, object]:
+    segment = observation_input.planned_segment
+    return {
+        "schema_version": VOD_SEGMENT_OBSERVATION_SCHEMA_VERSION,
+        "vod_analysis_job_id": segment.vod_analysis_job_id,
+        "vod_asset_id": segment.vod_asset_id,
+        "vod_segment_id": segment.vod_segment_id,
+        "segment_key": segment.segment_key,
+        "asset_origin": segment.asset_origin.value,
+        "review_window_id": segment.review_window_id,
+        "review_scope": segment.review_scope,
+        "video_start_ms": segment.video_start_ms,
+        "video_end_ms": segment.video_end_ms,
+        "game_start_ms": segment.game_start_ms,
+        "game_end_ms": segment.game_end_ms,
+        "alignment_source": segment.alignment_source.value,
+        "alignment_status": segment.alignment_status.value,
+        "alignment_error_ms": segment.alignment_error_ms,
+        "alignment_confidence": segment.alignment_confidence,
+        "citation_mode": segment.citation_mode.value,
+        "observation": dict(observation_input.observation_payload_json),
+    }
 
 
 def _validate_alignment_policy(segment_input: VodSegmentPlanningInput) -> None:

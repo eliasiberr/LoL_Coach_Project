@@ -610,6 +610,7 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
 
     def test_l3a_vod_segment_model__T_L3A_UT_100(self) -> None:
         l3a_migration = load_migration(L3A_MIGRATION_PATH)
+        l1_migration = load_migration(MIGRATION_PATHS[1])
         engine = create_engine("sqlite:///:memory:")
 
         with engine.begin() as connection:
@@ -622,6 +623,13 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
             columns = {column["name"] for column in inspector.get_columns("vod_segments")}
             constraints = {
                 constraint["name"] for constraint in inspector.get_check_constraints("vod_segments")
+            }
+            foreign_key_targets = {
+                (
+                    tuple(foreign_key["constrained_columns"]),
+                    foreign_key["referred_table"],
+                )
+                for foreign_key in inspector.get_foreign_keys("vod_segments")
             }
 
         self.assertTrue(
@@ -660,6 +668,14 @@ class TestLayer3AReplayContractMigration(unittest.TestCase):
         self.assertIn("ck_vod_segments_failed_no_evidence_or_claims", constraints)
         self.assertIn("succeeded", tuple_constant(l3a_migration, "VOD_SEGMENT_STATES"))
         self.assertIn("skipped_duplicate", tuple_constant(l3a_migration, "VOD_SEGMENT_STATES"))
+        self.assertIn(
+            (("evidence_item_id",), "evidence_items"),
+            foreign_key_targets,
+        )
+        self.assertIn(
+            "vod_segment_observation",
+            tuple_constant(l1_migration, "EVIDENCE_ITEM_TYPES"),
+        )
 
     def test_vod_alignment_fields_and_policy_values__T_L3A_UT_101(self) -> None:
         l3a_migration = load_migration(L3A_MIGRATION_PATH)
