@@ -303,9 +303,14 @@ export default function Home() {
                 wave state, spacing, exact positioning, camera movement, or screen
                 attention without compatible visual evidence.
               </p>
-              <a className="secondary-action" data-ui="start-review-cta" href="#manual-preview-title">
-                Use Riot ID preview
-              </a>
+              <div className="action-row">
+                <a className="secondary-action" data-ui="start-review-cta" href="#manual-preview-title">
+                  Use Riot ID preview
+                </a>
+                <a className="secondary-action" data-ui="replay-upload-link" href="/replay-upload">
+                  Add replay evidence
+                </a>
+              </div>
             </section>
 
             <div className="flow" aria-label="Reviewed moment loop">

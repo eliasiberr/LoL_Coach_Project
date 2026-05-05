@@ -261,6 +261,13 @@ select {
   line-height: 1.5;
 }
 
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
 .flow {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -544,12 +551,117 @@ select {
   text-transform: uppercase;
 }
 
+.replay-upload-main {
+  display: grid;
+  gap: 16px;
+  max-width: 980px;
+}
+
+.replay-upload-hero {
+  display: grid;
+  gap: 12px;
+  padding: clamp(18px, 4vw, 34px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.replay-upload-hero h1 {
+  margin: 0;
+  font-size: clamp(1.85rem, 5vw, 3.5rem);
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.replay-upload-hero p,
+.upload-panel p {
+  margin: 0;
+  color: #31443c;
+  line-height: 1.6;
+}
+
+.replay-window-card {
+  display: grid;
+  gap: 14px;
+}
+
+.upload-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.upload-summary div {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8faf9;
+}
+
+.upload-summary dt {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.upload-summary dd {
+  margin: 6px 0 0;
+  line-height: 1.45;
+}
+
+.upload-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.upload-panel {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.upload-panel h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.file-control {
+  display: grid;
+  gap: 8px;
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.file-control input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8faf9;
+  color: var(--foreground);
+}
+
+button.secondary-action:disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+  opacity: 0.78;
+}
+
 @media (max-width: 860px) {
   .hero,
   .flow,
   .coach-grid,
   .habit-detail-grid,
-  .match-detail-drawer dl div {
+  .match-detail-drawer dl div,
+  .upload-grid,
+  .upload-summary {
     grid-template-columns: 1fr;
   }
 
