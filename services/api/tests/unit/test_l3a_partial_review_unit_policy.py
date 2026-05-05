@@ -142,3 +142,25 @@ def test_private_beta_usage_records_without_credit_consumption__T_L3A_CT_018() -
     )
     expect_equal(resolution.review_unit_state, "not_required_private_beta")
     expect_equal(resolution.review_unit_action, "record_private_beta_usage_without_consumption")
+
+
+@pytest.mark.layer_3b
+def test_technical_render_failure_restores_review_unit_without_publication__T_L3B_CT_009() -> None:
+    resolution = resolve_vod_analysis_review_unit(
+        status="failed_final",
+        usable_review=False,
+        current_review_unit_state="held",
+    )
+
+    expect_equal(resolution.next_status, "failed_final")
+    expect_false(resolution.publication_allowed, "technical failures must not publish")
+    expect_false(
+        resolution.credit_consumption_allowed,
+        "technical failures must not consume paid credits or review units",
+    )
+    expect_equal(resolution.review_unit_state, "released")
+    expect_equal(resolution.review_unit_action, "restore_review_unit")
+    expect_equal(
+        resolution.next_actions,
+        ("retry", "upload_fallback_video", "continue_timeline_only"),
+    )

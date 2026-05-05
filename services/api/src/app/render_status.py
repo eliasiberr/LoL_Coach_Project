@@ -23,6 +23,9 @@ DEFAULT_RENDER_LEASE_TTL_SECONDS: Final[int] = 120
 MAX_RENDER_LEASE_TTL_SECONDS: Final[int] = 120
 LEASEABLE_RENDER_JOB_STATES: Final[frozenset[str]] = frozenset({"queued"})
 PORTABLE_WORKER_BINDING_KIND: Final[str] = "portable_render_worker"
+PRIVATE_BETA_RENDER_PROFILE_ID: Final[str] = "current_patch_720p30"
+PRIVATE_BETA_MAX_RENDER_CONCURRENCY: Final[int] = 2
+PRIVATE_BETA_DEFAULT_RENDER_CONCURRENCY: Final[int] = 2
 
 
 class RenderWorkerHealth(StrEnum):
@@ -80,6 +83,56 @@ class RenderStatusContractError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class RenderProfileContract:
+    profile_id: str
+    width_px: int
+    height_px: int
+    frame_rate_fps: int
+    primary_container: str
+    audio_enabled: bool
+    selected_window_only: bool
+    full_game_rendering_allowed: bool
+    multi_window_bundle_allowed: bool
+    old_patch_archive_allowed: bool
+    public_sla_promise_allowed: bool
+    mp4_policy: str
+    replay_api_local_only: bool
+    rofl_cloud_decoder_available: bool
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class RenderPrivateBetaNotice:
+    title: str
+    body: str
+    processing_time_copy: str
+    failure_copy: str
+    fallback_video_copy: str
+    public_sla_promise_allowed: bool = False
+    instant_processing_promised: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class RenderQueueAdmission:
+    accepted_for_lease: bool
+    queue_required: bool
+    active_render_jobs: int
+    queued_render_jobs: int
+    max_concurrency: int
+    queue_depth_after_admission: int
+    saturated: bool
+    metric_name: str = "render_queue_saturation"
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class RenderWorkerCapabilities:
     worker_id_ref: str
     environment_family: str
@@ -118,6 +171,7 @@ class RenderWorkerCapabilities:
         payload["host_binding_kind"] = PORTABLE_WORKER_BINDING_KIND
         payload["local_path_required"] = False
         payload["secrets_exposed"] = False
+        payload["hard_concurrency_cap"] = PRIVATE_BETA_MAX_RENDER_CONCURRENCY
         return payload
 
 
@@ -243,11 +297,78 @@ def register_render_worker_capabilities(
             field_name="supported_client_versions",
         ),
         supported_profiles=_non_empty_tuple(supported_profiles, field_name="supported_profiles"),
-        max_concurrency=_positive_concurrency(max_concurrency),
+        max_concurrency=_private_beta_concurrency(max_concurrency),
         health=health,
         replay_control_enabled=replay_control_enabled,
         replay_api_reachable=replay_api_reachable,
         replay_api_schema_compatible=replay_api_schema_compatible,
+    )
+
+
+def private_beta_render_profile() -> RenderProfileContract:
+    return RenderProfileContract(
+        profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        width_px=1280,
+        height_px=720,
+        frame_rate_fps=30,
+        primary_container="webm",
+        audio_enabled=False,
+        selected_window_only=True,
+        full_game_rendering_allowed=False,
+        multi_window_bundle_allowed=False,
+        old_patch_archive_allowed=False,
+        public_sla_promise_allowed=False,
+        mp4_policy="compatibility_required_only",
+        replay_api_local_only=True,
+        rofl_cloud_decoder_available=False,
+    )
+
+
+def private_beta_render_notice() -> RenderPrivateBetaNotice:
+    return RenderPrivateBetaNotice(
+        title="Replay rendering beta",
+        body=(
+            "Replay rendering is in private beta for one selected reviewed moment. "
+            "The renderer plays a compatible post-game replay in a controlled render "
+            "environment; a .rofl file is not decoded as cloud video."
+        ),
+        processing_time_copy=(
+            "Processing may take a while when render capacity is full or the current "
+            "patch environment is busy."
+        ),
+        failure_copy=(
+            "If rendering fails for a technical reason, the review unit is restored "
+            "and the Coach Card stays honest about missing visual evidence."
+        ),
+        fallback_video_copy=(
+            "Fallback video upload is optional for the same selected window; you can "
+            "also continue with a timeline-only review."
+        ),
+    )
+
+
+def preview_render_queue_admission(
+    *,
+    capabilities: RenderWorkerCapabilities,
+    active_render_jobs: int,
+    queued_render_jobs: int,
+) -> RenderQueueAdmission:
+    if active_render_jobs < 0 or queued_render_jobs < 0:
+        raise RenderStatusContractError(
+            error_code="invalid_render_queue_counts",
+            reason="render queue counts must be zero or greater",
+            blocked_resource="render_queue_counts",
+        )
+
+    saturated = active_render_jobs >= capabilities.max_concurrency
+    return RenderQueueAdmission(
+        accepted_for_lease=not saturated,
+        queue_required=saturated,
+        active_render_jobs=active_render_jobs,
+        queued_render_jobs=queued_render_jobs,
+        max_concurrency=capabilities.max_concurrency,
+        queue_depth_after_admission=queued_render_jobs + (1 if saturated else 0),
+        saturated=saturated,
     )
 
 
@@ -496,11 +617,20 @@ def _non_empty_tuple(values: tuple[str, ...], *, field_name: str) -> tuple[str, 
     return normalized
 
 
-def _positive_concurrency(value: int) -> int:
+def _private_beta_concurrency(value: int) -> int:
     if value < 1:
         raise RenderStatusContractError(
             error_code="invalid_worker_concurrency",
             reason="render worker max_concurrency must be at least 1",
+            blocked_resource="max_concurrency",
+        )
+    if value > PRIVATE_BETA_MAX_RENDER_CONCURRENCY:
+        raise RenderStatusContractError(
+            error_code="render_concurrency_cap_exceeded",
+            reason=(
+                "private beta render workers may not advertise concurrency above "
+                f"{PRIVATE_BETA_MAX_RENDER_CONCURRENCY}"
+            ),
             blocked_resource="max_concurrency",
         )
     return value

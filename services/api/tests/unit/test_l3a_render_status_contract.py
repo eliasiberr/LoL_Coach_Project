@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.render_status import (
     MAX_RENDER_LEASE_TTL_SECONDS,
+    PRIVATE_BETA_MAX_RENDER_CONCURRENCY,
+    PRIVATE_BETA_RENDER_PROFILE_ID,
     RenderLeasePhase,
     RenderLeaseState,
     RenderStatusContractError,
@@ -13,7 +15,10 @@ from app.render_status import (
     RenderWorkerHealth,
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
+    preview_render_queue_admission,
     preview_render_worker_lease,
+    private_beta_render_notice,
+    private_beta_render_profile,
     register_render_worker_capabilities,
 )
 from app.tenant import require_tenant_scope
@@ -74,13 +79,107 @@ def test_render_worker_capabilities_are_host_portable__T_L3A_CT_017() -> None:
     expect_false(payload["local_path_required"], "API lease contract must not require host paths")
     expect_false(payload["secrets_exposed"], "capability registration must not expose secrets")
     expect_true(capabilities.preflight_ready, "compatible mock capabilities should pass preflight")
+    expect_equal(payload["hard_concurrency_cap"], PRIVATE_BETA_MAX_RENDER_CONCURRENCY)
     expect_true(
         capabilities.can_accept_lease_for(
             required_client_version="current_patch",
-            render_profile_id="current_patch_720p30",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
         ),
         "matching current-patch render jobs should be leaseable",
     )
+
+
+@pytest.mark.layer_3b
+def test_private_beta_render_profile_is_single_cost_controlled_webm_no_audio() -> None:
+    """Covers T-L3B-UX-024, T-L3B-UT-021, T-L3B-PERF-001, T-L3B-PERF-002."""
+    profile = private_beta_render_profile()
+    payload = profile.as_dict()
+
+    expect_equal(profile.profile_id, PRIVATE_BETA_RENDER_PROFILE_ID)
+    expect_equal(profile.width_px, 1280)
+    expect_equal(profile.height_px, 720)
+    expect_equal(profile.frame_rate_fps, 30)
+    expect_equal(profile.primary_container, "webm")
+    expect_false(profile.audio_enabled, "replay-rendered output must disable audio by default")
+    expect_true(profile.selected_window_only, "private beta renders one selected window")
+    expect_false(profile.full_game_rendering_allowed, "full-game rendering must stay unavailable")
+    expect_false(profile.multi_window_bundle_allowed, "multi-window bundles must stay unavailable")
+    expect_false(profile.old_patch_archive_allowed, "old-patch archives must stay unavailable")
+    expect_false(profile.public_sla_promise_allowed, "public SLA promises must stay unavailable")
+    expect_equal(profile.mp4_policy, "compatibility_required_only")
+    expect_true(profile.replay_api_local_only, "Replay API is a local client API")
+    expect_false(profile.rofl_cloud_decoder_available, ".rofl files are not cloud videos")
+    expect_equal(payload["profile_id"], "current_patch_720p30")
+
+
+@pytest.mark.layer_3b
+def test_private_beta_render_notice_avoids_instant_or_sla_promises__T_L3B_UT_022_T_L3B_UX_025() -> (
+    None
+):
+    notice = private_beta_render_notice()
+    serialized = " ".join(str(value) for value in notice.as_dict().values()).lower()
+
+    if "beta" not in serialized:
+        raise AssertionError("private beta copy must label replay rendering as beta")
+    if "restore" not in serialized and "restored" not in serialized:
+        raise AssertionError("private beta copy must say technical failures restore review units")
+    if "optional" not in serialized:
+        raise AssertionError("private beta copy must say fallback video is optional")
+    expect_false(notice.instant_processing_promised, "copy must not promise instant processing")
+    expect_false(notice.public_sla_promise_allowed, "copy must not promise a public SLA")
+
+
+@pytest.mark.layer_3b
+def test_private_beta_concurrency_cap_blocks_over_advertised_workers__T_L3B_PERF_014() -> None:
+    with pytest.raises(RenderStatusContractError) as raised:
+        register_render_worker_capabilities(
+            worker_id_ref="mock-worker-ref",
+            environment_family="mock_replay_control",
+            supported_client_versions=("current_patch",),
+            supported_profiles=(PRIVATE_BETA_RENDER_PROFILE_ID,),
+            max_concurrency=PRIVATE_BETA_MAX_RENDER_CONCURRENCY + 1,
+            health=RenderWorkerHealth.READY,
+            replay_control_enabled=True,
+            replay_api_reachable=True,
+            replay_api_schema_compatible=True,
+        )
+
+    expect_equal(raised.value.error_code, "render_concurrency_cap_exceeded")
+    expect_equal(raised.value.blocked_resource, "max_concurrency")
+
+
+@pytest.mark.layer_3b
+def test_render_queue_admission_queues_when_concurrency_is_saturated__T_L3B_PERF_014() -> None:
+    capabilities = register_render_worker_capabilities(
+        worker_id_ref="mock-worker-ref",
+        environment_family="mock_replay_control",
+        supported_client_versions=("current_patch",),
+        supported_profiles=(PRIVATE_BETA_RENDER_PROFILE_ID,),
+        max_concurrency=PRIVATE_BETA_MAX_RENDER_CONCURRENCY,
+        health=RenderWorkerHealth.READY,
+        replay_control_enabled=True,
+        replay_api_reachable=True,
+        replay_api_schema_compatible=True,
+    )
+
+    immediate = preview_render_queue_admission(
+        capabilities=capabilities,
+        active_render_jobs=PRIVATE_BETA_MAX_RENDER_CONCURRENCY - 1,
+        queued_render_jobs=0,
+    )
+    queued = preview_render_queue_admission(
+        capabilities=capabilities,
+        active_render_jobs=PRIVATE_BETA_MAX_RENDER_CONCURRENCY,
+        queued_render_jobs=2,
+    )
+
+    expect_true(immediate.accepted_for_lease, "capacity below the cap should lease immediately")
+    expect_false(immediate.saturated, "capacity below the cap is not saturated")
+    expect_false(queued.accepted_for_lease, "saturated capacity must not lease immediately")
+    expect_true(queued.queue_required, "saturated capacity must queue the render")
+    expect_true(queued.saturated, "saturation metric must be explicit")
+    expect_equal(queued.queue_depth_after_admission, 3)
+    expect_equal(queued.metric_name, "render_queue_saturation")
 
 
 def test_non_portable_worker_bindings_are_rejected__T_L3A_CT_017() -> None:

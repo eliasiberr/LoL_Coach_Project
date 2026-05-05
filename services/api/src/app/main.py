@@ -10,7 +10,10 @@ from app.render_status import (
     RenderWorkerHealth,
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
+    preview_render_queue_admission,
     preview_render_worker_lease,
+    private_beta_render_notice,
+    private_beta_render_profile,
     register_render_worker_capabilities,
 )
 from app.review_window_selection import (
@@ -248,6 +251,12 @@ class RenderStatusSnapshotRequest(BaseModel):
     source_deleted_at: datetime | None = None
     lease_expires_at: datetime | None = None
     phase_heartbeat_at: datetime | None = None
+
+
+class RenderQueueAdmissionRequest(BaseModel):
+    capabilities: RenderWorkerCapabilitiesRequest
+    active_render_jobs: int = Field(ge=0)
+    queued_render_jobs: int = Field(ge=0)
 
 
 app = FastAPI(
@@ -1052,6 +1061,22 @@ def create_vod_replay_review_window_selection(
     }
 
 
+@app.get("/vod-replay/private-beta-render-policy", tags=["vod-replay"])
+def private_beta_render_policy(
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    return {
+        "status": "private_beta_render_policy",
+        "layer": "L3B",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "render_profile": private_beta_render_profile().as_dict(),
+        "beta_notice": private_beta_render_notice().as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
 @app.post(
     "/vod-replay/render-worker-capabilities",
     status_code=status.HTTP_202_ACCEPTED,
@@ -1086,6 +1111,49 @@ def create_render_worker_capabilities(
         "user_id": scope.user_id,
         **capabilities.as_dict(),
         "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/render-queue/admission-preview",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def preview_vod_replay_render_queue_admission(
+    request: RenderQueueAdmissionRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        capabilities = register_render_worker_capabilities(
+            worker_id_ref=request.capabilities.worker_id_ref,
+            environment_family=request.capabilities.environment_family,
+            supported_client_versions=tuple(request.capabilities.supported_client_versions),
+            supported_profiles=tuple(request.capabilities.supported_profiles),
+            max_concurrency=request.capabilities.max_concurrency,
+            health=request.capabilities.health,
+            replay_control_enabled=request.capabilities.replay_control_enabled,
+            replay_api_reachable=request.capabilities.replay_api_reachable,
+            replay_api_schema_compatible=request.capabilities.replay_api_schema_compatible,
+        )
+        admission = preview_render_queue_admission(
+            capabilities=capabilities,
+            active_render_jobs=request.active_render_jobs,
+            queued_render_jobs=request.queued_render_jobs,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "render_queue_admission_previewed",
+        "layer": "L3B",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **admission.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
     }
 
 
