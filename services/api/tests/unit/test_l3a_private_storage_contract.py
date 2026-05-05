@@ -6,10 +6,12 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.storage_contract import (
     MAX_SIGNED_URL_TTL_SECONDS,
+    FallbackVideoReason,
     StorageBucket,
     StorageContractError,
     StorageDeleteStatus,
     UploadIntentKind,
+    create_fallback_video_upload_path,
     create_private_upload_intent,
     private_bucket_policy_values,
     revoke_storage_object_for_source_deletion,
@@ -104,6 +106,106 @@ def test_fallback_video_uses_private_vod_upload_bucket__T_L3A_CC_010() -> None:
         ),
         "fallback video object key should stay tenant/user/source scoped",
     )
+
+
+def test_fallback_video_upload_path_creates_selected_window_vod_pipeline__T_L3A_IT_039() -> None:
+    scope = require_tenant_scope("tenant-a", "user-a")
+
+    fallback_path = create_fallback_video_upload_path(
+        scope=scope,
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        review_window_id="review-window-1",
+        fallback_reason=FallbackVideoReason.UNSUPPORTED_PATCH,
+        original_filename="review-window.mp4",
+        content_type="video/mp4",
+        byte_size=4096,
+        checksum_sha256=CHECKSUM,
+        parent_replay_render_job_id="render-job-1",
+        parent_replay_render_status="needs_supported_environment",
+    )
+
+    expect_equal(fallback_path.fallback_reason, FallbackVideoReason.UNSUPPORTED_PATCH)
+    expect_true(
+        fallback_path.same_selected_window_only,
+        "fallback video must stay scoped to the reviewed window",
+    )
+    expect_false(
+        fallback_path.render_host_required,
+        "fallback video path must not depend on render-host success",
+    )
+    expect_true(
+        fallback_path.preserve_timeline_card,
+        "fallback path must preserve the existing timeline card",
+    )
+    expect_false(
+        fallback_path.billing_decision_allowed,
+        "fallback upload path must not consume credits before a usable review",
+    )
+    expect_equal(fallback_path.upload_intent.intent_kind, UploadIntentKind.FALLBACK_VIDEO)
+    expect_equal(fallback_path.upload_intent.review_scope, "selected_window")
+    expect_equal(fallback_path.upload_intent.storage_object.bucket, StorageBucket.VOD_UPLOADS)
+    expect_equal(fallback_path.vod_asset.asset_origin, "uploaded_player_pov_vod")
+    expect_equal(fallback_path.vod_asset.state, "upload_pending")
+    expect_equal(fallback_path.vod_asset.review_window_id, "review-window-1")
+    expect_equal(fallback_path.vod_asset.parent_replay_render_job_id, "render-job-1")
+    expect_equal(
+        fallback_path.vod_asset.parent_replay_render_status,
+        "needs_supported_environment",
+    )
+    expect_false(
+        fallback_path.vod_asset.analysis_allowed,
+        "analysis waits for upload/probe validation",
+    )
+    expect_false(
+        fallback_path.vod_asset.audio_processing_allowed,
+        "fallback video audio processing must default off",
+    )
+    expect_equal(fallback_path.vod_analysis_job.status, "created")
+    expect_equal(fallback_path.vod_analysis_job.review_unit_state, "not_required_private_beta")
+    expect_false(
+        fallback_path.vod_analysis_job.publication_allowed,
+        "fallback path alone must not publish findings",
+    )
+    expect_false(
+        fallback_path.vod_analysis_job.credit_consumption_allowed,
+        "fallback path alone must not consume credits",
+    )
+    expect_equal(fallback_path.vod_analysis_job.coverage_scope, "selected_window")
+
+
+def test_fallback_video_upload_path_blocks_active_or_deleted_sources__T_L3A_IT_039() -> None:
+    scope = require_tenant_scope("tenant-a", "user-a")
+
+    with pytest.raises(StorageContractError) as active_source:
+        create_fallback_video_upload_path(
+            scope=scope,
+            source_session_id="source-session-1",
+            source_session_state="active",
+            review_window_id="review-window-1",
+            fallback_reason=FallbackVideoReason.PIPELINE_VALIDATION,
+            original_filename="review-window.webm",
+            content_type="video/webm",
+            byte_size=4096,
+            checksum_sha256=CHECKSUM,
+        )
+    expect_equal(active_source.value.error_code, "not_yet_post_game")
+
+    with pytest.raises(StorageContractError) as deleted_source:
+        create_fallback_video_upload_path(
+            scope=scope,
+            source_session_id="source-session-1",
+            source_session_state="published",
+            review_window_id="review-window-1",
+            fallback_reason=FallbackVideoReason.RENDER_FAILED_FINAL,
+            original_filename="review-window.webm",
+            content_type="video/webm",
+            byte_size=4096,
+            checksum_sha256=CHECKSUM,
+            parent_replay_render_status="source_deleted",
+        )
+    expect_equal(deleted_source.value.error_code, "source_deleted")
+    expect_equal(deleted_source.value.blocked_resource, "fallback_video_upload_path")
 
 
 def test_deleted_source_revokes_storage_retrieval_and_signed_urls__T_L3A_CC_010() -> None:
@@ -245,3 +347,49 @@ def test_upload_intent_api_blocks_active_source_sessions__T_L3A_CC_010() -> None
 
     expect_equal(response.status_code, 409)
     expect_equal(response.json()["detail"]["error_code"], "not_yet_post_game")
+
+
+def test_fallback_video_upload_path_api_returns_pipeline_contract__T_L3A_IT_039() -> None:
+    response = TestClient(app).post(
+        "/vod-replay/fallback-video-upload-paths",
+        headers={"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"},
+        json={
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
+            "review_window_id": "review-window-1",
+            "fallback_reason": "replay_api_unavailable",
+            "original_filename": "review-window.mov",
+            "content_type": "video/quicktime",
+            "byte_size": 8192,
+            "checksum_sha256": CHECKSUM,
+            "parent_replay_render_job_id": "render-job-1",
+            "parent_replay_render_status": "failed_retryable",
+        },
+    )
+
+    expect_equal(response.status_code, 202)
+    payload = response.json()
+    expect_equal(payload["status"], "fallback_video_upload_path_created")
+    expect_equal(payload["layer"], "L3A")
+    expect_equal(payload["tenant_id"], "tenant-a")
+    expect_equal(payload["user_id"], "user-a")
+    expect_equal(payload["fallback_reason"], "replay_api_unavailable")
+    expect_true(payload["same_selected_window_only"], "fallback path must stay window-scoped")
+    expect_false(payload["render_host_required"], "fallback path must bypass render host")
+    expect_false(payload["billing_decision_allowed"], "fallback path must not decide billing")
+    expect_true(payload["post_game_only"], "fallback path must stay post-game only")
+    expect_false(payload["secrets_exposed"], "fallback path must not expose secrets")
+    expect_equal(payload["upload_intent"]["intent_kind"], "fallback_video")
+    expect_equal(payload["upload_intent"]["storage_object"]["bucket"], "vod-uploads")
+    expect_equal(payload["vod_asset"]["asset_origin"], "uploaded_player_pov_vod")
+    expect_equal(payload["vod_asset"]["state"], "upload_pending")
+    expect_equal(payload["vod_asset"]["review_scope"], "selected_window")
+    expect_equal(payload["vod_analysis_job"]["status"], "created")
+    expect_equal(payload["vod_analysis_job"]["review_unit_state"], "not_required_private_beta")
+    expect_false(
+        payload["vod_analysis_job"]["credit_consumption_allowed"],
+        "API fallback path must not consume review units",
+    )
+    expect_equal(payload["forbidden_surfaces_enabled"], [])
+    if "RIOT_API_KEY" in response.text or "SUPABASE_SERVICE_ROLE_KEY" in response.text:
+        raise AssertionError("fallback path response must not leak provider secret names")

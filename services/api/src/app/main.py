@@ -43,8 +43,10 @@ from app.source_lifecycle import (
     deletion_propagation_object_kind_values,
 )
 from app.storage_contract import (
+    FallbackVideoReason,
     StorageContractError,
     UploadIntentKind,
+    create_fallback_video_upload_path,
     create_private_upload_intent,
     private_bucket_policy_values,
 )
@@ -128,6 +130,19 @@ class VodReplayUploadIntentRequest(BaseModel):
     content_type: str = Field(min_length=1, max_length=160)
     byte_size: int = Field(gt=0)
     checksum_sha256: str = Field(min_length=64, max_length=64)
+
+
+class FallbackVideoUploadPathRequest(BaseModel):
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    review_window_id: str = Field(min_length=1, max_length=128)
+    fallback_reason: FallbackVideoReason
+    original_filename: str = Field(min_length=1, max_length=260)
+    content_type: str = Field(min_length=1, max_length=160)
+    byte_size: int = Field(gt=0)
+    checksum_sha256: str = Field(min_length=64, max_length=64)
+    parent_replay_render_job_id: str | None = Field(default=None, max_length=128)
+    parent_replay_render_status: str | None = Field(default=None, max_length=64)
 
 
 class RenderWorkerCapabilitiesRequest(BaseModel):
@@ -885,6 +900,46 @@ def create_vod_replay_upload_intent(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **intent.as_dict(),
+        "private_bucket_policies": private_bucket_policy_values(),
+        "forbidden_surfaces_enabled": [],
+    }
+
+
+@app.post(
+    "/vod-replay/fallback-video-upload-paths",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def create_vod_replay_fallback_video_upload_path(
+    request: FallbackVideoUploadPathRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        fallback_path = create_fallback_video_upload_path(
+            scope=scope,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            review_window_id=request.review_window_id,
+            fallback_reason=request.fallback_reason,
+            original_filename=request.original_filename,
+            content_type=request.content_type,
+            byte_size=request.byte_size,
+            checksum_sha256=request.checksum_sha256,
+            parent_replay_render_job_id=request.parent_replay_render_job_id,
+            parent_replay_render_status=request.parent_replay_render_status,
+        )
+    except StorageContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "fallback_video_upload_path_created",
+        "layer": "L3A",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **fallback_path.as_dict(),
         "private_bucket_policies": private_bucket_policy_values(),
         "forbidden_surfaces_enabled": [],
     }

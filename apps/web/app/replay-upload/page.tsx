@@ -11,12 +11,14 @@ const selectedWindow = {
 
 const signedUploadFlow = {
   endpoint: "/api/vod-replay/upload-intents",
+  fallbackPathEndpoint: "/api/vod-replay/fallback-video-upload-paths",
   method: "POST",
   expiryMinutes: 15,
   storagePrivacy: "private_object_storage",
   providerState: "storage_provider_wiring_next",
   replayIntent: "replay_asset_pending_signed_upload",
-  fallbackIntent: "vod_asset_pending_signed_upload"
+  fallbackIntent: "vod_asset_pending_signed_upload",
+  fallbackReason: "unsupported_render_case"
 } as const;
 
 const consentItems = [
@@ -49,6 +51,8 @@ export default function ReplayUploadPage() {
         data-normal-input="rofl_replay"
         data-review-scope={selectedWindow.reviewScope}
         data-signed-upload-endpoint={signedUploadFlow.endpoint}
+        data-fallback-upload-path-endpoint={signedUploadFlow.fallbackPathEndpoint}
+        data-fallback-upload-path="pipeline_validation_or_unsupported_render"
         data-signed-upload-flow="intent_contract_ready"
         data-signed-upload-method={signedUploadFlow.method}
         data-signed-url-expires-minutes={String(signedUploadFlow.expiryMinutes)}
@@ -130,9 +134,11 @@ export default function ReplayUploadPage() {
           </form>
 
           <form
-            action={signedUploadFlow.endpoint}
+            action={signedUploadFlow.fallbackPathEndpoint}
             aria-labelledby="fallback-input-title"
             className="upload-panel"
+            data-fallback-reason={signedUploadFlow.fallbackReason}
+            data-pipeline-validation="available"
             data-input-kind="fallback_video"
             data-signed-upload-intent={signedUploadFlow.fallbackIntent}
             data-signed-upload-method={signedUploadFlow.method}
@@ -146,7 +152,8 @@ export default function ReplayUploadPage() {
             </div>
             <p>
               Use this only when the replay cannot be rendered or you already have
-              footage for this exact window. It does not expand the review scope.
+              footage for this exact window. It keeps the timeline card available
+              and does not expand the review scope.
             </p>
             <label className="file-control" htmlFor="fallback-video-file">
               Video file
@@ -159,8 +166,13 @@ export default function ReplayUploadPage() {
             </label>
             <input name="review_scope" type="hidden" value={selectedWindow.reviewScope} />
             <input name="input_kind" type="hidden" value="fallback_video" />
+            <input
+              name="fallback_reason"
+              type="hidden"
+              value={signedUploadFlow.fallbackReason}
+            />
             <button className="secondary-action" type="button">
-              Request fallback upload URL
+              Start fallback upload path
             </button>
           </form>
         </section>

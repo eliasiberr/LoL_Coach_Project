@@ -37,6 +37,10 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
     "optional_same_selected_window"
   );
   await expect(pageShell).toHaveAttribute("data-signed-upload-flow", "intent_contract_ready");
+  await expect(pageShell).toHaveAttribute(
+    "data-fallback-upload-path",
+    "pipeline_validation_or_unsupported_render"
+  );
   await expect(pageShell).toHaveAttribute("data-full-game-rendering", "absent");
   await expect(pageShell).toHaveAttribute("data-native-capture", "absent");
 
@@ -55,12 +59,18 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
 
   await expect(fallbackInput).toContainText("Existing selected-window video");
   await expect(fallbackInput).toContainText("exact window");
+  await expect(fallbackInput).toContainText("keeps the timeline card available");
+  await expect(fallbackInput).toHaveAttribute("data-pipeline-validation", "available");
   await expect(fallbackInput.locator('input[type="file"]')).toHaveAttribute(
     "accept",
     "video/mp4,video/webm,video/quicktime"
   );
+  await expect(fallbackInput.locator('input[name="fallback_reason"]')).toHaveAttribute(
+    "value",
+    "unsupported_render_case"
+  );
   await expect(
-    fallbackInput.getByRole("button", { name: "Request fallback upload URL" })
+    fallbackInput.getByRole("button", { name: "Start fallback upload path" })
   ).toBeEnabled();
 
   await expect(boundaries).toContainText("processed only after the match is complete");

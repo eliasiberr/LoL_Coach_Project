@@ -35,6 +35,15 @@ class UploadIntentKind(StrEnum):
     RENDERED_REPLAY_VOD = "rendered_replay_vod"
 
 
+class FallbackVideoReason(StrEnum):
+    PIPELINE_VALIDATION = "pipeline_validation"
+    UNSUPPORTED_PATCH = "unsupported_patch"
+    RENDER_CAPACITY_UNAVAILABLE = "render_capacity_unavailable"
+    REPLAY_API_UNAVAILABLE = "replay_api_unavailable"
+    RENDER_FAILED_FINAL = "render_failed_final"
+    USER_ALREADY_HAS_SELECTED_WINDOW_VIDEO = "user_already_has_selected_window_video"
+
+
 class StoragePrivacyClass(StrEnum):
     PRIVATE_USER_SOURCE = "private_user_source"
     PRIVATE_GENERATED = "private_generated"
@@ -160,6 +169,94 @@ class SignedUploadIntent:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class FallbackVodAssetContract:
+    vod_asset_id: str
+    source_session_id: str
+    review_window_id: str
+    storage_object_id: str
+    asset_origin: str
+    state: str
+    review_scope: str
+    fallback_reason: FallbackVideoReason
+    parent_replay_render_job_id: str | None
+    parent_replay_render_status: str | None
+    analysis_allowed: bool = False
+    private_by_default: bool = True
+    audio_processing_allowed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "vod_asset_id": self.vod_asset_id,
+            "source_session_id": self.source_session_id,
+            "review_window_id": self.review_window_id,
+            "storage_object_id": self.storage_object_id,
+            "asset_origin": self.asset_origin,
+            "state": self.state,
+            "review_scope": self.review_scope,
+            "fallback_reason": self.fallback_reason.value,
+            "parent_replay_render_job_id": self.parent_replay_render_job_id,
+            "parent_replay_render_status": self.parent_replay_render_status,
+            "analysis_allowed": self.analysis_allowed,
+            "private_by_default": self.private_by_default,
+            "audio_processing_allowed": self.audio_processing_allowed,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class FallbackVodAnalysisJobContract:
+    vod_analysis_job_id: str
+    vod_asset_id: str
+    review_window_id: str
+    status: str
+    review_unit_state: str
+    publication_allowed: bool
+    credit_consumption_allowed: bool
+    coverage_scope: str
+    fallback_reason: FallbackVideoReason
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "vod_analysis_job_id": self.vod_analysis_job_id,
+            "vod_asset_id": self.vod_asset_id,
+            "review_window_id": self.review_window_id,
+            "status": self.status,
+            "review_unit_state": self.review_unit_state,
+            "publication_allowed": self.publication_allowed,
+            "credit_consumption_allowed": self.credit_consumption_allowed,
+            "coverage_scope": self.coverage_scope,
+            "fallback_reason": self.fallback_reason.value,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class FallbackVideoUploadPath:
+    upload_intent: SignedUploadIntent
+    vod_asset: FallbackVodAssetContract
+    vod_analysis_job: FallbackVodAnalysisJobContract
+    fallback_reason: FallbackVideoReason
+    same_selected_window_only: bool = True
+    render_host_required: bool = False
+    preserve_timeline_card: bool = True
+    billing_decision_allowed: bool = False
+    post_game_only: bool = True
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "fallback_reason": self.fallback_reason.value,
+            "same_selected_window_only": self.same_selected_window_only,
+            "render_host_required": self.render_host_required,
+            "preserve_timeline_card": self.preserve_timeline_card,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "post_game_only": self.post_game_only,
+            "secrets_exposed": self.secrets_exposed,
+            "upload_intent": self.upload_intent.as_dict(),
+            "vod_asset": self.vod_asset.as_dict(),
+            "vod_analysis_job": self.vod_analysis_job.as_dict(),
+        }
+
+
 PRIVATE_BUCKET_POLICIES: Final[dict[StorageBucket, PrivateBucketPolicy]] = {
     StorageBucket.REPLAY_INPUTS: PrivateBucketPolicy(
         bucket=StorageBucket.REPLAY_INPUTS,
@@ -273,6 +370,89 @@ def create_private_upload_intent(
         required_checksum_sha256=normalized_checksum,
         storage_object=storage_object,
         bucket_policy=policy,
+    )
+
+
+def create_fallback_video_upload_path(
+    *,
+    scope: TenantScope,
+    source_session_id: str,
+    source_session_state: str,
+    review_window_id: str,
+    fallback_reason: FallbackVideoReason,
+    original_filename: str,
+    content_type: str,
+    byte_size: int,
+    checksum_sha256: str,
+    parent_replay_render_job_id: str | None = None,
+    parent_replay_render_status: str | None = None,
+    now: datetime | None = None,
+) -> FallbackVideoUploadPath:
+    if not review_window_id.strip():
+        raise StorageContractError(
+            error_code="review_window_required",
+            reason="fallback video upload paths require a selected review window",
+            blocked_resource="review_window_id",
+        )
+    if parent_replay_render_status == "source_deleted":
+        raise StorageContractError(
+            error_code="source_deleted",
+            reason="deleted replay/VOD sources cannot start fallback video upload paths",
+            blocked_resource="fallback_video_upload_path",
+        )
+
+    upload_intent = create_private_upload_intent(
+        scope=scope,
+        source_session_id=source_session_id,
+        source_session_state=source_session_state,
+        intent_kind=UploadIntentKind.FALLBACK_VIDEO,
+        review_scope=SELECTED_WINDOW_REVIEW_SCOPE,
+        original_filename=original_filename,
+        content_type=content_type,
+        byte_size=byte_size,
+        checksum_sha256=checksum_sha256,
+        now=now,
+    )
+    vod_asset_id = _stable_fallback_vod_asset_id(
+        scope=scope,
+        source_session_id=source_session_id,
+        review_window_id=review_window_id,
+        checksum_sha256=upload_intent.required_checksum_sha256,
+    )
+    vod_analysis_job_id = _stable_fallback_vod_analysis_job_id(
+        scope=scope,
+        vod_asset_id=vod_asset_id,
+        review_window_id=review_window_id,
+    )
+
+    vod_asset = FallbackVodAssetContract(
+        vod_asset_id=vod_asset_id,
+        source_session_id=source_session_id,
+        review_window_id=review_window_id.strip(),
+        storage_object_id=upload_intent.storage_object.storage_object_id,
+        asset_origin="uploaded_player_pov_vod",
+        state="upload_pending",
+        review_scope=SELECTED_WINDOW_REVIEW_SCOPE,
+        fallback_reason=fallback_reason,
+        parent_replay_render_job_id=_optional_non_empty(parent_replay_render_job_id),
+        parent_replay_render_status=_optional_non_empty(parent_replay_render_status),
+    )
+    analysis_job = FallbackVodAnalysisJobContract(
+        vod_analysis_job_id=vod_analysis_job_id,
+        vod_asset_id=vod_asset.vod_asset_id,
+        review_window_id=vod_asset.review_window_id,
+        status="created",
+        review_unit_state="not_required_private_beta",
+        publication_allowed=False,
+        credit_consumption_allowed=False,
+        coverage_scope=SELECTED_WINDOW_REVIEW_SCOPE,
+        fallback_reason=fallback_reason,
+    )
+    return FallbackVideoUploadPath(
+        upload_intent=upload_intent,
+        vod_asset=vod_asset,
+        vod_analysis_job=analysis_job,
+        fallback_reason=fallback_reason,
     )
 
 
@@ -396,6 +576,55 @@ def _stable_storage_object_id(
         ).encode("utf-8")
     ).hexdigest()[:24]
     return f"storage-{digest}"
+
+
+def _stable_fallback_vod_asset_id(
+    *,
+    scope: TenantScope,
+    source_session_id: str,
+    review_window_id: str,
+    checksum_sha256: str,
+) -> str:
+    digest = sha256(
+        "|".join(
+            (
+                scope.tenant_id,
+                scope.user_id,
+                source_session_id,
+                review_window_id.strip(),
+                UploadIntentKind.FALLBACK_VIDEO.value,
+                checksum_sha256,
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    return f"vod-asset-{digest}"
+
+
+def _stable_fallback_vod_analysis_job_id(
+    *,
+    scope: TenantScope,
+    vod_asset_id: str,
+    review_window_id: str,
+) -> str:
+    digest = sha256(
+        "|".join(
+            (
+                scope.tenant_id,
+                scope.user_id,
+                vod_asset_id,
+                review_window_id.strip(),
+                "fallback_vod_analysis",
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    return f"vod-analysis-{digest}"
+
+
+def _optional_non_empty(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
 
 
 def _build_signed_put_url(

@@ -26,6 +26,10 @@ test("T-L3A-UX-041 signed upload flow is scoped to replay and fallback video int
     "data-signed-upload-endpoint",
     "/api/vod-replay/upload-intents"
   );
+  await expect(pageShell).toHaveAttribute(
+    "data-fallback-upload-path-endpoint",
+    "/api/vod-replay/fallback-video-upload-paths"
+  );
   await expect(pageShell).toHaveAttribute("data-signed-upload-method", "POST");
   await expect(pageShell).toHaveAttribute("data-signed-url-expires-minutes", "15");
   await expect(pageShell).toHaveAttribute("data-storage-privacy", "private_object_storage");
@@ -49,14 +53,21 @@ test("T-L3A-UX-041 signed upload flow is scoped to replay and fallback video int
     "data-signed-upload-intent",
     "vod_asset_pending_signed_upload"
   );
-  await expect(fallbackInput).toHaveAttribute("action", "/api/vod-replay/upload-intents");
+  await expect(fallbackInput).toHaveAttribute(
+    "action",
+    "/api/vod-replay/fallback-video-upload-paths"
+  );
   await expect(fallbackInput).toHaveAttribute("method", "post");
+  await expect(fallbackInput).toHaveAttribute(
+    "data-fallback-reason",
+    "unsupported_render_case"
+  );
   await expect(fallbackInput.locator('input[name="input_kind"]')).toHaveAttribute(
     "value",
     "fallback_video"
   );
   await expect(
-    fallbackInput.getByRole("button", { name: "Request fallback upload URL" })
+    fallbackInput.getByRole("button", { name: "Start fallback upload path" })
   ).toBeEnabled();
 
   await expect(signedUpload).toHaveAttribute(
