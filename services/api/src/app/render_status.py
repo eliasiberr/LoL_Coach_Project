@@ -17,7 +17,7 @@ from app.replay_contract import (
     STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
     assert_state_transition,
 )
-from app.tenant import TenantScope
+from app.tenant import TenantIsolationError, TenantScope, assert_tenant_match
 
 DEFAULT_RENDER_LEASE_TTL_SECONDS: Final[int] = 120
 MAX_RENDER_LEASE_TTL_SECONDS: Final[int] = 120
@@ -130,6 +130,64 @@ class RenderQueueAdmission:
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class RenderJobOrchestrationPlan:
+    render_job_id: str
+    source_session_id: str
+    replay_asset_id: str
+    review_window_id: str
+    match_id: str
+    target_participant_puuid: str
+    status: str
+    required_client_version: str
+    render_profile_id: str
+    selected_window_start_ms: int
+    selected_window_end_ms: int
+    queue_admission: RenderQueueAdmission | None
+    planned_transitions: tuple[str, ...]
+    lease_preview_allowed: bool
+    fallback_options: tuple[RenderFallbackOption, ...]
+    tenant_filters: dict[str, str]
+    retrieval_allowed: bool
+    signed_url_allowed: bool
+    evidence_writes_allowed: bool
+    model_context_allowed: bool
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "render_job_id": self.render_job_id,
+            "source_session_id": self.source_session_id,
+            "replay_asset_id": self.replay_asset_id,
+            "review_window_id": self.review_window_id,
+            "match_id": self.match_id,
+            "target_participant_puuid": self.target_participant_puuid,
+            "status": self.status,
+            "required_client_version": self.required_client_version,
+            "render_profile_id": self.render_profile_id,
+            "selected_window_start_ms": self.selected_window_start_ms,
+            "selected_window_end_ms": self.selected_window_end_ms,
+            "queue_admission": (
+                self.queue_admission.as_dict() if self.queue_admission is not None else None
+            ),
+            "planned_transitions": list(self.planned_transitions),
+            "lease_preview_allowed": self.lease_preview_allowed,
+            "fallback_options": [option.value for option in self.fallback_options],
+            "tenant_filters": self.tenant_filters,
+            "retrieval_allowed": self.retrieval_allowed,
+            "signed_url_allowed": self.signed_url_allowed,
+            "evidence_writes_allowed": self.evidence_writes_allowed,
+            "model_context_allowed": self.model_context_allowed,
+            "post_game_only": self.post_game_only,
+            "selected_window_only": self.selected_window_only,
+            "billing_decision_allowed": self.billing_decision_allowed,
+            "secrets_exposed": self.secrets_exposed,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,6 +430,181 @@ def preview_render_queue_admission(
     )
 
 
+def plan_replay_render_job_orchestration(
+    *,
+    scope: TenantScope,
+    source_tenant_id: str,
+    source_user_id: str,
+    source_session_id: str,
+    source_session_state: str,
+    replay_asset_id: str,
+    review_window_id: str,
+    match_id: str,
+    target_participant_puuid: str,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+    required_client_version: str,
+    render_profile_id: str,
+    capabilities: RenderWorkerCapabilities,
+    active_render_jobs: int,
+    queued_render_jobs: int,
+    source_deleted: bool = False,
+    requested_review_scope: str = "selected_window",
+    full_game_rendering_requested: bool = False,
+    multi_window_bundle_requested: bool = False,
+) -> RenderJobOrchestrationPlan:
+    _require_post_game(source_session_state, blocked_resource="render_job_orchestration")
+    _require_same_scope(
+        scope,
+        source_tenant_id=source_tenant_id,
+        source_user_id=source_user_id,
+        blocked_resource="replay_render_jobs.source_session_id",
+    )
+    source_session_id = _require_non_empty(source_session_id, field_name="source_session_id")
+    replay_asset_id = _require_non_empty(replay_asset_id, field_name="replay_asset_id")
+    review_window_id = _require_non_empty(review_window_id, field_name="review_window_id")
+    match_id = _require_non_empty(match_id, field_name="match_id")
+    target_participant_puuid = _require_non_empty(
+        target_participant_puuid,
+        field_name="target_participant_puuid",
+    )
+    required_client_version = _portable_ref(
+        required_client_version,
+        field_name="required_client_version",
+    )
+    render_profile_id = _portable_ref(render_profile_id, field_name="render_profile_id")
+    _require_selected_window_request(
+        requested_review_scope=requested_review_scope,
+        full_game_rendering_requested=full_game_rendering_requested,
+        multi_window_bundle_requested=multi_window_bundle_requested,
+    )
+    _require_selected_window_bounds(
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+    )
+
+    render_job_id = _stable_render_job_id(
+        scope=scope,
+        source_session_id=source_session_id,
+        replay_asset_id=replay_asset_id,
+        review_window_id=review_window_id,
+    )
+    if source_deleted:
+        return RenderJobOrchestrationPlan(
+            render_job_id=render_job_id,
+            source_session_id=source_session_id,
+            replay_asset_id=replay_asset_id,
+            review_window_id=review_window_id,
+            match_id=match_id,
+            target_participant_puuid=target_participant_puuid,
+            status="source_deleted",
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            queue_admission=None,
+            planned_transitions=("created", "source_deleted"),
+            lease_preview_allowed=False,
+            fallback_options=(),
+            tenant_filters=scope.identity_filters(),
+            retrieval_allowed=False,
+            signed_url_allowed=False,
+            evidence_writes_allowed=False,
+            model_context_allowed=False,
+        )
+
+    if render_profile_id != PRIVATE_BETA_RENDER_PROFILE_ID:
+        raise RenderStatusContractError(
+            error_code="unsupported_render_profile",
+            reason="L3B orchestration only supports the private beta selected-window profile",
+            blocked_resource="render_profile_id",
+        )
+
+    assert_state_transition(
+        STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+        "created",
+        "render_planning",
+    )
+    assert_state_transition(
+        STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+        "render_planning",
+        "waiting_for_supported_environment",
+    )
+
+    if not capabilities.can_accept_lease_for(
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+    ):
+        return RenderJobOrchestrationPlan(
+            render_job_id=render_job_id,
+            source_session_id=source_session_id,
+            replay_asset_id=replay_asset_id,
+            review_window_id=review_window_id,
+            match_id=match_id,
+            target_participant_puuid=target_participant_puuid,
+            status="waiting_for_supported_environment",
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            queue_admission=None,
+            planned_transitions=(
+                "created",
+                "render_planning",
+                "waiting_for_supported_environment",
+            ),
+            lease_preview_allowed=False,
+            fallback_options=(
+                RenderFallbackOption.TIMELINE_ONLY_REVIEW,
+                RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
+                RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+            ),
+            tenant_filters=scope.identity_filters(),
+            retrieval_allowed=True,
+            signed_url_allowed=True,
+            evidence_writes_allowed=False,
+            model_context_allowed=False,
+        )
+
+    admission = preview_render_queue_admission(
+        capabilities=capabilities,
+        active_render_jobs=active_render_jobs,
+        queued_render_jobs=queued_render_jobs,
+    )
+    assert_state_transition(
+        STATE_MACHINE_FAMILY_REPLAY_RENDER_JOBS,
+        "waiting_for_supported_environment",
+        "queued",
+    )
+    return RenderJobOrchestrationPlan(
+        render_job_id=render_job_id,
+        source_session_id=source_session_id,
+        replay_asset_id=replay_asset_id,
+        review_window_id=review_window_id,
+        match_id=match_id,
+        target_participant_puuid=target_participant_puuid,
+        status="queued",
+        required_client_version=required_client_version,
+        render_profile_id=render_profile_id,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        queue_admission=admission,
+        planned_transitions=(
+            "created",
+            "render_planning",
+            "waiting_for_supported_environment",
+            "queued",
+        ),
+        lease_preview_allowed=admission.accepted_for_lease,
+        fallback_options=(),
+        tenant_filters=scope.identity_filters(),
+        retrieval_allowed=True,
+        signed_url_allowed=True,
+        evidence_writes_allowed=False,
+        model_context_allowed=False,
+    )
+
+
 def preview_render_worker_lease(
     *,
     scope: TenantScope,
@@ -597,6 +830,67 @@ def _require_post_game(source_session_state: str, *, blocked_resource: str) -> N
         ) from exc
 
 
+def _require_same_scope(
+    scope: TenantScope,
+    *,
+    source_tenant_id: str,
+    source_user_id: str,
+    blocked_resource: str,
+) -> None:
+    try:
+        assert_tenant_match(
+            scope,
+            resource_tenant_id=source_tenant_id,
+            resource_user_id=source_user_id,
+            resource_name=blocked_resource,
+        )
+    except TenantIsolationError as exc:
+        raise RenderStatusContractError(
+            error_code=exc.violation.error_code,
+            reason=exc.violation.reason,
+            blocked_resource=blocked_resource,
+        ) from exc
+
+
+def _require_selected_window_request(
+    *,
+    requested_review_scope: str,
+    full_game_rendering_requested: bool,
+    multi_window_bundle_requested: bool,
+) -> None:
+    if requested_review_scope != "selected_window":
+        raise RenderStatusContractError(
+            error_code="selected_window_scope_required",
+            reason="L3B replay render orchestration only accepts selected-window review scope",
+            blocked_resource="requested_review_scope",
+        )
+    if full_game_rendering_requested:
+        raise RenderStatusContractError(
+            error_code="full_game_rendering_blocked",
+            reason="full-game replay rendering is outside the L3B private beta scope",
+            blocked_resource="full_game_rendering_requested",
+        )
+    if multi_window_bundle_requested:
+        raise RenderStatusContractError(
+            error_code="multi_window_bundle_blocked",
+            reason="multi-window replay render bundles are outside the L3B private beta scope",
+            blocked_resource="multi_window_bundle_requested",
+        )
+
+
+def _require_selected_window_bounds(
+    *,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+) -> None:
+    if selected_window_start_ms < 0 or selected_window_end_ms <= selected_window_start_ms:
+        raise RenderStatusContractError(
+            error_code="invalid_selected_window_bounds",
+            reason="selected render window must have non-negative start and positive duration",
+            blocked_resource="selected_window_ms",
+        )
+
+
 def _assert_known_render_job_status(status: str) -> None:
     if status not in REPLAY_RENDER_JOB_STATES:
         raise RenderStatusContractError(
@@ -682,3 +976,24 @@ def _stable_lease_id(
         ).encode("utf-8")
     ).hexdigest()[:24]
     return f"render-lease-{digest}"
+
+
+def _stable_render_job_id(
+    *,
+    scope: TenantScope,
+    source_session_id: str,
+    replay_asset_id: str,
+    review_window_id: str,
+) -> str:
+    digest = sha256(
+        "|".join(
+            (
+                scope.tenant_id,
+                scope.user_id,
+                source_session_id,
+                replay_asset_id,
+                review_window_id,
+            )
+        ).encode("utf-8")
+    ).hexdigest()[:24]
+    return f"replay-render-job-{digest}"

@@ -10,6 +10,7 @@ from app.render_status import (
     RenderWorkerHealth,
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
+    plan_replay_render_job_orchestration,
     preview_render_queue_admission,
     preview_render_worker_lease,
     private_beta_render_notice,
@@ -257,6 +258,28 @@ class RenderQueueAdmissionRequest(BaseModel):
     capabilities: RenderWorkerCapabilitiesRequest
     active_render_jobs: int = Field(ge=0)
     queued_render_jobs: int = Field(ge=0)
+
+
+class ReplayRenderJobOrchestrationRequest(BaseModel):
+    source_tenant_id: str = Field(min_length=1, max_length=128)
+    source_user_id: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
+    replay_asset_id: str = Field(min_length=1, max_length=128)
+    review_window_id: str = Field(min_length=1, max_length=128)
+    match_id: str = Field(min_length=1, max_length=128)
+    target_participant_puuid: str = Field(min_length=1, max_length=128)
+    selected_window_start_ms: int = Field(ge=0)
+    selected_window_end_ms: int = Field(gt=0)
+    required_client_version: str = Field(min_length=1, max_length=128)
+    render_profile_id: str = Field(min_length=1, max_length=128)
+    capabilities: RenderWorkerCapabilitiesRequest
+    active_render_jobs: int = Field(ge=0)
+    queued_render_jobs: int = Field(ge=0)
+    source_deleted: bool = False
+    requested_review_scope: str = Field(default="selected_window", min_length=1, max_length=48)
+    full_game_rendering_requested: bool = False
+    multi_window_bundle_requested: bool = False
 
 
 app = FastAPI(
@@ -1154,6 +1177,65 @@ def preview_vod_replay_render_queue_admission(
         **admission.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/vod-replay/render-jobs/orchestration-preview",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def preview_vod_replay_render_job_orchestration(
+    request: ReplayRenderJobOrchestrationRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        capabilities = register_render_worker_capabilities(
+            worker_id_ref=request.capabilities.worker_id_ref,
+            environment_family=request.capabilities.environment_family,
+            supported_client_versions=tuple(request.capabilities.supported_client_versions),
+            supported_profiles=tuple(request.capabilities.supported_profiles),
+            max_concurrency=request.capabilities.max_concurrency,
+            health=request.capabilities.health,
+            replay_control_enabled=request.capabilities.replay_control_enabled,
+            replay_api_reachable=request.capabilities.replay_api_reachable,
+            replay_api_schema_compatible=request.capabilities.replay_api_schema_compatible,
+        )
+        plan = plan_replay_render_job_orchestration(
+            scope=scope,
+            source_tenant_id=request.source_tenant_id,
+            source_user_id=request.source_user_id,
+            source_session_id=request.source_session_id,
+            source_session_state=request.source_session_state,
+            replay_asset_id=request.replay_asset_id,
+            review_window_id=request.review_window_id,
+            match_id=request.match_id,
+            target_participant_puuid=request.target_participant_puuid,
+            selected_window_start_ms=request.selected_window_start_ms,
+            selected_window_end_ms=request.selected_window_end_ms,
+            required_client_version=request.required_client_version,
+            render_profile_id=request.render_profile_id,
+            capabilities=capabilities,
+            active_render_jobs=request.active_render_jobs,
+            queued_render_jobs=request.queued_render_jobs,
+            source_deleted=request.source_deleted,
+            requested_review_scope=request.requested_review_scope,
+            full_game_rendering_requested=request.full_game_rendering_requested,
+            multi_window_bundle_requested=request.multi_window_bundle_requested,
+        )
+    except RenderStatusContractError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=exc.as_error_detail(),
+        ) from exc
+
+    return {
+        "status": "render_job_orchestration_previewed",
+        "layer": "L3B",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **plan.as_dict(),
+        "forbidden_surfaces_enabled": [],
     }
 
 

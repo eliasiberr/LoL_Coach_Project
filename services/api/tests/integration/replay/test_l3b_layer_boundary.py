@@ -110,3 +110,85 @@ def test_l3b_queue_admission_api_enforces_cap_and_saturation_metric__T_L3B_PERF_
         raise AssertionError("worker concurrency above the private beta cap must be rejected")
     if over_cap.json()["detail"]["error_code"] != "render_concurrency_cap_exceeded":
         raise AssertionError("over-cap rejection must expose the canonical error code")
+
+
+def test_l3b_render_job_orchestration_api_is_post_game_selected_window_only__T_L3B_IT_023() -> None:
+    client = TestClient(app)
+    headers = {"X-Tenant-Id": "tenant-a", "X-User-Id": "user-a"}
+    capabilities = {
+        "worker_id_ref": "mock-worker-ref",
+        "environment_family": "mock_replay_control",
+        "supported_client_versions": ["current_patch"],
+        "supported_profiles": ["current_patch_720p30"],
+        "max_concurrency": 2,
+        "health": "ready",
+        "replay_control_enabled": True,
+        "replay_api_reachable": True,
+        "replay_api_schema_compatible": True,
+    }
+    request = {
+        "source_tenant_id": "tenant-a",
+        "source_user_id": "user-a",
+        "source_session_id": "source-session-1",
+        "source_session_state": "post_game_eligible",
+        "replay_asset_id": "replay-asset-1",
+        "review_window_id": "review-window-1",
+        "match_id": "match-1",
+        "target_participant_puuid": "subject-puuid",
+        "selected_window_start_ms": 120000,
+        "selected_window_end_ms": 150000,
+        "required_client_version": "current_patch",
+        "render_profile_id": "current_patch_720p30",
+        "capabilities": capabilities,
+        "active_render_jobs": 0,
+        "queued_render_jobs": 0,
+    }
+
+    response = client.post(
+        "/vod-replay/render-jobs/orchestration-preview",
+        headers=headers,
+        json=request,
+    )
+    active_response = client.post(
+        "/vod-replay/render-jobs/orchestration-preview",
+        headers=headers,
+        json={**request, "source_session_state": "active"},
+    )
+    full_game_response = client.post(
+        "/vod-replay/render-jobs/orchestration-preview",
+        headers=headers,
+        json={**request, "full_game_rendering_requested": True},
+    )
+
+    if response.status_code != 202:
+        raise AssertionError(f"expected orchestration 202, got {response.status_code}")
+    payload = response.json()
+    if payload["tenant_id"] != "tenant-a" or payload["user_id"] != "user-a":
+        raise AssertionError("orchestration API must remain tenant scoped")
+    if payload["status"] != "queued":
+        raise AssertionError("compatible post-game selected-window orchestration should queue")
+    if payload["planned_transitions"] != [
+        "created",
+        "render_planning",
+        "waiting_for_supported_environment",
+        "queued",
+    ]:
+        raise AssertionError("orchestration must expose canonical render-job transitions")
+    if not payload["post_game_only"] or not payload["selected_window_only"]:
+        raise AssertionError("orchestration must stay post-game and selected-window only")
+    if payload["evidence_writes_allowed"] or payload["model_context_allowed"]:
+        raise AssertionError("orchestration must not write VOD evidence or model context")
+    if payload["billing_decision_allowed"] or payload["secrets_exposed"]:
+        raise AssertionError("orchestration must not decide billing or expose secrets")
+    if not payload["lease_preview_allowed"]:
+        raise AssertionError("compatible unsaturated orchestration should allow lease preview")
+    if payload["queue_admission"]["metric_name"] != "render_queue_saturation":
+        raise AssertionError("orchestration must include queue admission metrics")
+    if active_response.status_code != 409:
+        raise AssertionError("active source sessions must be rejected before orchestration")
+    if active_response.json()["detail"]["error_code"] != "not_yet_post_game":
+        raise AssertionError("active-session rejection must use the post-game lockout code")
+    if full_game_response.status_code != 409:
+        raise AssertionError("full-game render requests must be blocked in L3B")
+    if full_game_response.json()["detail"]["error_code"] != "full_game_rendering_blocked":
+        raise AssertionError("full-game rejection must expose a canonical block code")

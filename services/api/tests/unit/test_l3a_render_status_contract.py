@@ -15,6 +15,7 @@ from app.render_status import (
     RenderWorkerHealth,
     build_render_heartbeat_receipt,
     build_render_status_snapshot,
+    plan_replay_render_job_orchestration,
     preview_render_queue_admission,
     preview_render_worker_lease,
     private_beta_render_notice,
@@ -180,6 +181,152 @@ def test_render_queue_admission_queues_when_concurrency_is_saturated__T_L3B_PERF
     expect_true(queued.saturated, "saturation metric must be explicit")
     expect_equal(queued.queue_depth_after_admission, 3)
     expect_equal(queued.metric_name, "render_queue_saturation")
+
+
+@pytest.mark.layer_3b
+def test_render_job_orchestration_queues_selected_window_post_game_jobs__T_L3B_IT_023() -> None:
+    plan = plan_replay_render_job_orchestration(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="post_game_eligible",
+        replay_asset_id="replay-asset-1",
+        review_window_id="review-window-1",
+        match_id="match-1",
+        target_participant_puuid="subject-puuid",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        active_render_jobs=0,
+        queued_render_jobs=0,
+    )
+    payload = plan.as_dict()
+
+    expect_true(plan.render_job_id.startswith("replay-render-job-"), "job id should be opaque")
+    expect_equal(plan.status, "queued")
+    expect_equal(
+        payload["planned_transitions"],
+        ["created", "render_planning", "waiting_for_supported_environment", "queued"],
+    )
+    expect_equal(payload["tenant_filters"], {"tenant_id": "tenant-a", "user_id": "user-a"})
+    expect_true(plan.post_game_only, "orchestration must remain post-game only")
+    expect_true(plan.selected_window_only, "orchestration must stay selected-window only")
+    expect_true(plan.lease_preview_allowed, "compatible unsaturated jobs may advance to lease")
+    expect_false(plan.evidence_writes_allowed, "planning must not write VOD evidence")
+    expect_false(plan.model_context_allowed, "planning must not assemble model context")
+    expect_false(plan.billing_decision_allowed, "planning must not decide billing")
+    expect_false(plan.secrets_exposed, "planning payload must not expose secrets")
+    if plan.queue_admission is None:
+        raise AssertionError("queued orchestration must include queue admission metrics")
+    expect_true(
+        plan.queue_admission.accepted_for_lease,
+        "unsaturated queue admission should allow lease preview",
+    )
+
+
+@pytest.mark.layer_3b
+def test_render_job_orchestration_blocks_active_cross_tenant_and_full_game__T_L3B_IT_023() -> None:
+    scope = require_tenant_scope("tenant-a", "user-a")
+
+    with pytest.raises(RenderStatusContractError) as active:
+        plan_replay_render_job_orchestration(
+            scope=scope,
+            source_tenant_id="tenant-a",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="active",
+            replay_asset_id="replay-asset-1",
+            review_window_id="review-window-1",
+            match_id="match-1",
+            target_participant_puuid="subject-puuid",
+            selected_window_start_ms=120_000,
+            selected_window_end_ms=150_000,
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=compatible_capabilities(),
+            active_render_jobs=0,
+            queued_render_jobs=0,
+        )
+    expect_equal(active.value.error_code, "not_yet_post_game")
+    expect_equal(active.value.blocked_resource, "render_job_orchestration")
+
+    with pytest.raises(RenderStatusContractError) as cross_tenant:
+        plan_replay_render_job_orchestration(
+            scope=scope,
+            source_tenant_id="tenant-b",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="processing",
+            replay_asset_id="replay-asset-1",
+            review_window_id="review-window-1",
+            match_id="match-1",
+            target_participant_puuid="subject-puuid",
+            selected_window_start_ms=120_000,
+            selected_window_end_ms=150_000,
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=compatible_capabilities(),
+            active_render_jobs=0,
+            queued_render_jobs=0,
+        )
+    expect_equal(cross_tenant.value.error_code, "cross_tenant_access_blocked")
+    expect_equal(cross_tenant.value.blocked_resource, "replay_render_jobs.source_session_id")
+
+    with pytest.raises(RenderStatusContractError) as full_game:
+        plan_replay_render_job_orchestration(
+            scope=scope,
+            source_tenant_id="tenant-a",
+            source_user_id="user-a",
+            source_session_id="source-session-1",
+            source_session_state="processing",
+            replay_asset_id="replay-asset-1",
+            review_window_id="review-window-1",
+            match_id="match-1",
+            target_participant_puuid="subject-puuid",
+            selected_window_start_ms=120_000,
+            selected_window_end_ms=150_000,
+            required_client_version="current_patch",
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+            capabilities=compatible_capabilities(),
+            active_render_jobs=0,
+            queued_render_jobs=0,
+            full_game_rendering_requested=True,
+        )
+    expect_equal(full_game.value.error_code, "full_game_rendering_blocked")
+
+
+@pytest.mark.layer_3b
+def test_render_job_orchestration_source_deleted_disables_retrieval__T_L3B_IT_023() -> None:
+    plan = plan_replay_render_job_orchestration(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_tenant_id="tenant-a",
+        source_user_id="user-a",
+        source_session_id="source-session-1",
+        source_session_state="published",
+        replay_asset_id="replay-asset-1",
+        review_window_id="review-window-1",
+        match_id="match-1",
+        target_participant_puuid="subject-puuid",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=compatible_capabilities(),
+        active_render_jobs=0,
+        queued_render_jobs=0,
+        source_deleted=True,
+    )
+
+    expect_equal(plan.status, "source_deleted")
+    expect_equal(plan.planned_transitions, ("created", "source_deleted"))
+    expect_false(plan.retrieval_allowed, "deleted source must disable retrieval immediately")
+    expect_false(plan.signed_url_allowed, "deleted source must revoke signed URLs immediately")
+    expect_false(plan.evidence_writes_allowed, "deleted source must block evidence writes")
+    expect_false(plan.model_context_allowed, "deleted source must block model context")
+    expect_false(plan.lease_preview_allowed, "deleted source must not advance to lease")
 
 
 def test_non_portable_worker_bindings_are_rejected__T_L3A_CT_017() -> None:
