@@ -36,6 +36,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 pythonpath = ["src"]
 markers = [
   "cassette: deterministic AI cassette replay contract tests",
+  "layer_3a: Layer 3A selected-window VOD/replay worker contract gates",
   "model_attempt: model attempt artifact envelope tests",
   "openai_contract: OpenAI Responses API contract tests"
 ]
