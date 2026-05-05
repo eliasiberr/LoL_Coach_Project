@@ -141,6 +141,145 @@ test("T-L3A-UX-040 selected-window replay upload UI offers optional fallback vid
   }
 });
 
+test("T-L3B-UX-028 fallback video UI stays tied to the failed selected render window", async ({
+  page
+}) => {
+  await page.goto("/replay-upload");
+
+  const pageShell = page.locator('[data-ui="replay-upload-page"]');
+  const fallbackInput = page.locator('[data-ui="fallback-video-upload"]');
+  const failureOptions = page.locator('[data-ui="render-failure-fallback-options"]');
+  const failureStates = failureOptions.locator('[data-ui="render-failure-fallback-state"]');
+  const unsupportedPatch = failureOptions.locator('[data-failure-code="unsupported_patch"]');
+  const capacityUnavailable = failureOptions.locator(
+    '[data-failure-code="capacity_unavailable"]'
+  );
+  const replayUnavailable = failureOptions.locator(
+    '[data-failure-code="replay_api_unavailable"]'
+  );
+  const alignmentLow = failureOptions.locator('[data-failure-code="alignment_low"]');
+  const policyBlocked = failureOptions.locator(
+    '[data-failure-code="anti_cheat_or_policy_blocked"]'
+  );
+
+  await expect(pageShell).toHaveAttribute("data-review-scope", "selected_window");
+  await expect(pageShell).toHaveAttribute(
+    "data-selected-review-window-id",
+    "review-window-dragon-setup"
+  );
+  await expect(pageShell).toHaveAttribute(
+    "data-fallback-video",
+    "optional_same_selected_window"
+  );
+  await expect(pageShell).toHaveAttribute(
+    "data-fallback-video-scope",
+    "same_selected_window_only"
+  );
+  await expect(pageShell).toHaveAttribute("data-fallback-normal-workflow", "false");
+  await expect(pageShell).toHaveAttribute("data-render-window-count", "1");
+  await expect(pageShell).toHaveAttribute("data-render-failure-count", "5");
+  await expect(pageShell).toHaveAttribute(
+    "data-render-failure-mapping-endpoint",
+    "/api/vod-replay/render-failures/mapping"
+  );
+  await expect(pageShell).toHaveAttribute(
+    "data-review-unit-on-render-failure",
+    "restored_or_released"
+  );
+
+  await expect(fallbackInput).toHaveAttribute(
+    "data-fallback-video-scope",
+    "same_selected_window_only"
+  );
+  await expect(fallbackInput).toHaveAttribute("data-fallback-normal-workflow", "false");
+  await expect(fallbackInput).toHaveAttribute(
+    "data-parent-render-status",
+    "needs_user_fallback_video"
+  );
+  await expect(fallbackInput).toHaveAttribute(
+    "data-review-unit-consumption",
+    "not_consumed_by_failed_render"
+  );
+  await expect(fallbackInput).toHaveAttribute(
+    "data-render-failure-mapping-endpoint",
+    "/api/vod-replay/render-failures/mapping"
+  );
+  await expect(fallbackInput).toContainText("exact window");
+  await expect(fallbackInput).toContainText("does not expand the review scope");
+  await expect(fallbackInput).toContainText("normal upload path");
+  await expect(fallbackInput.locator('input[name="review_scope"]')).toHaveAttribute(
+    "value",
+    "selected_window"
+  );
+  await expect(fallbackInput.locator('input[name="review_window_id"]')).toHaveAttribute(
+    "value",
+    "review-window-dragon-setup"
+  );
+  await expect(
+    fallbackInput.locator('input[name="review_window_set_digest"]')
+  ).toHaveAttribute("value", "review-window-set-demo-l3a-001");
+  await expect(
+    fallbackInput.locator('input[name="parent_replay_render_job_id"]')
+  ).toHaveAttribute("value", "render-job-demo-selected-window");
+  await expect(
+    fallbackInput.locator('input[name="parent_replay_render_status"]')
+  ).toHaveAttribute("value", "needs_user_fallback_video");
+
+  await expect(failureOptions).toHaveAttribute(
+    "data-fallback-video-scope",
+    "same_selected_window_only"
+  );
+  await expect(failureOptions).toHaveAttribute("data-fallback-normal-workflow", "false");
+  await expect(failureOptions).toHaveAttribute("data-render-failure-count", "5");
+  await expect(failureOptions).toHaveAttribute(
+    "data-review-unit-on-render-failure",
+    "restored_or_released"
+  );
+  await expect(failureStates).toHaveCount(5);
+
+  await expect(unsupportedPatch).toHaveAttribute("data-fallback-video-available", "true");
+  await expect(unsupportedPatch).toHaveAttribute("data-review-unit-consumed", "false");
+  await expect(unsupportedPatch).toHaveAttribute("data-review-unit-restored", "true");
+  await expect(unsupportedPatch).toHaveAttribute(
+    "data-next-actions",
+    /timeline_only_review.*fallback_selected_window_video/
+  );
+  await expect(unsupportedPatch).toContainText("same window");
+
+  await expect(capacityUnavailable).toHaveAttribute(
+    "data-fallback-video-available",
+    "false"
+  );
+  await expect(capacityUnavailable).toHaveAttribute(
+    "data-next-actions",
+    "wait_for_capacity,retry_render,timeline_only_review"
+  );
+  await expect(capacityUnavailable).toHaveAttribute("data-review-unit-consumed", "false");
+
+  await expect(replayUnavailable).toHaveAttribute(
+    "data-next-actions",
+    /retry_render.*fallback_selected_window_video/
+  );
+  await expect(replayUnavailable).toHaveAttribute("data-review-unit-restored", "true");
+
+  await expect(alignmentLow).toHaveAttribute("data-render-expansion", "limited_data_only");
+  await expect(alignmentLow).toHaveAttribute(
+    "data-next-actions",
+    /accept_limited_review.*fallback_selected_window_video/
+  );
+
+  await expect(policyBlocked).toHaveAttribute(
+    "data-render-expansion",
+    "paused_for_policy_or_client_block"
+  );
+  await expect(policyBlocked).toHaveAttribute("data-review-unit-consumed", "false");
+  await expect(policyBlocked).toHaveAttribute("data-review-unit-restored", "true");
+
+  for (const copy of forbiddenFutureCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
+  }
+});
+
 test("T-L3A-SEC-028 VOD upload consent retention and sharing controls are explicit", async ({
   page
 }) => {

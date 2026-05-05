@@ -39,6 +39,7 @@ const signedUploadFlow = {
   endpoint: "/api/vod-replay/upload-intents",
   reviewWindowSelectionEndpoint: "/api/vod-replay/review-window-selections",
   fallbackPathEndpoint: "/api/vod-replay/fallback-video-upload-paths",
+  renderFailureMappingEndpoint: "/api/vod-replay/render-failures/mapping",
   method: "POST",
   expiryMinutes: 15,
   storagePrivacy: "private_object_storage",
@@ -47,6 +48,64 @@ const signedUploadFlow = {
   fallbackIntent: "vod_asset_pending_signed_upload",
   fallbackReason: "pipeline_validation"
 } as const;
+
+const fallbackRenderFailureStates = [
+  {
+    code: "unsupported_patch",
+    title: "Patch-bound replay",
+    summary:
+      "Keep the timeline Coach Card, retry only with supported replay infrastructure, or attach an optional video for this same window.",
+    fallbackVideoAvailable: true,
+    reviewUnitConsumed: false,
+    reviewUnitRestored: true,
+    renderExpansion: "patch_support_required",
+    nextActions: "timeline_only_review,fallback_selected_window_video,delete_source"
+  },
+  {
+    code: "capacity_unavailable",
+    title: "Render capacity unavailable",
+    summary:
+      "Wait for capacity, retry rendering later, or continue with the existing timeline-supported review.",
+    fallbackVideoAvailable: false,
+    reviewUnitConsumed: false,
+    reviewUnitRestored: true,
+    renderExpansion: "retry_when_capacity_returns",
+    nextActions: "wait_for_capacity,retry_render,timeline_only_review"
+  },
+  {
+    code: "replay_api_unavailable",
+    title: "Replay service unavailable",
+    summary:
+      "Retry on the render path when service health returns, keep the timeline review, or attach same-window video if you already have it.",
+    fallbackVideoAvailable: true,
+    reviewUnitConsumed: false,
+    reviewUnitRestored: true,
+    renderExpansion: "service_health_required",
+    nextActions: "retry_render,timeline_only_review,fallback_selected_window_video"
+  },
+  {
+    code: "alignment_low",
+    title: "Clip alignment is too weak",
+    summary:
+      "Use the timeline facts separately from clip time, accept a limited review, retry, or attach better same-window footage.",
+    fallbackVideoAvailable: true,
+    reviewUnitConsumed: false,
+    reviewUnitRestored: true,
+    renderExpansion: "limited_data_only",
+    nextActions: "accept_limited_review,retry_render,fallback_selected_window_video"
+  },
+  {
+    code: "anti_cheat_or_policy_blocked",
+    title: "Render path paused",
+    summary:
+      "Restore the review unit, pause replay rendering expansion, preserve deletion controls, and keep fallback video optional.",
+    fallbackVideoAvailable: true,
+    reviewUnitConsumed: false,
+    reviewUnitRestored: true,
+    renderExpansion: "paused_for_policy_or_client_block",
+    nextActions: "timeline_only_review,fallback_selected_window_video,delete_source"
+  }
+] as const;
 
 const uploadPrivacyControls = {
   processingConsentConfirmed: true,
@@ -87,14 +146,19 @@ export default function ReplayUploadPage() {
         aria-label="Replay upload setup page"
         className="main replay-upload-main"
         data-fallback-video="optional_same_selected_window"
+        data-fallback-video-scope="same_selected_window_only"
         data-full-game-rendering="absent"
         data-native-capture="absent"
         data-normal-input="rofl_replay"
+        data-fallback-normal-workflow="false"
         data-candidate-count={String(candidateWindows.length)}
+        data-render-failure-count={String(fallbackRenderFailureStates.length)}
+        data-render-failure-mapping-endpoint={signedUploadFlow.renderFailureMappingEndpoint}
         data-render-window-count="1"
         data-review-window-selection="single_selected_window"
         data-review-window-selection-endpoint={signedUploadFlow.reviewWindowSelectionEndpoint}
         data-review-scope={selectedWindow.reviewScope}
+        data-review-unit-on-render-failure="restored_or_released"
         data-review-window-set-digest={selectedWindow.reviewWindowSetDigest}
         data-selected-review-window-id={selectedWindow.id}
         data-selection-source={selectedWindow.selectionSource}
@@ -258,8 +322,13 @@ export default function ReplayUploadPage() {
             action={signedUploadFlow.fallbackPathEndpoint}
             aria-labelledby="fallback-input-title"
             className="upload-panel"
+            data-fallback-normal-workflow="false"
             data-fallback-reason={signedUploadFlow.fallbackReason}
+            data-fallback-video-scope="same_selected_window_only"
+            data-parent-render-status="needs_user_fallback_video"
             data-pipeline-validation="available"
+            data-render-failure-mapping-endpoint={signedUploadFlow.renderFailureMappingEndpoint}
+            data-review-unit-consumption="not_consumed_by_failed_render"
             data-input-kind="fallback_video"
             data-signed-upload-intent={signedUploadFlow.fallbackIntent}
             data-signed-upload-method={signedUploadFlow.method}
@@ -274,7 +343,7 @@ export default function ReplayUploadPage() {
             <p>
               Use this only when the replay cannot be rendered or you already have
               footage for this exact window. It keeps the timeline card available
-              and does not expand the review scope.
+              and does not expand the review scope or become the normal upload path.
             </p>
             <label className="file-control" htmlFor="fallback-video-file">
               Video file
@@ -312,6 +381,16 @@ export default function ReplayUploadPage() {
               type="hidden"
               value={selectedWindow.reviewWindowSetDigest}
             />
+            <input
+              name="parent_replay_render_job_id"
+              type="hidden"
+              value="render-job-demo-selected-window"
+            />
+            <input
+              name="parent_replay_render_status"
+              type="hidden"
+              value="needs_user_fallback_video"
+            />
             <input name="input_kind" type="hidden" value="fallback_video" />
             <input
               name="fallback_reason"
@@ -322,6 +401,39 @@ export default function ReplayUploadPage() {
               Start fallback upload path
             </button>
           </form>
+        </section>
+
+        <section
+          aria-labelledby="render-failure-fallback-title"
+          className="privacy-panel"
+          data-fallback-normal-workflow="false"
+          data-fallback-video-scope="same_selected_window_only"
+          data-render-failure-count={String(fallbackRenderFailureStates.length)}
+          data-render-failure-mapping-endpoint={signedUploadFlow.renderFailureMappingEndpoint}
+          data-review-unit-on-render-failure="restored_or_released"
+          data-ui="render-failure-fallback-options"
+        >
+          <div>
+            <SectionLabel className="eyebrow">Render fallback states</SectionLabel>
+            <h2 id="render-failure-fallback-title">Same-window options after render failure</h2>
+          </div>
+          <ul className="status-list" aria-label="Render failure fallback options">
+            {fallbackRenderFailureStates.map((failure) => (
+              <li
+                data-failure-code={failure.code}
+                data-fallback-video-available={String(failure.fallbackVideoAvailable)}
+                data-next-actions={failure.nextActions}
+                data-render-expansion={failure.renderExpansion}
+                data-review-unit-consumed={String(failure.reviewUnitConsumed)}
+                data-review-unit-restored={String(failure.reviewUnitRestored)}
+                data-ui="render-failure-fallback-state"
+                key={failure.code}
+              >
+                <strong>{failure.title}</strong>
+                <span>{failure.summary}</span>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section
