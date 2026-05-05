@@ -9,11 +9,14 @@ from workers.video_probe import VodAssetOrigin
 from workers.vod_segments import (
     AlignmentSource,
     AlignmentStatus,
+    CameraPerspective,
     CitationMode,
     PersistedVodSegment,
     PlannedVodSegment,
+    PlayerVisibilityScope,
     ReviewScope,
     SelectedWindowExtractionRequest,
+    VodEvidenceScope,
     VodSegmentObservationInput,
     VodSegmentPlanningInput,
     VodSegmentRetryAction,
@@ -99,6 +102,10 @@ def observation_input(
     model_context_allowed: bool = True,
     summary: str = "The uploaded VOD segment shows the selected reviewed moment.",
     support_label: str = "vod_confirmed",
+    evidence_scope: VodEvidenceScope | None = None,
+    player_visibility: PlayerVisibilityScope | None = None,
+    camera_perspective: CameraPerspective | None = None,
+    camera_awareness_claims_supported: bool | None = None,
     observation_payload_json: dict[str, object] | None = None,
     source_deleted_at: str | None = None,
 ) -> VodSegmentObservationInput:
@@ -122,6 +129,10 @@ def observation_input(
         else observation_payload_json,
         summary=summary,
         support_label=support_label,
+        evidence_scope=evidence_scope,
+        player_visibility=player_visibility,
+        camera_perspective=camera_perspective,
+        camera_awareness_claims_supported=camera_awareness_claims_supported,
         source_deleted_at=source_deleted_at,
     )
 
@@ -417,6 +428,14 @@ def test_segment_observation_builds_durable_evidence_item__T_L3A_UT_103() -> Non
         raise AssertionError("VOD segment observations must be stored as evidence_items")
     if first.support_label != "vod_confirmed":
         raise AssertionError("VOD observation evidence must use canonical support labels")
+    if first.evidence_scope != "uploaded_player_pov_vod":
+        raise AssertionError("uploaded player POV observations must expose player-POV scope")
+    if first.player_visibility != "player_visible":
+        raise AssertionError("uploaded player POV observations must be player-visible")
+    if first.camera_perspective != "uploaded_player_pov_vod":
+        raise AssertionError("camera perspective must match uploaded player POV evidence")
+    if not first.camera_awareness_claims_supported:
+        raise AssertionError("uploaded player POV must support camera-awareness claims")
     assert first.id == second.id
     assert first.riot_match_id == "NA1_424242"
     assert first.user_match_subject_id == "subject-1"
@@ -427,6 +446,18 @@ def test_segment_observation_builds_durable_evidence_item__T_L3A_UT_103() -> Non
     assert first.payload["schema_version"] == "vod-segment-observation-v1"
     assert first.payload["vod_segment_id"] == segment.vod_segment_id
     assert first.payload["segment_key"] == segment.segment_key
+    if first.payload["evidence_scope"] != "uploaded_player_pov_vod":
+        raise AssertionError("VOD observation payload must carry player-POV evidence scope")
+    if first.payload["player_visibility"] != "player_visible":
+        raise AssertionError("VOD observation payload must carry player visibility")
+    if first.payload["camera_perspective"] != "uploaded_player_pov_vod":
+        raise AssertionError("VOD observation payload must carry camera perspective")
+    first_camera_support = first.payload["camera_awareness_claims_supported"]
+    if not isinstance(first_camera_support, bool) or not first_camera_support:
+        raise AssertionError("VOD observation payload must carry camera-awareness support")
+    first_player_pov_available = first.payload["player_pov_available"]
+    if not isinstance(first_player_pov_available, bool) or not first_player_pov_available:
+        raise AssertionError("VOD observation payload must identify player POV availability")
     if first.payload["review_scope"] != "selected_window":
         raise AssertionError("VOD observation evidence must stay in selected_window scope")
     assert first.payload["video_start_ms"] == 25_000
@@ -482,6 +513,86 @@ def test_segment_observation_blocks_active_or_deleted_sources__T_L3A_UT_103() ->
             ),
         )
     assert deleted_error.value.violation.error_code == "source_retrieval_disabled"
+
+
+def test_vod_observations_record_scope_visibility_and_camera_perspective__T_L3A_UT_104() -> None:
+    replay_segment = plan_vod_segments(
+        [segment_input(asset_origin=VodAssetOrigin.REPLAY_WORLD_VOD)],
+        now=NOW,
+    )[0]
+    replay_evidence = build_vod_segment_observation_evidence_item(
+        observation_input(planned=replay_segment),
+    )
+    player_pov_segment = plan_vod_segments(
+        [segment_input(asset_origin=VodAssetOrigin.UPLOADED_PLAYER_POV_VOD)],
+        now=NOW,
+    )[0]
+    player_pov_evidence = build_vod_segment_observation_evidence_item(
+        observation_input(planned=player_pov_segment),
+    )
+
+    if replay_evidence.evidence_scope != "replay_world_vod":
+        raise AssertionError("replay-world VOD must expose replay_world_vod evidence scope")
+    if replay_evidence.player_visibility != "world_visible":
+        raise AssertionError("replay-world VOD must be world-visible evidence")
+    if replay_evidence.camera_perspective != "replay_world_vod":
+        raise AssertionError("replay-world VOD must not claim uploaded player POV perspective")
+    if replay_evidence.camera_awareness_claims_supported:
+        raise AssertionError("replay-world VOD must not support camera-awareness claims")
+    replay_camera_support = replay_evidence.payload["camera_awareness_claims_supported"]
+    if not isinstance(replay_camera_support, bool) or replay_camera_support:
+        raise AssertionError("replay-world payload must block camera-awareness support")
+    replay_player_pov_available = replay_evidence.payload["player_pov_available"]
+    if not isinstance(replay_player_pov_available, bool) or replay_player_pov_available:
+        raise AssertionError("replay-world payload must not claim player POV availability")
+
+    if player_pov_evidence.evidence_scope != "uploaded_player_pov_vod":
+        raise AssertionError("uploaded player POV must expose uploaded_player_pov_vod scope")
+    if player_pov_evidence.player_visibility != "player_visible":
+        raise AssertionError("uploaded player POV must be player-visible evidence")
+    if player_pov_evidence.camera_perspective != "uploaded_player_pov_vod":
+        raise AssertionError("uploaded player POV must expose camera perspective")
+    if not player_pov_evidence.camera_awareness_claims_supported:
+        raise AssertionError("uploaded player POV must support camera-awareness claims")
+    player_pov_camera_support = player_pov_evidence.payload["camera_awareness_claims_supported"]
+    if not isinstance(player_pov_camera_support, bool) or not player_pov_camera_support:
+        raise AssertionError("player POV payload must support camera-awareness claims")
+    player_pov_available = player_pov_evidence.payload["player_pov_available"]
+    if not isinstance(player_pov_available, bool) or not player_pov_available:
+        raise AssertionError("player POV payload must identify player POV availability")
+
+
+def test_replay_world_vod_cannot_support_camera_awareness_claims__T_L3A_UT_104() -> None:
+    replay_segment = plan_vod_segments(
+        [segment_input(asset_origin=VodAssetOrigin.REPLAY_WORLD_VOD)],
+        now=NOW,
+    )[0]
+
+    with pytest.raises(ValueError, match="camera-awareness claims require uploaded player POV"):
+        build_vod_segment_observation_evidence_item(
+            observation_input(
+                planned=replay_segment,
+                camera_awareness_claims_supported=True,
+            ),
+        )
+
+    with pytest.raises(ValueError, match="evidence scope must match"):
+        build_vod_segment_observation_evidence_item(
+            observation_input(
+                planned=replay_segment,
+                evidence_scope="uploaded_player_pov_vod",
+                player_visibility="player_visible",
+                camera_perspective="uploaded_player_pov_vod",
+            ),
+        )
+
+    with pytest.raises(ValueError, match="camera perspective must match"):
+        build_vod_segment_observation_evidence_item(
+            observation_input(
+                planned=replay_segment,
+                camera_perspective="uploaded_player_pov_vod",
+            ),
+        )
 
 
 def test_segment_planning_deduplicates_same_window_before_processing__T_L3A_SEC_027() -> None:

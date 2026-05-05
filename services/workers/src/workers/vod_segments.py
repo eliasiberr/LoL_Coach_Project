@@ -21,6 +21,9 @@ VOD_SEGMENT_OBSERVATION_SCHEMA_VERSION: Final[str] = "vod-segment-observation-v1
 VOD_SEGMENT_OBSERVATION_EVIDENCE_TYPE: Final[str] = "vod_segment_observation"
 
 ReviewScope = Literal["selected_window"]
+VodEvidenceScope = Literal["replay_world_vod", "uploaded_player_pov_vod"]
+PlayerVisibilityScope = Literal["player_visible", "world_visible"]
+CameraPerspective = Literal["replay_world_vod", "uploaded_player_pov_vod"]
 SupportLabel = Literal[
     "vod_confirmed",
     "timeline_supported",
@@ -42,6 +45,9 @@ LEGACY_SUPPORT_LABELS: Final[tuple[str, ...]] = (
     "supported_by_timeline",
     "inferred_from_stats",
 )
+VOD_EVIDENCE_SCOPES: Final[tuple[str, ...]] = ("replay_world_vod", "uploaded_player_pov_vod")
+PLAYER_VISIBILITY_SCOPES: Final[tuple[str, ...]] = ("player_visible", "world_visible")
+CAMERA_PERSPECTIVES: Final[tuple[str, ...]] = ("replay_world_vod", "uploaded_player_pov_vod")
 
 
 class AlignmentSource(StrEnum):
@@ -277,6 +283,14 @@ class SelectedWindowExtractionPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class VodObservationEvidenceContext:
+    evidence_scope: VodEvidenceScope
+    player_visibility: PlayerVisibilityScope
+    camera_perspective: CameraPerspective
+    camera_awareness_claims_supported: bool
+
+
+@dataclass(frozen=True, slots=True)
 class VodSegmentObservationInput:
     tenant_id: str
     user_id: str
@@ -292,6 +306,10 @@ class VodSegmentObservationInput:
     observation_payload_json: Mapping[str, object]
     summary: str
     support_label: str = "vod_confirmed"
+    evidence_scope: VodEvidenceScope | None = None
+    player_visibility: PlayerVisibilityScope | None = None
+    camera_perspective: CameraPerspective | None = None
+    camera_awareness_claims_supported: bool | None = None
     source_deleted_at: str | None = None
 
     def worker_payload(self) -> dict[str, object]:
@@ -318,6 +336,10 @@ class VodSegmentObservationEvidenceItem:
     source_object_id: str
     evidence_type: str
     support_label: str
+    evidence_scope: VodEvidenceScope
+    player_visibility: PlayerVisibilityScope
+    camera_perspective: CameraPerspective
+    camera_awareness_claims_supported: bool
     summary: str
     payload: Mapping[str, object]
     retrieval_allowed: bool
@@ -581,8 +603,11 @@ def build_vod_segment_observation_evidence_item(
     observation_input: VodSegmentObservationInput,
 ) -> VodSegmentObservationEvidenceItem:
     scope = _validated_observation_scope(observation_input)
-    _validate_observation_segment(observation_input)
-    evidence_payload = _vod_observation_evidence_payload(observation_input)
+    evidence_context = _validated_observation_evidence_context(observation_input)
+    evidence_payload = _vod_observation_evidence_payload(
+        observation_input,
+        evidence_context,
+    )
     evidence_item_id = build_vod_observation_evidence_item_id(
         observation_input,
         evidence_payload,
@@ -596,6 +621,10 @@ def build_vod_segment_observation_evidence_item(
         source_object_id=observation_input.source_object_id,
         evidence_type=VOD_SEGMENT_OBSERVATION_EVIDENCE_TYPE,
         support_label=observation_input.support_label,
+        evidence_scope=evidence_context.evidence_scope,
+        player_visibility=evidence_context.player_visibility,
+        camera_perspective=evidence_context.camera_perspective,
+        camera_awareness_claims_supported=evidence_context.camera_awareness_claims_supported,
         summary=observation_input.summary.strip(),
         payload=evidence_payload,
         retrieval_allowed=True,
@@ -733,6 +762,42 @@ def _validate_selected_window_extraction_request(
         raise ValueError("selected-window game bounds must be positive and ordered when present")
 
 
+def _validated_observation_evidence_context(
+    observation_input: VodSegmentObservationInput,
+) -> VodObservationEvidenceContext:
+    _validate_observation_segment(observation_input)
+    evidence_scope = _observation_evidence_scope(observation_input)
+    player_visibility = _observation_player_visibility(observation_input)
+    camera_perspective = _observation_camera_perspective(observation_input)
+    camera_awareness_claims_supported = _observation_camera_awareness_support(
+        observation_input,
+    )
+
+    if evidence_scope not in VOD_EVIDENCE_SCOPES:
+        raise ValueError("VOD observation evidence requires a valid evidence scope")
+    if player_visibility not in PLAYER_VISIBILITY_SCOPES:
+        raise ValueError("VOD observation evidence requires valid player visibility")
+    if camera_perspective not in CAMERA_PERSPECTIVES:
+        raise ValueError("VOD observation evidence requires a valid camera perspective")
+    if camera_perspective != evidence_scope:
+        raise ValueError("VOD observation camera perspective must match evidence scope")
+    if evidence_scope != observation_input.planned_segment.asset_origin.value:
+        raise ValueError("VOD observation evidence scope must match the VOD asset origin")
+    if evidence_scope == "replay_world_vod" and player_visibility != "world_visible":
+        raise ValueError("replay-world VOD observations must be world-visible evidence")
+    if evidence_scope == "uploaded_player_pov_vod" and player_visibility != "player_visible":
+        raise ValueError("uploaded player POV observations must be player-visible evidence")
+    if camera_awareness_claims_supported and evidence_scope != "uploaded_player_pov_vod":
+        raise ValueError("camera-awareness claims require uploaded player POV evidence")
+
+    return VodObservationEvidenceContext(
+        evidence_scope=evidence_scope,
+        player_visibility=player_visibility,
+        camera_perspective=camera_perspective,
+        camera_awareness_claims_supported=camera_awareness_claims_supported,
+    )
+
+
 def _validate_observation_segment(observation_input: VodSegmentObservationInput) -> None:
     segment = observation_input.planned_segment
     if (
@@ -771,8 +836,45 @@ def _validate_observation_segment(observation_input: VodSegmentObservationInput)
         raise ValueError("VOD observation evidence requires a non-empty observation payload")
 
 
+def _observation_evidence_scope(
+    observation_input: VodSegmentObservationInput,
+) -> VodEvidenceScope:
+    if observation_input.evidence_scope is not None:
+        return observation_input.evidence_scope
+    if observation_input.planned_segment.asset_origin == VodAssetOrigin.UPLOADED_PLAYER_POV_VOD:
+        return "uploaded_player_pov_vod"
+    return "replay_world_vod"
+
+
+def _observation_player_visibility(
+    observation_input: VodSegmentObservationInput,
+) -> PlayerVisibilityScope:
+    if observation_input.player_visibility is not None:
+        return observation_input.player_visibility
+    if _observation_evidence_scope(observation_input) == "uploaded_player_pov_vod":
+        return "player_visible"
+    return "world_visible"
+
+
+def _observation_camera_perspective(
+    observation_input: VodSegmentObservationInput,
+) -> CameraPerspective:
+    if observation_input.camera_perspective is not None:
+        return observation_input.camera_perspective
+    return _observation_evidence_scope(observation_input)
+
+
+def _observation_camera_awareness_support(
+    observation_input: VodSegmentObservationInput,
+) -> bool:
+    if observation_input.camera_awareness_claims_supported is not None:
+        return observation_input.camera_awareness_claims_supported
+    return _observation_evidence_scope(observation_input) == "uploaded_player_pov_vod"
+
+
 def _vod_observation_evidence_payload(
     observation_input: VodSegmentObservationInput,
+    evidence_context: VodObservationEvidenceContext,
 ) -> dict[str, object]:
     segment = observation_input.planned_segment
     return {
@@ -782,6 +884,11 @@ def _vod_observation_evidence_payload(
         "vod_segment_id": segment.vod_segment_id,
         "segment_key": segment.segment_key,
         "asset_origin": segment.asset_origin.value,
+        "evidence_scope": evidence_context.evidence_scope,
+        "player_visibility": evidence_context.player_visibility,
+        "camera_perspective": evidence_context.camera_perspective,
+        "camera_awareness_claims_supported": evidence_context.camera_awareness_claims_supported,
+        "player_pov_available": evidence_context.evidence_scope == "uploaded_player_pov_vod",
         "review_window_id": segment.review_window_id,
         "review_scope": segment.review_scope,
         "video_start_ms": segment.video_start_ms,
