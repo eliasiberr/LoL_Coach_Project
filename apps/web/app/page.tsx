@@ -77,6 +77,31 @@ export default function Home() {
   };
   const evidenceItems = [
     {
+      label: "vod_confirmed",
+      description:
+        "The selected-window VOD clip supports the visible reset timing and dragon setup sequence for this reviewed moment.",
+      clipTimestamp: "18:20-19:05",
+      alignmentCopy:
+        "Video 00:00:04-00:00:49 maps to game time 18:20-19:05 with strong selected-window alignment.",
+      limitationCopy:
+        "Replay-world VOD can support visible world state and actions, but camera awareness and screen attention still require uploaded player-POV evidence.",
+      visibility: "private" as const,
+      privacyControls: [
+        {
+          label: "Private by default",
+          status: "active" as const,
+          description:
+            "Clip evidence stays scoped to this reviewed moment and is not public."
+        },
+        {
+          label: "Delete reviewed source",
+          status: "available" as const,
+          description:
+            "Disables clip retrieval, citations, signed URLs, and model context before cleanup finishes."
+        }
+      ]
+    },
+    {
       label: "timeline_supported",
       description: "Recall, death, objective, and lane event timing support this Coach Card."
     },

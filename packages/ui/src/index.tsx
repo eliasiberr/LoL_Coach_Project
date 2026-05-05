@@ -84,6 +84,15 @@ export function LayerZeroPanel({
 export type EvidenceListItem = {
   label: string;
   description: ReactNode;
+  clipTimestamp?: string;
+  alignmentCopy?: ReactNode;
+  limitationCopy?: ReactNode;
+  privacyControls?: readonly {
+    label: string;
+    status: "active" | "available" | "disabled";
+    description: ReactNode;
+  }[];
+  visibility?: "private" | "shared_redacted" | "shared_unredacted";
 };
 
 export type MatchDetailDrawerFact = {
@@ -133,9 +142,40 @@ export function EvidenceList({
   return (
     <ul className={className} data-ui="evidence-drawer">
       {items.map((item) => (
-        <li key={item.label}>
+        <li
+          data-clip-timestamp={item.clipTimestamp}
+          data-support-label={item.label}
+          data-ui="evidence-drawer-item"
+          data-visibility={item.visibility ?? "private"}
+          key={item.label}
+        >
           <span className="label">{item.label}</span>
           <span>{item.description}</span>
+          {item.clipTimestamp ? (
+            <span className="evidence-detail" data-ui="evidence-clip-timestamp">
+              Clip timestamp: {item.clipTimestamp}
+            </span>
+          ) : null}
+          {item.alignmentCopy ? (
+            <span className="evidence-detail" data-ui="evidence-alignment-copy">
+              {item.alignmentCopy}
+            </span>
+          ) : null}
+          {item.limitationCopy ? (
+            <span className="evidence-detail" data-ui="evidence-limitation-copy">
+              {item.limitationCopy}
+            </span>
+          ) : null}
+          {item.privacyControls ? (
+            <ul className="evidence-privacy-controls" data-ui="evidence-private-controls">
+              {item.privacyControls.map((control) => (
+                <li data-status={control.status} key={control.label}>
+                  <strong>{control.label}</strong>
+                  <span>{control.description}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </li>
       ))}
     </ul>

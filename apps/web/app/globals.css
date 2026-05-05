@@ -444,9 +444,46 @@ select {
 
 .evidence-list li {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 10px;
   align-items: flex-start;
+}
+
+.evidence-detail,
+.evidence-privacy-controls {
+  grid-column: 2;
+}
+
+.evidence-detail {
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.evidence-privacy-controls {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evidence-privacy-controls li {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.35fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8faf9;
+}
+
+.evidence-privacy-controls strong {
+  color: var(--accent-strong);
+}
+
+.evidence-privacy-controls span {
+  color: var(--muted);
+  line-height: 1.45;
 }
 
 .label {

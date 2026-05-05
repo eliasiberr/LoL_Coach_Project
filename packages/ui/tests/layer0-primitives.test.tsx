@@ -85,6 +85,39 @@ describe("T-L0-SEC-044 layer 0 UI primitives", () => {
     expect(serialized).not.toMatch(forbiddenSecretNames);
   });
 
+  it("renders selected-window VOD evidence metadata as private by default", () => {
+    const serialized = serializeElement(
+      EvidenceList({
+        items: [
+          {
+            label: "vod_confirmed",
+            description: "Visible selected-window clip evidence.",
+            clipTimestamp: "18:20-19:05",
+            alignmentCopy: "Video 00:00:04-00:00:49 maps to game time 18:20-19:05.",
+            limitationCopy: "Camera awareness requires uploaded player-POV evidence.",
+            visibility: "private",
+            privacyControls: [
+              {
+                label: "Private by default",
+                status: "active",
+                description: "Clip evidence stays scoped to this reviewed moment."
+              }
+            ]
+          }
+        ]
+      })
+    );
+
+    expect(serialized).toContain("evidence-clip-timestamp");
+    expect(serialized).toContain("evidence-alignment-copy");
+    expect(serialized).toContain("evidence-limitation-copy");
+    expect(serialized).toContain("evidence-private-controls");
+    expect(serialized).toContain("18:20-19:05");
+    expect(serialized).toContain("private");
+    expect(serialized).not.toMatch(forbiddenFutureSurfaces);
+    expect(serialized).not.toMatch(forbiddenSecretNames);
+  });
+
   it("renders privacy controls and Riot boilerplate without future-layer affordances", () => {
     const privacyControls = serializeElement(
       PrivacyControlList({

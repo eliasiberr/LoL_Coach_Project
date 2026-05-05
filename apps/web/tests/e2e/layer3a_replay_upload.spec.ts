@@ -149,3 +149,40 @@ test("T-L3A-UX-042 review-window selection stays to one tiny candidate-set windo
     page.locator('[data-ui="fallback-video-upload"] input[name="review_window_id"]')
   ).toHaveAttribute("value", "review-window-dragon-setup");
 });
+
+test("T-L3A-UX-043 evidence drawer shows clip timestamp support limits and private controls", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const drawer = page.locator('[data-ui="evidence-drawer"]');
+  const vodEvidence = drawer.locator(
+    '[data-ui="evidence-drawer-item"][data-support-label="vod_confirmed"]'
+  );
+  const privateControls = vodEvidence.locator('[data-ui="evidence-private-controls"]');
+
+  await expect(drawer).toBeVisible();
+  await expect(vodEvidence).toHaveAttribute("data-clip-timestamp", "18:20-19:05");
+  await expect(vodEvidence).toHaveAttribute("data-visibility", "private");
+  await expect(vodEvidence.locator('[data-ui="evidence-clip-timestamp"]')).toContainText(
+    "18:20-19:05"
+  );
+  await expect(vodEvidence.locator('[data-ui="evidence-alignment-copy"]')).toContainText(
+    "Video 00:00:04-00:00:49 maps to game time 18:20-19:05"
+  );
+  await expect(vodEvidence.locator('[data-ui="evidence-limitation-copy"]')).toContainText(
+    "camera awareness and screen attention still require uploaded player-POV evidence"
+  );
+  await expect(privateControls).toContainText("Private by default");
+  await expect(privateControls).toContainText("Delete reviewed source");
+  await expect(privateControls).toContainText(
+    "Disables clip retrieval, citations, signed URLs, and model context"
+  );
+  await expect(privateControls.locator('[data-status="active"]')).toContainText(
+    "Private by default"
+  );
+
+  for (const copy of forbiddenFutureCopy) {
+    await expect(page.getByText(copy)).toHaveCount(0);
+  }
+});
