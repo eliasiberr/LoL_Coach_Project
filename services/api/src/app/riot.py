@@ -961,6 +961,23 @@ class TimelineCoachCardSynthesisResult:
 
 
 @dataclass(frozen=True, slots=True)
+class VodConfirmedCanonicalFindingWriteResult:
+    status: str
+    coaching_findings: tuple[CoachingFindingRow, ...]
+    coaching_claims: tuple[CoachingClaimRow, ...]
+    claim_evidence_refs: tuple[ClaimEvidenceRefRow, ...]
+    post_game_only: bool = True
+    model_synthesis_started: bool = False
+    report_generation_started: bool = False
+    memory_written: bool = False
+    chat_enabled: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class BasicStatTimelineAnalysisSignal:
     id: str
     tenant_id: str
@@ -3671,6 +3688,110 @@ def synthesize_timeline_coach_card_report(
     )
 
 
+def write_vod_confirmed_claims_under_canonical_finding(
+    *,
+    tenant_id: str,
+    user_id: str,
+    claims: tuple[TimelineCandidateClaim, ...],
+) -> VodConfirmedCanonicalFindingWriteResult:
+    if not claims:
+        raise RiotApiError("vod_confirmed canonical finding requires at least one claim")
+    primary_claim = next(
+        (claim for claim in claims if claim.claim_role == "primary_improvement"),
+        None,
+    )
+    positive_claim = next(
+        (claim for claim in claims if claim.claim_role == "positive_behavior"),
+        None,
+    )
+    if primary_claim is None or positive_claim is None:
+        raise RiotApiError(
+            "vod_confirmed canonical finding requires primary and positive claims",
+            status_code=422,
+        )
+    _assert_vod_confirmed_claim_rows_scope(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        claims=claims,
+    )
+
+    finding_id = normalized_row_id(
+        "vod-confirmed-coaching-finding",
+        primary_claim.user_match_subject_id,
+        primary_claim.review_window_id,
+        tuple(claim.id for claim in claims),
+    )
+    coaching_claims: list[CoachingClaimRow] = []
+    claim_evidence_refs: list[ClaimEvidenceRefRow] = []
+    for claim in sorted(claims, key=lambda claim: claim.claim_order):
+        claim_row_id = normalized_row_id("vod-confirmed-coaching-claim", finding_id, claim.id)
+        evidence_ref_rows = tuple(
+            _claim_evidence_ref_row(
+                finding_id=finding_id,
+                claim_id=claim_row_id,
+                evidence_ref=evidence_ref,
+            )
+            for evidence_ref in claim.evidence_refs
+        )
+        claim_evidence_refs.extend(evidence_ref_rows)
+        coaching_claims.append(
+            CoachingClaimRow(
+                id=claim_row_id,
+                tenant_id=claim.tenant_id,
+                user_id=claim.user_id,
+                finding_id=finding_id,
+                source_candidate_claim_id=claim.id,
+                riot_match_id=claim.riot_match_id,
+                user_match_subject_id=claim.user_match_subject_id,
+                review_window_id=claim.review_window_id,
+                claim_role=claim.claim_role,
+                claim_type=claim.claim_type,
+                claim_text=claim.claim_text,
+                support_label=claim.support_label,
+                confidence=claim.confidence,
+                confidence_reason=claim.confidence_reason,
+                known=claim.known,
+                inferred=claim.inferred,
+                unknown=claim.unknown,
+                evidence_ref_ids=tuple(ref.id for ref in evidence_ref_rows),
+                data_limitations=claim.data_limitations,
+            )
+        )
+
+    primary_claim_row = next(
+        claim for claim in coaching_claims if claim.claim_role == "primary_improvement"
+    )
+    positive_claim_row = next(
+        claim for claim in coaching_claims if claim.claim_role == "positive_behavior"
+    )
+    finding = CoachingFindingRow(
+        id=finding_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        riot_match_id=primary_claim.riot_match_id,
+        user_match_subject_id=primary_claim.user_match_subject_id,
+        review_window_id=primary_claim.review_window_id,
+        finding_type="vod_confirmed_coach_card",
+        title="VOD-confirmed Reviewed Moment",
+        summary=primary_claim.claim_text,
+        primary_claim_id=primary_claim_row.id,
+        positive_claim_id=positive_claim_row.id,
+        claim_ids=tuple(claim.id for claim in coaching_claims),
+        claim_evidence_ref_ids=tuple(ref.id for ref in claim_evidence_refs),
+        support_label="vod_confirmed",
+        confidence=min(claim.confidence for claim in claims),
+        known=tuple(item for claim in claims for item in claim.known),
+        inferred=tuple(item for claim in claims for item in claim.inferred),
+        unknown=tuple(dict.fromkeys(item for claim in claims for item in claim.unknown)),
+    )
+    return VodConfirmedCanonicalFindingWriteResult(
+        status="vod_confirmed_claims_written",
+        coaching_findings=(finding,),
+        coaching_claims=tuple(coaching_claims),
+        claim_evidence_refs=tuple(claim_evidence_refs),
+    )
+
+
 def validate_timeline_candidate_claims(
     *,
     tenant_id: str,
@@ -4136,6 +4257,55 @@ def _claim_evidence_ref_row(
         retrieval_allowed=evidence_ref.retrieval_allowed,
         source_deleted_at=evidence_ref.source_deleted_at,
     )
+
+
+def _assert_vod_confirmed_claim_rows_scope(
+    *,
+    tenant_id: str,
+    user_id: str,
+    claims: tuple[TimelineCandidateClaim, ...],
+) -> None:
+    allowed_vod_scopes = {"replay_world_vod", "uploaded_player_pov_vod"}
+    expected_match_id = claims[0].riot_match_id
+    expected_subject_id = claims[0].user_match_subject_id
+    expected_review_window_id = claims[0].review_window_id
+    for claim in claims:
+        if claim.tenant_id != tenant_id or claim.user_id != user_id:
+            raise RiotApiError("vod_confirmed claim crossed tenant scope", status_code=403)
+        if claim.riot_match_id != expected_match_id:
+            raise RiotApiError("vod_confirmed claims must stay on one match", status_code=422)
+        if claim.user_match_subject_id != expected_subject_id:
+            raise RiotApiError("vod_confirmed claims must stay on one subject", status_code=422)
+        if claim.review_window_id != expected_review_window_id:
+            raise RiotApiError(
+                "vod_confirmed claims must stay on one review window", status_code=422
+            )
+        if claim.support_label != "vod_confirmed":
+            raise RiotApiError(
+                "VOD canonical claim rows require vod_confirmed support", status_code=422
+            )
+        if not claim.evidence_refs:
+            raise RiotApiError("vod_confirmed claims require primary VOD evidence", status_code=422)
+        if claim.source_deleted_at is not None:
+            raise RiotApiError("deleted sources cannot write vod_confirmed claims", status_code=409)
+        for evidence_ref in claim.evidence_refs:
+            if evidence_ref.tenant_id != tenant_id or evidence_ref.user_id != user_id:
+                raise RiotApiError("vod_confirmed evidence crossed tenant scope", status_code=403)
+            if evidence_ref.support_label != "vod_confirmed":
+                raise RiotApiError(
+                    "VOD canonical claim evidence requires vod_confirmed support",
+                    status_code=422,
+                )
+            if evidence_ref.evidence_scope not in allowed_vod_scopes:
+                raise RiotApiError(
+                    "vod_confirmed claim evidence must come from VOD evidence scope",
+                    status_code=422,
+                )
+            if not evidence_ref.retrieval_allowed or evidence_ref.source_deleted_at is not None:
+                raise RiotApiError(
+                    "deleted or retrieval-disabled VOD evidence cannot write claims",
+                    status_code=409,
+                )
 
 
 def _timeline_review_window_for_claim(
