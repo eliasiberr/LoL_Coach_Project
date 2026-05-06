@@ -104,6 +104,11 @@ StripeBillingEventType = Literal[
     "subscription_cancelled",
     "payment_failed",
 ]
+Layer5UpgradePromptTrigger = Literal[
+    "missing_evidence",
+    "habit_continuity",
+    "controlled_followup",
+]
 
 PLAN_KEYS: frozenset[str] = frozenset(
     {"free_coach_memo", "core_habit_coach", "private_beta_review_units"}
@@ -178,6 +183,9 @@ STRIPE_BILLING_EVENT_TYPES: frozenset[str] = frozenset(
         "subscription_cancelled",
         "payment_failed",
     }
+)
+LAYER_5_UPGRADE_PROMPT_TRIGGERS: frozenset[str] = frozenset(
+    {"missing_evidence", "habit_continuity", "controlled_followup"}
 )
 NON_PAYWALLED_PRIVACY_RIGHTS: frozenset[str] = frozenset(
     {
@@ -917,6 +925,69 @@ class Layer5BillingDisclosure:
 
 
 @dataclass(frozen=True, slots=True)
+class Layer5UpgradePrompt:
+    prompt_key: str
+    trigger: Layer5UpgradePromptTrigger
+    target_plan: Layer5PlanKey
+    copy_text: str
+    placement_state: str = "after_useful_coach_card_and_habit"
+    requires_completed_coach_card: bool = True
+    requires_primary_habit: bool = True
+    requires_positive_behavior: bool = True
+    reviewed_moment_scope_only: bool = True
+    privacy_rights_paywalled: bool = False
+    full_game_vod_promised: bool = False
+    native_capture_promised: bool = False
+    broad_dashboard_promised: bool = False
+    open_coach_chat_promised: bool = False
+    live_coaching_promised: bool = False
+
+    def __post_init__(self) -> None:
+        _require_non_empty("prompt_key", self.prompt_key)
+        _require_non_empty("copy_text", self.copy_text)
+        _require_allowed("trigger", self.trigger, LAYER_5_UPGRADE_PROMPT_TRIGGERS)
+        _require_allowed("target_plan", self.target_plan, LAYER_5_PLAN_KEYS)
+        if self.target_plan == "free_coach_memo":
+            raise ValueError("upgrade prompts cannot target the already-available free tier")
+        if self.placement_state != "after_useful_coach_card_and_habit":
+            raise ValueError("L5 prompts must appear after the Coach Card and habit are useful")
+        if (
+            not self.requires_completed_coach_card
+            or not self.requires_primary_habit
+            or not self.requires_positive_behavior
+        ):
+            raise ValueError("upgrade prompts require a completed card, habit, and positive")
+        if not self.reviewed_moment_scope_only:
+            raise ValueError("upgrade prompts must stay scoped to the reviewed moment loop")
+        if self.privacy_rights_paywalled:
+            raise ValueError("privacy rights cannot be paywalled")
+        if (
+            self.full_game_vod_promised
+            or self.native_capture_promised
+            or self.broad_dashboard_promised
+            or self.open_coach_chat_promised
+            or self.live_coaching_promised
+        ):
+            raise ValueError("L5 prompts cannot promise future-layer or live-coaching surfaces")
+        if self.trigger == "missing_evidence" and self.target_plan not in {
+            "vod_review_pass",
+            "pro_review_credits",
+        }:
+            raise ValueError("missing-evidence prompts target selected-moment VOD credits")
+        if self.trigger == "habit_continuity" and self.target_plan not in {
+            "core_habit_coach",
+            "pro_review_credits",
+        }:
+            raise ValueError("habit-continuity prompts target habit-memory plans")
+        if self.trigger == "controlled_followup" and self.target_plan not in {
+            "core_habit_coach",
+            "pro_review_credits",
+        }:
+            raise ValueError("controlled-followup prompts target reviewed-evidence plans")
+        _reject_layer_5_forbidden_copy(self.copy_text)
+
+
+@dataclass(frozen=True, slots=True)
 class Layer5CoherenceGate:
     native_capture_enabled: bool = False
     full_game_vod_enabled: bool = False
@@ -1250,9 +1321,47 @@ def layer_5_billing_disclosure(plan_key: Layer5PlanKey) -> Layer5BillingDisclosu
         vod_consent_required=True,
         chat_consent_required=True,
         copy_text=(
+            "Free Coach Memo remains available. Paid plans disclose price, monthly renewal, "
+            "tier limits, selected-moment VOD credits, cancellation, and refund or credit "
+            "restoration terms before checkout. Privacy controls, deletion, export, unlinking, "
+            "share-link revocation, and billing cancellation stay available to every tier. "
             "VOD review uses credits because video analysis is processed per selected-moment "
             "review. Failed technical jobs, failed quality gates, no-usable-review outcomes, "
-            "and declined partial results restore the credit."
+            "and declined partial results restore the credit. Riot Games does not endorse this "
+            "service, and VOD or chat use requires explicit consent."
+        ),
+    )
+
+
+def layer_5_upgrade_prompts() -> tuple[Layer5UpgradePrompt, ...]:
+    return (
+        Layer5UpgradePrompt(
+            prompt_key="add_selected_moment_evidence",
+            trigger="missing_evidence",
+            target_plan="vod_review_pass",
+            copy_text=(
+                "After this useful Coach Card and habit, add one selected-moment VOD credit "
+                "when the remaining question is visible wave, spacing, or target-selection "
+                "evidence."
+            ),
+        ),
+        Layer5UpgradePrompt(
+            prompt_key="continue_current_habit",
+            trigger="habit_continuity",
+            target_plan="core_habit_coach",
+            copy_text=(
+                "After this useful Coach Card and habit, continue tracking the same current "
+                "habit across the next reviewed ranked games."
+            ),
+        ),
+        Layer5UpgradePrompt(
+            prompt_key="save_reviewed_evidence_followup",
+            trigger="controlled_followup",
+            target_plan="core_habit_coach",
+            copy_text=(
+                "After this useful Coach Card and habit, save interest in a later "
+                "reviewed-evidence follow-up about this exact moment."
+            ),
         ),
     )
 
@@ -1321,6 +1430,13 @@ def _reject_layer_3_5_forbidden_copy(copy: str) -> None:
 
 def _reject_layer_5_forbidden_copy(copy: str) -> None:
     normalized_copy = copy.casefold()
-    for forbidden_phrase in ("unlimited vod", "full-game", "native capture", "open coach chat"):
+    for forbidden_phrase in (
+        "unlimited vod",
+        "full-game",
+        "native capture",
+        "open coach chat",
+        "live coaching",
+        "broad dashboard",
+    ):
         if forbidden_phrase in normalized_copy:
             raise ValueError(f"Layer 5 copy cannot include {forbidden_phrase!r}")

@@ -15,6 +15,7 @@ from app.entitlements import (
     Layer5ReportCap,
     Layer5ReviewCreditLedgerEntry,
     Layer5StripeBillingContract,
+    Layer5UpgradePrompt,
     create_layer_5_credit_ledger_entry,
     create_layer_5_usage_meter_event,
     layer_5_billing_disclosure,
@@ -23,6 +24,7 @@ from app.entitlements import (
     layer_5_report_caps,
     layer_5_selected_moment_credit_scope,
     layer_5_stripe_contract,
+    layer_5_upgrade_prompts,
 )
 
 MIGRATION_DIR = Path(__file__).parents[2] / "alembic" / "versions"
@@ -427,10 +429,22 @@ class TestLayer5BillingCredits(unittest.TestCase):
 
         self.assertTrue(disclosure.price_disclosed)
         self.assertTrue(disclosure.renewal_disclosed)
+        self.assertTrue(disclosure.tier_limits_disclosed)
+        self.assertTrue(disclosure.vod_credit_policy_disclosed)
+        self.assertTrue(disclosure.cancellation_disclosed)
         self.assertTrue(disclosure.refund_policy_disclosed)
+        self.assertTrue(disclosure.free_tier_available)
         self.assertTrue(disclosure.riot_disclaimer_visible)
         self.assertTrue(disclosure.vod_consent_required)
         self.assertTrue(disclosure.chat_consent_required)
+        self.assertIn("price", disclosure.copy_text.casefold())
+        self.assertIn("monthly renewal", disclosure.copy_text.casefold())
+        self.assertIn("tier limits", disclosure.copy_text.casefold())
+        self.assertIn("selected-moment VOD credits", disclosure.copy_text)
+        self.assertIn("cancellation", disclosure.copy_text.casefold())
+        self.assertIn("refund", disclosure.copy_text.casefold())
+        self.assertIn("Free Coach Memo", disclosure.copy_text)
+        self.assertIn("Privacy controls", disclosure.copy_text)
         self.assertIn("billing_cancellation", disclosure.privacy_rights_available_to_all_tiers)
         self.assertIn("restore the credit", disclosure.copy_text)
 
@@ -450,6 +464,68 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 vod_consent_required=True,
                 chat_consent_required=True,
                 copy_text="selected-moment credit terms",
+            )
+
+    def test_upgrade_prompts_follow_useful_card_habit_and_current_l5_triggers(self) -> None:
+        prompts = {prompt.trigger: prompt for prompt in layer_5_upgrade_prompts()}
+
+        self.assertEqual(
+            {"missing_evidence", "habit_continuity", "controlled_followup"},
+            set(prompts),
+        )
+        self.assertEqual("vod_review_pass", prompts["missing_evidence"].target_plan)
+        self.assertEqual("core_habit_coach", prompts["habit_continuity"].target_plan)
+        self.assertEqual("core_habit_coach", prompts["controlled_followup"].target_plan)
+
+        for prompt in prompts.values():
+            self.assertEqual(
+                "after_useful_coach_card_and_habit",
+                prompt.placement_state,
+            )
+            self.assertTrue(prompt.requires_completed_coach_card)
+            self.assertTrue(prompt.requires_primary_habit)
+            self.assertTrue(prompt.requires_positive_behavior)
+            self.assertTrue(prompt.reviewed_moment_scope_only)
+            self.assertFalse(prompt.privacy_rights_paywalled)
+            self.assertFalse(prompt.full_game_vod_promised)
+            self.assertFalse(prompt.native_capture_promised)
+            self.assertFalse(prompt.broad_dashboard_promised)
+            self.assertFalse(prompt.open_coach_chat_promised)
+            self.assertFalse(prompt.live_coaching_promised)
+
+        with self.assertRaises(ValueError):
+            Layer5UpgradePrompt(
+                prompt_key="too_early",
+                trigger="habit_continuity",
+                target_plan="core_habit_coach",
+                copy_text="Continue this habit before the reviewed moment is complete.",
+                placement_state="before_coach_card",
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5UpgradePrompt(
+                prompt_key="wrong_scope",
+                trigger="missing_evidence",
+                target_plan="core_habit_coach",
+                copy_text="Use Core for selected-moment evidence.",
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5UpgradePrompt(
+                prompt_key="future_surface",
+                trigger="missing_evidence",
+                target_plan="vod_review_pass",
+                copy_text="Unlock a full-game VOD review.",
+                full_game_vod_promised=True,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5UpgradePrompt(
+                prompt_key="paywalled_privacy",
+                trigger="habit_continuity",
+                target_plan="core_habit_coach",
+                copy_text="Pay to access deletion controls.",
+                privacy_rights_paywalled=True,
             )
 
     def test_l5_coherence_gate_blocks_future_surfaces(self) -> None:
