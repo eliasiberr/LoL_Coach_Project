@@ -16,6 +16,7 @@ from app.entitlements import (
     Layer5ReviewCreditLedgerEntry,
     Layer5StripeBillingContract,
     create_layer_5_credit_ledger_entry,
+    create_layer_5_usage_meter_event,
     layer_5_billing_disclosure,
     layer_5_coherence_gate,
     layer_5_plan_limits,
@@ -260,6 +261,84 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 partial_result_accepted=False,
             )
 
+    def test_usage_metering_is_tenant_scoped_post_game_and_current_scope_only(self) -> None:
+        timeline_usage = create_layer_5_usage_meter_event(
+            id="usage-1",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            plan_key="free_coach_memo",
+            event_type="timeline_report_metered",
+            review_scope="timeline_coach_card",
+            quantity=1,
+            idempotency_key="tenant-1:user-1:report-1",
+            related_report_id="report-1",
+            metadata={"source_session_id": "source-1"},
+        )
+
+        self.assertEqual("tenant-1", timeline_usage.tenant_id)
+        self.assertEqual("user-1", timeline_usage.user_id)
+        self.assertEqual("timeline_coach_card", timeline_usage.review_scope)
+        self.assertTrue(timeline_usage.post_game_only)
+        self.assertFalse(timeline_usage.active_match_session)
+        self.assertTrue(timeline_usage.server_side_only)
+        self.assertTrue(timeline_usage.raw_provider_payload_redacted)
+        self.assertFalse(timeline_usage.service_role_key_exposed)
+        self.assertEqual("source-1", timeline_usage.metadata_json["source_session_id"])
+
+        selected_moment_usage = create_layer_5_usage_meter_event(
+            id="usage-2",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            plan_key="pro_review_credits",
+            event_type="selected_moment_vod_metered",
+            review_scope="selected_moment_vod",
+            quantity=1,
+            idempotency_key="tenant-1:user-1:vod-job-1",
+            related_report_id="report-2",
+            related_vod_analysis_job_id="vod-job-1",
+        )
+
+        self.assertEqual("selected_moment_vod", selected_moment_usage.review_scope)
+
+        with self.assertRaises(ValueError):
+            type(timeline_usage)(
+                id="usage-3",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                plan_key="free_coach_memo",
+                event_type="timeline_report_metered",
+                review_scope="timeline_coach_card",
+                quantity=1,
+                idempotency_key="active",
+                active_match_session=True,
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_usage_meter_event(
+                id="usage-4",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                plan_key="core_habit_coach",
+                event_type="selected_moment_vod_metered",
+                review_scope="selected_moment_vod",
+                quantity=1,
+                idempotency_key="wrong-plan",
+                related_report_id="report-3",
+                related_vod_analysis_job_id="vod-job-2",
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_usage_meter_event(
+                id="usage-5",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                plan_key="pro_review_credits",
+                event_type="selected_moment_vod_metered",
+                review_scope="selected_moment_vod",
+                quantity=1,
+                idempotency_key="missing-links",
+            )
+
     def test_stripe_contracts_are_server_side_redacted_and_not_for_free_plan(self) -> None:
         contract = layer_5_stripe_contract(
             plan_key="pro_review_credits",
@@ -271,8 +350,13 @@ class TestLayer5BillingCredits(unittest.TestCase):
         )
 
         self.assertTrue(contract.webhook_payload_redacted)
+        self.assertTrue(contract.webhook_signature_verified)
         self.assertTrue(contract.server_side_only)
         self.assertFalse(contract.service_role_key_exposed)
+        self.assertFalse(contract.client_secret_exposed)
+        self.assertFalse(contract.raw_provider_payload_persisted)
+        self.assertTrue(contract.usage_metering_enabled)
+        self.assertFalse(contract.publishes_future_surfaces)
 
         with self.assertRaises(ValueError):
             layer_5_stripe_contract(
@@ -292,6 +376,50 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 price_lookup_key="core_monthly",
                 event_type="subscription_started",
                 webhook_payload_redacted=False,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5StripeBillingContract(
+                plan_key="pro_review_credits",
+                stripe_customer_reference="cus_test",
+                stripe_subscription_reference="sub_test",
+                idempotency_key="idem",
+                price_lookup_key="pro_monthly",
+                event_type="subscription_started",
+                webhook_signature_verified=False,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5StripeBillingContract(
+                plan_key="pro_review_credits",
+                stripe_customer_reference="cus_test",
+                stripe_subscription_reference="sub_test",
+                idempotency_key="idem",
+                price_lookup_key="pro_monthly",
+                event_type="subscription_started",
+                client_secret_exposed=True,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5StripeBillingContract(
+                plan_key="pro_review_credits",
+                stripe_customer_reference="cus_test",
+                stripe_subscription_reference="sub_test",
+                idempotency_key="idem",
+                price_lookup_key="pro_monthly",
+                event_type="subscription_started",
+                usage_metering_enabled=False,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5StripeBillingContract(
+                plan_key="pro_review_credits",
+                stripe_customer_reference="cus_test",
+                stripe_subscription_reference="sub_test",
+                idempotency_key="idem",
+                price_lookup_key="pro_monthly",
+                event_type="subscription_started",
+                publishes_future_surfaces=True,
             )
 
     def test_billing_disclosures_include_riot_privacy_consent_and_refund_terms(self) -> None:

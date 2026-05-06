@@ -72,6 +72,12 @@ UsageEventType = Literal[
     "provisional_review_unit_released",
 ]
 ReviewScope = Literal["timeline_coach_card", "current_habit", "selected_moment_vod"]
+Layer5UsageMeterEventType = Literal[
+    "timeline_report_metered",
+    "current_habit_metered",
+    "selected_moment_vod_metered",
+    "stripe_subscription_metered",
+]
 ReviewCreditEventType = Literal[
     "credit_granted",
     "credit_held",
@@ -128,6 +134,14 @@ FUTURE_PAID_USAGE_EVENT_TYPES: frozenset[str] = frozenset(
 )
 REVIEW_SCOPES: frozenset[str] = frozenset(
     {"timeline_coach_card", "current_habit", "selected_moment_vod"}
+)
+LAYER_5_USAGE_METER_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "timeline_report_metered",
+        "current_habit_metered",
+        "selected_moment_vod_metered",
+        "stripe_subscription_metered",
+    }
 )
 VOD_CREDIT_SCOPES: frozenset[str] = frozenset({"selected_moment_vod"})
 FUTURE_REVIEW_SCOPES: frozenset[str] = frozenset(
@@ -707,6 +721,82 @@ class Layer5ReviewCreditLedgerEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class Layer5UsageMeterEvent:
+    id: str
+    tenant_id: str
+    user_id: str
+    plan_key: Layer5PlanKey
+    event_type: Layer5UsageMeterEventType
+    review_scope: ReviewScope
+    quantity: int
+    idempotency_key: str
+    related_report_id: str | None = None
+    related_vod_analysis_job_id: str | None = None
+    related_replay_render_job_id: str | None = None
+    stripe_customer_reference: str | None = None
+    post_game_only: bool = True
+    active_match_session: bool = False
+    server_side_only: bool = True
+    raw_provider_payload_redacted: bool = True
+    service_role_key_exposed: bool = False
+    metadata: MappingProxyType[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        _require_non_empty("id", self.id)
+        _require_non_empty("tenant_id", self.tenant_id)
+        _require_non_empty("user_id", self.user_id)
+        _require_allowed("plan_key", self.plan_key, LAYER_5_PLAN_KEYS)
+        _require_allowed("event_type", self.event_type, LAYER_5_USAGE_METER_EVENT_TYPES)
+        _require_allowed("review_scope", self.review_scope, REVIEW_SCOPES)
+        _require_non_empty("idempotency_key", self.idempotency_key)
+        if self.quantity <= 0:
+            raise ValueError("metered usage quantity must be positive")
+        if not self.post_game_only or self.active_match_session:
+            raise ValueError("L5 usage metering is post-game only")
+        if (
+            not self.server_side_only
+            or not self.raw_provider_payload_redacted
+            or self.service_role_key_exposed
+        ):
+            raise ValueError("usage metering secrets and raw provider payloads stay server-side")
+        if self.related_report_id is not None:
+            _require_non_empty("related_report_id", self.related_report_id)
+        if self.related_vod_analysis_job_id is not None:
+            _require_non_empty("related_vod_analysis_job_id", self.related_vod_analysis_job_id)
+        if self.related_replay_render_job_id is not None:
+            _require_non_empty("related_replay_render_job_id", self.related_replay_render_job_id)
+
+        if self.event_type == "timeline_report_metered":
+            if self.review_scope != "timeline_coach_card":
+                raise ValueError("timeline report usage must meter timeline Coach Card scope")
+            if self.related_vod_analysis_job_id or self.related_replay_render_job_id:
+                raise ValueError("timeline report usage cannot attach VOD or replay jobs")
+        if self.event_type == "current_habit_metered" and self.review_scope != "current_habit":
+            raise ValueError("Current Habit usage must meter current_habit scope")
+        if self.event_type == "selected_moment_vod_metered":
+            if self.plan_key not in {"vod_review_pass", "pro_review_credits"}:
+                raise ValueError("selected-moment VOD usage requires a VOD or Pro plan")
+            if self.review_scope != "selected_moment_vod":
+                raise ValueError("selected-moment VOD usage cannot meter future scopes")
+            if self.related_report_id is None or (
+                self.related_vod_analysis_job_id is None
+                and self.related_replay_render_job_id is None
+            ):
+                raise ValueError("selected-moment VOD usage needs report and render/analysis links")
+        if self.event_type == "stripe_subscription_metered":
+            if self.plan_key == "free_coach_memo":
+                raise ValueError("Free Coach Memo has no Stripe subscription metering")
+            if self.stripe_customer_reference is None:
+                raise ValueError("Stripe subscription metering requires a customer reference")
+            _require_non_empty("stripe_customer_reference", self.stripe_customer_reference)
+
+    @property
+    def metadata_json(self) -> MappingProxyType[str, Any]:
+        return self.metadata
+
+
+@dataclass(frozen=True, slots=True)
 class Layer5StripeBillingContract:
     plan_key: Layer5PlanKey
     stripe_customer_reference: str
@@ -715,8 +805,13 @@ class Layer5StripeBillingContract:
     price_lookup_key: str
     event_type: StripeBillingEventType
     webhook_payload_redacted: bool = True
+    webhook_signature_verified: bool = True
     server_side_only: bool = True
     service_role_key_exposed: bool = False
+    client_secret_exposed: bool = False
+    raw_provider_payload_persisted: bool = False
+    usage_metering_enabled: bool = True
+    publishes_future_surfaces: bool = False
 
     def __post_init__(self) -> None:
         _require_allowed("plan_key", self.plan_key, LAYER_5_PLAN_KEYS)
@@ -733,8 +828,49 @@ class Layer5StripeBillingContract:
             raise ValueError("subscription events require a Stripe subscription reference")
         if not self.webhook_payload_redacted:
             raise ValueError("Stripe webhook payloads must be redacted before durable storage")
-        if not self.server_side_only or self.service_role_key_exposed:
+        if not self.webhook_signature_verified:
+            raise ValueError("Stripe webhook events require signature verification")
+        if self.raw_provider_payload_persisted:
+            raise ValueError("raw Stripe payloads cannot be persisted")
+        if not self.server_side_only or self.service_role_key_exposed or self.client_secret_exposed:
             raise ValueError("billing secrets and service keys stay server-side only")
+        if not self.usage_metering_enabled:
+            raise ValueError("monetized beta Stripe integration must feed usage metering")
+        if self.publishes_future_surfaces:
+            raise ValueError("Stripe integration cannot publish future-layer surfaces")
+
+
+def create_layer_5_usage_meter_event(
+    *,
+    id: str,
+    tenant_id: str,
+    user_id: str,
+    plan_key: Layer5PlanKey,
+    event_type: Layer5UsageMeterEventType,
+    review_scope: ReviewScope,
+    quantity: int,
+    idempotency_key: str,
+    related_report_id: str | None = None,
+    related_vod_analysis_job_id: str | None = None,
+    related_replay_render_job_id: str | None = None,
+    stripe_customer_reference: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> Layer5UsageMeterEvent:
+    return Layer5UsageMeterEvent(
+        id=id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        plan_key=plan_key,
+        event_type=event_type,
+        review_scope=review_scope,
+        quantity=quantity,
+        idempotency_key=idempotency_key,
+        related_report_id=related_report_id,
+        related_vod_analysis_job_id=related_vod_analysis_job_id,
+        related_replay_render_job_id=related_replay_render_job_id,
+        stripe_customer_reference=stripe_customer_reference,
+        metadata=MappingProxyType(dict(metadata or {})),
+    )
 
 
 @dataclass(frozen=True, slots=True)
