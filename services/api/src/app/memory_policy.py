@@ -269,6 +269,29 @@ class PromotionCandidate:
     single_critical_vod_confirmed: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryEligibleFindingOccurrence:
+    finding_id: str
+    riot_match_id: str
+    support_label: SupportLabel
+    memory_eligible: bool
+    claim_id: str | None = None
+    feedback_value: FindingFeedbackValue | None = None
+    feedback_resolved_at: datetime | None = None
+    source_deleted_at: datetime | None = None
+    limited_data: bool = False
+    has_observable_success_metric: bool = True
+
+    def __post_init__(self) -> None:
+        _require_non_empty("finding_id", self.finding_id)
+        _require_non_empty("riot_match_id", self.riot_match_id)
+        _require_allowed("support_label", self.support_label, tuple(OCCURRENCE_BASE_WEIGHTS))
+        if self.claim_id is not None:
+            _require_non_empty("claim_id", self.claim_id)
+        if self.feedback_value is not None:
+            _require_allowed("feedback_value", self.feedback_value, FINDING_FEEDBACK_VALUES)
+
+
 PROMOTION_THRESHOLDS: tuple[PromotionThreshold, ...] = (
     PromotionThreshold(
         state="watchlist_pattern",
@@ -484,6 +507,74 @@ def qualifies_for_promotion(candidate: PromotionCandidate, state: PromotionState
     if threshold.requires_observable_success_metric and not candidate.has_observable_success_metric:
         return False
     return not (threshold.blocks_unresolved_wrong_dispute and candidate.unresolved_wrong_dispute)
+
+
+def promotion_candidate_from_memory_eligible_findings(
+    occurrences: tuple[MemoryEligibleFindingOccurrence, ...],
+) -> PromotionCandidate:
+    eligible_occurrences = tuple(
+        occurrence
+        for occurrence in occurrences
+        if occurrence.memory_eligible and occurrence.source_deleted_at is None
+    )
+    weighted_occurrences = tuple(
+        (
+            occurrence,
+            occurrence_weight(
+                occurrence.support_label,
+                limited_data=occurrence.limited_data,
+                feedback_value=occurrence.feedback_value,
+            ),
+        )
+        for occurrence in eligible_occurrences
+    )
+    counted_occurrences = tuple(
+        (occurrence, weight)
+        for occurrence, weight in weighted_occurrences
+        if weight > Decimal("0")
+    )
+    stat_inferred_contribution = sum(
+        (
+            weight
+            for occurrence, weight in counted_occurrences
+            if occurrence.support_label == "stat_inferred"
+        ),
+        Decimal("0"),
+    )
+    limited_data_contribution = sum(
+        (
+            weight
+            for occurrence, weight in counted_occurrences
+            if occurrence.support_label == "limited_data" or occurrence.limited_data
+        ),
+        Decimal("0"),
+    )
+
+    return PromotionCandidate(
+        weighted_score=sum((weight for _, weight in counted_occurrences), Decimal("0")),
+        unique_matches=len({occurrence.riot_match_id for occurrence, _ in counted_occurrences}),
+        eligible_occurrences=len(counted_occurrences),
+        timeline_or_better_occurrences=sum(
+            1
+            for occurrence, _ in counted_occurrences
+            if occurrence.support_label in TIMELINE_OR_BETTER_SUPPORT_LABELS
+        ),
+        stat_inferred_contribution=stat_inferred_contribution,
+        limited_data_contribution=limited_data_contribution,
+        has_observable_success_metric=all(
+            occurrence.has_observable_success_metric for occurrence, _ in counted_occurrences
+        ),
+        unresolved_wrong_dispute=any(
+            occurrence.feedback_value == "wrong" and occurrence.feedback_resolved_at is None
+            for occurrence in eligible_occurrences
+        ),
+        single_critical_vod_confirmed=any(
+            occurrence.support_label == "vod_confirmed"
+            and occurrence.has_observable_success_metric
+            for occurrence, weight in counted_occurrences
+            if weight >= OCCURRENCE_BASE_WEIGHTS["vod_confirmed"]
+        ),
+    )
 
 
 def summarize_attempt_window(attempts: tuple[HabitAttempt, ...]) -> str:

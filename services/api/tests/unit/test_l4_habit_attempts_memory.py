@@ -9,12 +9,14 @@ from app.memory_policy import (
     FINDING_FEEDBACK_VALUES,
     HABIT_ATTEMPT_STATUSES,
     FindingFeedbackValue,
+    MemoryEligibleFindingOccurrence,
     PromotionCandidate,
     adc_beta_pattern_definition,
     create_next_three_habit_attempts,
     create_practice_habit_assignment,
     initial_adc_beta_patterns,
     normalize_adc_beta_pattern_key,
+    promotion_candidate_from_memory_eligible_findings,
     qualifies_for_promotion,
     record_habit_attempt,
     record_user_finding_feedback,
@@ -404,6 +406,122 @@ def test_promotion_policy_blocks_weak_or_unverified_memory__T_L4_CC_009_and_UT_1
     assert qualifies_for_promotion(durable_focus, "current_focus_habit")
     assert qualifies_for_promotion(single_critical, "one_game_focus_habit")
     assert not qualifies_for_promotion(single_critical, "active_pattern")
+
+
+def test_pattern_promotion_requires_evidence_thresholds__T_L4_UT_131():
+    below_threshold = promotion_candidate_from_memory_eligible_findings(
+        (
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-timeline-1",
+                riot_match_id="NA1_4001",
+                support_label="timeline_supported",
+                memory_eligible=True,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-stat-1",
+                riot_match_id="NA1_4002",
+                support_label="stat_inferred",
+                memory_eligible=True,
+            ),
+        )
+    )
+    active_candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-timeline-1",
+                riot_match_id="NA1_4001",
+                support_label="timeline_supported",
+                memory_eligible=True,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-timeline-2",
+                riot_match_id="NA1_4002",
+                support_label="timeline_supported",
+                memory_eligible=True,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-vod-1",
+                riot_match_id="NA1_4003",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+            ),
+        )
+    )
+
+    assert below_threshold.weighted_score == Decimal("0.95")
+    assert below_threshold.timeline_or_better_occurrences == 1
+    assert not qualifies_for_promotion(below_threshold, "watchlist_pattern")
+    assert not qualifies_for_promotion(below_threshold, "active_pattern")
+
+    assert active_candidate.weighted_score == Decimal("2.40")
+    assert active_candidate.unique_matches == 3
+    assert active_candidate.timeline_or_better_occurrences == 3
+    assert qualifies_for_promotion(active_candidate, "active_pattern")
+    assert qualifies_for_promotion(active_candidate, "current_focus_habit")
+
+
+def test_pattern_promotion_uses_only_memory_eligible_findings__T_L4_UT_132():
+    candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-timeline-1",
+                riot_match_id="NA1_5001",
+                support_label="timeline_supported",
+                memory_eligible=True,
+                claim_id="claim-timeline-1",
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-vod-1",
+                riot_match_id="NA1_5002",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+                claim_id="claim-vod-1",
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-unpublished",
+                riot_match_id="NA1_5003",
+                support_label="vod_confirmed",
+                memory_eligible=False,
+                claim_id="claim-unpublished",
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-deleted-source",
+                riot_match_id="NA1_5004",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+                claim_id="claim-deleted-source",
+                source_deleted_at=datetime(2026, 5, 6, tzinfo=UTC),
+            ),
+        )
+    )
+    disputed_candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-wrong",
+                riot_match_id="NA1_5005",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+                feedback_value="wrong",
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-vod-2",
+                riot_match_id="NA1_5006",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+            ),
+        )
+    )
+
+    assert candidate.weighted_score == Decimal("1.70")
+    assert candidate.eligible_occurrences == 2
+    assert candidate.unique_matches == 2
+    assert qualifies_for_promotion(candidate, "watchlist_pattern")
+    assert not qualifies_for_promotion(candidate, "active_pattern")
+
+    assert disputed_candidate.weighted_score == Decimal("1.00")
+    assert disputed_candidate.eligible_occurrences == 1
+    assert disputed_candidate.unresolved_wrong_dispute
+    assert not qualifies_for_promotion(disputed_candidate, "current_focus_habit")
 
 
 def test_attempt_window_summary_graduates_regresses_or_requests_vod__T_L4_UT_049_and_050():
