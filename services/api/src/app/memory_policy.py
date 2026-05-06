@@ -897,7 +897,14 @@ def record_habit_attempt(
 def qualifies_for_promotion(candidate: PromotionCandidate, state: PromotionState) -> bool:
     threshold = _promotion_threshold(state)
     if state == "one_game_focus_habit":
-        return candidate.single_critical_vod_confirmed and candidate.has_observable_success_metric
+        return (
+            candidate.single_critical_vod_confirmed
+            and candidate.has_observable_success_metric
+            and candidate.weighted_score >= threshold.weighted_score
+            and candidate.unique_matches == threshold.unique_matches
+            and candidate.eligible_occurrences == threshold.eligible_occurrences
+            and candidate.timeline_or_better_occurrences >= threshold.timeline_or_better_occurrences
+        )
     if candidate.weighted_score < threshold.weighted_score:
         return False
     if candidate.unique_matches < threshold.unique_matches:

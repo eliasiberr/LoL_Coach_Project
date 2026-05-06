@@ -17,6 +17,7 @@ from app.memory_policy import (
     MistakeMemoryEvidenceRecord,
     PatternLifecycleState,
     PromotionCandidate,
+    PromotionState,
     SupportLabel,
     adc_beta_pattern_definition,
     apply_mistake_memory_control,
@@ -106,6 +107,47 @@ def _subject_row(
         retention_expires_at="2026-05-07T00:00:00+00:00"
         if verification_level == RiotVerificationLevel.MANUAL_PREVIEW.value
         else None,
+    )
+
+
+PROMOTION_STATES_TO_CHECK: tuple[PromotionState, ...] = (
+    "watchlist_pattern",
+    "active_pattern",
+    "current_focus_habit",
+    "one_game_focus_habit",
+    "positive_strength_pattern",
+)
+
+
+def _history_occurrence(
+    history_name: str,
+    occurrence_number: int,
+    support_label: SupportLabel,
+    *,
+    feedback_value: FindingFeedbackValue | None = None,
+    limited_data: bool = False,
+    source_deleted: bool = False,
+    ranked_game_index: int | None = None,
+    same_role_or_champion_family: bool = True,
+    evidence_backed_repeatable_cue: bool = False,
+) -> MemoryEligibleFindingOccurrence:
+    return MemoryEligibleFindingOccurrence(
+        finding_id=f"{history_name}-finding-{occurrence_number}",
+        riot_match_id=f"NA1_{history_name}_{occurrence_number}",
+        support_label=support_label,
+        memory_eligible=True,
+        feedback_value=feedback_value,
+        source_deleted_at=datetime(2026, 5, 6, tzinfo=UTC) if source_deleted else None,
+        limited_data=limited_data,
+        ranked_game_index=ranked_game_index or occurrence_number,
+        same_role_or_champion_family=same_role_or_champion_family,
+        evidence_backed_repeatable_cue=evidence_backed_repeatable_cue,
+    )
+
+
+def _qualified_promotion_states(candidate: PromotionCandidate) -> tuple[PromotionState, ...]:
+    return tuple(
+        state for state in PROMOTION_STATES_TO_CHECK if qualifies_for_promotion(candidate, state)
     )
 
 
@@ -1032,6 +1074,252 @@ def test_occurrence_weight_table_by_support_label__T_L4_UT_141():
         raise AssertionError("knowledge-only evidence must not create match-specific weight")
     with pytest.raises(ValueError, match="support_label must be one of"):
         occurrence_weight(cast(SupportLabel, "confirmed_from_vod"))
+
+
+@pytest.mark.parametrize(
+    (
+        "history_name",
+        "occurrences",
+        "expected_score",
+        "expected_unique_matches",
+        "expected_eligible_occurrences",
+        "expected_timeline_or_better",
+        "expected_stat_contribution",
+        "expected_limited_contribution",
+        "expected_states",
+    ),
+    (
+        (
+            "single_vod_focus",
+            (_history_occurrence("single_vod_focus", 1, "vod_confirmed"),),
+            Decimal("1.00"),
+            1,
+            1,
+            1,
+            Decimal("0"),
+            Decimal("0"),
+            ("one_game_focus_habit",),
+        ),
+        (
+            "two_timeline_watchlist",
+            (
+                _history_occurrence("two_timeline_watchlist", 1, "timeline_supported"),
+                _history_occurrence("two_timeline_watchlist", 2, "timeline_supported"),
+            ),
+            Decimal("1.40"),
+            2,
+            2,
+            2,
+            Decimal("0"),
+            Decimal("0"),
+            ("watchlist_pattern",),
+        ),
+        (
+            "three_timeline_under_active",
+            (
+                _history_occurrence("three_timeline_under_active", 1, "timeline_supported"),
+                _history_occurrence("three_timeline_under_active", 2, "timeline_supported"),
+                _history_occurrence("three_timeline_under_active", 3, "timeline_supported"),
+            ),
+            Decimal("2.10"),
+            3,
+            3,
+            3,
+            Decimal("0"),
+            Decimal("0"),
+            ("watchlist_pattern",),
+        ),
+        (
+            "vod_timeline_active_current",
+            (
+                _history_occurrence("vod_timeline_active_current", 1, "vod_confirmed"),
+                _history_occurrence("vod_timeline_active_current", 2, "timeline_supported"),
+                _history_occurrence("vod_timeline_active_current", 3, "timeline_supported"),
+            ),
+            Decimal("2.40"),
+            3,
+            3,
+            3,
+            Decimal("0"),
+            Decimal("0"),
+            ("watchlist_pattern", "active_pattern", "current_focus_habit"),
+        ),
+        (
+            "stale_active_not_current",
+            (
+                _history_occurrence(
+                    "stale_active_not_current", 1, "vod_confirmed", ranked_game_index=6
+                ),
+                _history_occurrence(
+                    "stale_active_not_current", 2, "timeline_supported", ranked_game_index=7
+                ),
+                _history_occurrence(
+                    "stale_active_not_current", 3, "timeline_supported", ranked_game_index=8
+                ),
+            ),
+            Decimal("2.40"),
+            3,
+            3,
+            3,
+            Decimal("0"),
+            Decimal("0"),
+            ("watchlist_pattern", "active_pattern"),
+        ),
+        (
+            "stat_cap_blocks_active",
+            (
+                _history_occurrence("stat_cap_blocks_active", 1, "vod_confirmed"),
+                _history_occurrence("stat_cap_blocks_active", 2, "vod_confirmed"),
+                _history_occurrence("stat_cap_blocks_active", 3, "stat_inferred"),
+                _history_occurrence("stat_cap_blocks_active", 4, "stat_inferred"),
+                _history_occurrence("stat_cap_blocks_active", 5, "stat_inferred"),
+            ),
+            Decimal("2.75"),
+            5,
+            5,
+            2,
+            Decimal("0.75"),
+            Decimal("0"),
+            ("watchlist_pattern",),
+        ),
+        (
+            "limited_cap_blocks_active",
+            (
+                _history_occurrence("limited_cap_blocks_active", 1, "vod_confirmed"),
+                _history_occurrence("limited_cap_blocks_active", 2, "vod_confirmed"),
+                _history_occurrence("limited_cap_blocks_active", 3, "limited_data"),
+                _history_occurrence("limited_cap_blocks_active", 4, "limited_data"),
+                _history_occurrence("limited_cap_blocks_active", 5, "limited_data"),
+            ),
+            Decimal("2.45"),
+            5,
+            5,
+            2,
+            Decimal("0"),
+            Decimal("0.45"),
+            ("watchlist_pattern",),
+        ),
+        (
+            "wrong_feedback_recalculates",
+            (
+                _history_occurrence(
+                    "wrong_feedback_recalculates",
+                    1,
+                    "vod_confirmed",
+                    feedback_value="wrong",
+                ),
+                _history_occurrence("wrong_feedback_recalculates", 2, "timeline_supported"),
+                _history_occurrence("wrong_feedback_recalculates", 3, "timeline_supported"),
+                _history_occurrence("wrong_feedback_recalculates", 4, "local_log_supported"),
+            ),
+            Decimal("2.30"),
+            3,
+            3,
+            3,
+            Decimal("0"),
+            Decimal("0"),
+            ("watchlist_pattern", "active_pattern"),
+        ),
+        (
+            "needs_video_caps_weight",
+            (
+                _history_occurrence(
+                    "needs_video_caps_weight",
+                    1,
+                    "local_log_supported",
+                    feedback_value="needs_video",
+                ),
+                _history_occurrence(
+                    "needs_video_caps_weight",
+                    2,
+                    "local_log_supported",
+                    feedback_value="needs_video",
+                ),
+                _history_occurrence(
+                    "needs_video_caps_weight",
+                    3,
+                    "local_log_supported",
+                    feedback_value="needs_video",
+                ),
+                _history_occurrence("needs_video_caps_weight", 4, "timeline_supported"),
+                _history_occurrence("needs_video_caps_weight", 5, "timeline_supported"),
+            ),
+            Decimal("2.15"),
+            5,
+            5,
+            5,
+            Decimal("0"),
+            Decimal("0"),
+            ("watchlist_pattern",),
+        ),
+        (
+            "deleted_cross_role_stale_recalc",
+            (
+                _history_occurrence("deleted_cross_role_stale_recalc", 1, "vod_confirmed"),
+                _history_occurrence("deleted_cross_role_stale_recalc", 2, "timeline_supported"),
+                _history_occurrence("deleted_cross_role_stale_recalc", 3, "local_log_supported"),
+                _history_occurrence(
+                    "deleted_cross_role_stale_recalc", 4, "vod_confirmed", source_deleted=True
+                ),
+                _history_occurrence(
+                    "deleted_cross_role_stale_recalc",
+                    5,
+                    "vod_confirmed",
+                    same_role_or_champion_family=False,
+                ),
+                _history_occurrence(
+                    "deleted_cross_role_stale_recalc", 6, "vod_confirmed", ranked_game_index=11
+                ),
+            ),
+            Decimal("2.60"),
+            3,
+            3,
+            3,
+            Decimal("0"),
+            Decimal("0"),
+            ("watchlist_pattern", "active_pattern", "current_focus_habit"),
+        ),
+    ),
+    ids=(
+        "single-vod-focus",
+        "two-timeline-watchlist",
+        "three-timeline-under-active",
+        "vod-timeline-active-current",
+        "stale-active-not-current",
+        "stat-cap-blocks-active",
+        "limited-cap-blocks-active",
+        "wrong-feedback-recalculates",
+        "needs-video-caps-weight",
+        "deleted-cross-role-stale-recalc",
+    ),
+)
+def test_ten_history_promotion_matrix_exact_scores_caps_and_states__T_L4_UT_142(
+    history_name: str,
+    occurrences: tuple[MemoryEligibleFindingOccurrence, ...],
+    expected_score: Decimal,
+    expected_unique_matches: int,
+    expected_eligible_occurrences: int,
+    expected_timeline_or_better: int,
+    expected_stat_contribution: Decimal,
+    expected_limited_contribution: Decimal,
+    expected_states: tuple[PromotionState, ...],
+):
+    candidate = promotion_candidate_from_memory_eligible_findings(occurrences)
+
+    if candidate.weighted_score != expected_score:
+        raise AssertionError(f"{history_name} produced the wrong exact score")
+    if candidate.unique_matches != expected_unique_matches:
+        raise AssertionError(f"{history_name} counted the wrong unique matches")
+    if candidate.eligible_occurrences != expected_eligible_occurrences:
+        raise AssertionError(f"{history_name} counted the wrong eligible occurrences")
+    if candidate.timeline_or_better_occurrences != expected_timeline_or_better:
+        raise AssertionError(f"{history_name} counted the wrong strong evidence occurrences")
+    if candidate.stat_inferred_contribution != expected_stat_contribution:
+        raise AssertionError(f"{history_name} produced the wrong stat_inferred cap value")
+    if candidate.limited_data_contribution != expected_limited_contribution:
+        raise AssertionError(f"{history_name} produced the wrong limited_data cap value")
+    if _qualified_promotion_states(candidate) != expected_states:
+        raise AssertionError(f"{history_name} promoted to the wrong state set")
 
 
 def test_source_deletion_scope_and_recency_recalculate_candidate__T_L4_SEC_012():
