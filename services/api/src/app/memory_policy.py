@@ -392,6 +392,7 @@ def create_practice_habit_assignment(
     completed_at: datetime | None = None,
     subject_verified: bool = True,
     manual_preview_subject: bool = False,
+    status: HabitStatus = "active",
 ) -> PracticeHabitAssignment:
     return PracticeHabitAssignment(
         id=id,
@@ -405,6 +406,7 @@ def create_practice_habit_assignment(
         success_metric=success_metric,
         evidence_requirement=evidence_requirement,
         source_support_label=source_support_label,
+        status=status,
         pattern_id=pattern_id,
         created_from_report_id=created_from_report_id,
         completed_at=completed_at,
@@ -442,6 +444,28 @@ def create_next_three_habit_attempts(
             status="not_observed",
         ),
     )
+
+
+def select_current_focus_habit(
+    habits: tuple[PracticeHabitAssignment, ...],
+    *,
+    tenant_id: str,
+    user_id: str,
+) -> PracticeHabitAssignment | None:
+    _require_non_empty("tenant_id", tenant_id)
+    _require_non_empty("user_id", user_id)
+
+    current_focus_habits = tuple(
+        habit
+        for habit in habits
+        if habit.tenant_id == tenant_id
+        and habit.user_id == user_id
+        and habit.status == "active"
+        and habit.habit_kind == "current_focus_habit"
+    )
+    if len(current_focus_habits) > 1:
+        raise ValueError("only one active current focus habit can be primary")
+    return current_focus_habits[0] if current_focus_habits else None
 
 
 def validate_next_three_habit_attempt_window(

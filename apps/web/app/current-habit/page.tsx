@@ -74,11 +74,16 @@ export default function CurrentHabitPage() {
         className="main current-habit-main"
         data-attempt-window-count={String(habitAttempts.length)}
         data-pattern-memory={currentHabit.patternMemory}
+        data-primary-post-review-destination="current_habit"
         data-provisional-review-units={String(provisionalReviewUnit.requiredUnits)}
         data-review-unit-state={provisionalReviewUnit.state}
         data-ui="current-habit-page"
       >
-        <section className="current-habit-hero" data-ui="current-habit-answer">
+        <section
+          className="current-habit-hero"
+          data-post-review-destination="primary"
+          data-ui="current-habit-answer"
+        >
           <SectionLabel className="eyebrow">Current Habit</SectionLabel>
           <h1>Reset with support before dragon fights</h1>
           <ReviewAction className="habit-text">{currentHabit.text}</ReviewAction>

@@ -20,6 +20,7 @@ from app.memory_policy import (
     qualifies_for_promotion,
     record_habit_attempt,
     record_user_finding_feedback,
+    select_current_focus_habit,
     summarize_attempt_window,
     validate_next_three_habit_attempt_window,
 )
@@ -358,6 +359,85 @@ def test_one_game_focus_habit_stays_separate_from_recurring_patterns__T_L4_UT_13
             success_metric="Enter the next dragon fight on the same reset timer as support.",
             evidence_requirement="Judge from the next three ranked ADC matches.",
             source_support_label="timeline_supported",
+        )
+
+
+def test_current_focus_habit_is_single_active_scoped_destination__T_L4_UT_134():
+    current_focus = _habit()
+    one_game_focus = create_practice_habit_assignment(
+        id="habit-one-game-vod",
+        tenant_id=current_focus.tenant_id,
+        user_id=current_focus.user_id,
+        source_finding_id="finding-critical-vod",
+        cue="Dragon is spawning and the replay clip shows late reset timing.",
+        action="Reset with support before walking back to the objective.",
+        success_metric="Enter the next dragon fight on the same reset timer as support.",
+        evidence_requirement="Judge from the next three ranked ADC matches.",
+        source_support_label="vod_confirmed",
+        habit_kind="one_game_focus_habit",
+    )
+    other_user_focus = create_practice_habit_assignment(
+        id="habit-other-user",
+        tenant_id=current_focus.tenant_id,
+        user_id="user-2",
+        source_finding_id="finding-other-user",
+        pattern_id="pattern-other-user",
+        cue="Dragon is spawning and bot wave is already secured.",
+        action="Recall with support before walking back to the objective.",
+        success_metric="Enter the next dragon fight on the same reset timer as support.",
+        evidence_requirement="Judge from the next three ranked ADC matches.",
+        source_support_label="timeline_supported",
+    )
+    expired_focus = create_practice_habit_assignment(
+        id="habit-expired",
+        tenant_id=current_focus.tenant_id,
+        user_id=current_focus.user_id,
+        source_finding_id="finding-expired",
+        pattern_id="pattern-expired",
+        cue="Dragon is spawning and bot wave is already secured.",
+        action="Recall with support before walking back to the objective.",
+        success_metric="Enter the next dragon fight on the same reset timer as support.",
+        evidence_requirement="Judge from the next three ranked ADC matches.",
+        source_support_label="timeline_supported",
+        completed_at=datetime(2026, 5, 6, tzinfo=UTC),
+        status="expired",
+    )
+
+    selected = select_current_focus_habit(
+        (one_game_focus, other_user_focus, current_focus, expired_focus),
+        tenant_id=current_focus.tenant_id,
+        user_id=current_focus.user_id,
+    )
+
+    if selected != current_focus:
+        raise AssertionError("current focus selection must return the scoped active habit")
+    if (
+        select_current_focus_habit(
+            (one_game_focus, other_user_focus),
+            tenant_id=current_focus.tenant_id,
+            user_id=current_focus.user_id,
+        )
+        is not None
+    ):
+        raise AssertionError("one-game focus or cross-user habits cannot become current focus")
+
+    duplicate_focus = create_practice_habit_assignment(
+        id="habit-duplicate",
+        tenant_id=current_focus.tenant_id,
+        user_id=current_focus.user_id,
+        source_finding_id="finding-duplicate",
+        pattern_id="pattern-duplicate",
+        cue="Dragon is spawning and bot wave is already secured.",
+        action="Recall with support before walking back to the objective.",
+        success_metric="Enter the next dragon fight on the same reset timer as support.",
+        evidence_requirement="Judge from the next three ranked ADC matches.",
+        source_support_label="timeline_supported",
+    )
+    with pytest.raises(ValueError, match="only one active current focus habit"):
+        select_current_focus_habit(
+            (current_focus, duplicate_focus),
+            tenant_id=current_focus.tenant_id,
+            user_id=current_focus.user_id,
         )
 
 

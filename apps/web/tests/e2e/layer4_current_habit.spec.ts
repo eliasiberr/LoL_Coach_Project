@@ -13,12 +13,15 @@ test("T-L4-E2E-001 T-L4-UX-015 Current Habit dominates the Layer 4 beta page", a
 }) => {
   await page.goto("/current-habit");
 
+  const pageShell = page.locator('[data-ui="current-habit-page"]');
   const answer = page.locator('[data-ui="current-habit-answer"]');
   const habit = page.locator('[data-ui="current-habit-shell"]');
   const attempts = page.locator('[data-ui="habit-attempt-ledger"]');
   const memory = page.locator('[data-ui="pattern-memory-card"]');
 
+  await expect(pageShell).toHaveAttribute("data-primary-post-review-destination", "current_habit");
   await expect(answer).toBeVisible();
+  await expect(answer).toHaveAttribute("data-post-review-destination", "primary");
   await expect(habit).toHaveAttribute("data-habit-source", "persistent_practice_habit");
   await expect(habit).toHaveAttribute("data-habit-continuity", "layer_4_next_three_ranked_games");
   await expect(habit).toHaveAttribute("data-persistent-attempts", "active_next_three_ranked_games");
@@ -41,6 +44,26 @@ test("T-L4-E2E-001 T-L4-UX-015 Current Habit dominates the Layer 4 beta page", a
   for (const selector of forbiddenLayer4Surfaces) {
     await expect(page.locator(selector)).toHaveCount(0);
   }
+});
+
+test("T-L4-UX-022 Coach Card routes post-review commitment to Current Habit", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const commitmentCta = page.locator('[data-ui="habit-commitment-cta"]');
+  await expect(commitmentCta).toHaveAttribute("href", "/current-habit");
+  await commitmentCta.click();
+
+  await expect(page).toHaveURL(/\/current-habit$/);
+  await expect(page.locator('[data-ui="current-habit-page"]')).toHaveAttribute(
+    "data-primary-post-review-destination",
+    "current_habit"
+  );
+  await expect(page.locator('[data-ui="current-habit-shell"]')).toHaveAttribute(
+    "data-habit-status",
+    "active"
+  );
 });
 
 test("T-L4-UT-128 habit attempt slots expose only the canonical Layer 4 statuses", async ({
