@@ -20,6 +20,7 @@ from app.memory_policy import (
     PromotionState,
     SupportLabel,
     adc_beta_pattern_definition,
+    apply_finding_feedback_to_memory_occurrences,
     apply_mistake_memory_control,
     build_cited_pattern_memory_context,
     create_next_three_habit_attempts,
@@ -532,6 +533,104 @@ def test_finding_feedback_statuses_cover_basic_layer4_contract__T_L4_UT_129():
             feedback_value="not_actionable",
             feedback_note="x" * 501,
         )
+
+
+def test_feedback_recalculates_before_memory_use__T_L4_SEC_008():
+    feedback_records = tuple(
+        record_user_finding_feedback(
+            id=f"feedback-{status}",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            finding_id=f"finding-{status}",
+            feedback_value=status,
+            dispute_resolved_at=datetime(2026, 5, 6, tzinfo=UTC) if status == "wrong" else None,
+        )
+        for status in FINDING_FEEDBACK_VALUES
+    )
+    base_occurrences = tuple(
+        MemoryEligibleFindingOccurrence(
+            finding_id=f"finding-{status}",
+            claim_id=f"claim-{status}",
+            evidence_item_id=f"evidence-{status}",
+            riot_match_id=f"NA1_feedback_{index}",
+            support_label="vod_confirmed",
+            memory_eligible=True,
+        )
+        for index, status in enumerate(FINDING_FEEDBACK_VALUES, start=1)
+    )
+    cross_user_feedback = record_user_finding_feedback(
+        id="feedback-cross-user",
+        tenant_id="tenant-1",
+        user_id="user-2",
+        finding_id="finding-useful",
+        feedback_value="wrong",
+    )
+
+    adjusted_occurrences = apply_finding_feedback_to_memory_occurrences(
+        base_occurrences,
+        (*feedback_records, cross_user_feedback),
+        tenant_id="tenant-1",
+        user_id="user-1",
+    )
+    candidate = promotion_candidate_from_memory_eligible_findings(adjusted_occurrences)
+    context_occurrences = build_cited_pattern_memory_context(
+        adjusted_occurrences,
+        tenant_id="tenant-1",
+        user_id="user-1",
+        pattern_id="pattern-feedback",
+        pattern_key="adc_bad_reset_before_fight",
+        lifecycle_state="watchlist_pattern",
+        summary="Feedback-adjusted reset pattern.",
+    )
+
+    weights_by_finding = {
+        occurrence.finding_id: occurrence_weight(
+            occurrence.support_label,
+            feedback_value=occurrence.feedback_value,
+        )
+        for occurrence in adjusted_occurrences
+    }
+    context_finding_ids = {context.finding_id for context in context_occurrences}
+    useful_occurrence = next(
+        occurrence
+        for occurrence in adjusted_occurrences
+        if occurrence.finding_id == "finding-useful"
+    )
+    not_actionable_occurrence = next(
+        occurrence
+        for occurrence in adjusted_occurrences
+        if occurrence.finding_id == "finding-not_actionable"
+    )
+
+    if useful_occurrence.feedback_value != "useful":
+        raise AssertionError("cross-user feedback must not override scoped useful feedback")
+    if weights_by_finding["finding-wrong"] != Decimal("0.00"):
+        raise AssertionError("wrong feedback must remove the occurrence from promotion")
+    if "finding-wrong" in context_finding_ids:
+        raise AssertionError("wrong feedback must remove report/chat memory context")
+    if weights_by_finding["finding-needs_video"] != Decimal("0.25"):
+        raise AssertionError("needs_video feedback must cap occurrence weight")
+    if candidate.weighted_score != Decimal("4.25"):
+        raise AssertionError("feedback-adjusted promotion score must be recalculated")
+    if candidate.eligible_occurrences != 5:
+        raise AssertionError("feedback-adjusted promotion must drop zero-weight occurrences")
+    if not_actionable_occurrence.has_observable_success_metric:
+        raise AssertionError("not_actionable feedback must clear current-focus observability")
+    if qualifies_for_promotion(candidate, "current_focus_habit"):
+        raise AssertionError("not_actionable feedback must block current focus promotion")
+    if not qualifies_for_promotion(candidate, "watchlist_pattern"):
+        raise AssertionError("not_actionable feedback may remain watchlist context")
+    if not qualifies_for_promotion(candidate, "active_pattern"):
+        raise AssertionError("remaining strong evidence should stay active after recalculation")
+    for finding_id in (
+        "finding-useful",
+        "finding-obvious",
+        "finding-too_generic",
+        "finding-needs_video",
+        "finding-not_actionable",
+    ):
+        if finding_id not in context_finding_ids:
+            raise AssertionError(f"{finding_id} should remain available for cited memory context")
 
 
 def test_one_game_focus_habit_stays_separate_from_recurring_patterns__T_L4_UT_133():

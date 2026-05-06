@@ -894,6 +894,41 @@ def record_habit_attempt(
     )
 
 
+def apply_finding_feedback_to_memory_occurrences(
+    occurrences: tuple[MemoryEligibleFindingOccurrence, ...],
+    feedback_records: tuple[UserFindingFeedback, ...],
+    *,
+    tenant_id: str,
+    user_id: str,
+) -> tuple[MemoryEligibleFindingOccurrence, ...]:
+    _require_non_empty("tenant_id", tenant_id)
+    _require_non_empty("user_id", user_id)
+    scoped_feedback_by_finding_id = {
+        feedback.finding_id: feedback
+        for feedback in feedback_records
+        if feedback.tenant_id == tenant_id and feedback.user_id == user_id
+    }
+
+    adjusted_occurrences: list[MemoryEligibleFindingOccurrence] = []
+    for occurrence in occurrences:
+        feedback = scoped_feedback_by_finding_id.get(occurrence.finding_id)
+        if feedback is None:
+            adjusted_occurrences.append(occurrence)
+            continue
+        adjusted_occurrences.append(
+            replace(
+                occurrence,
+                feedback_value=feedback.feedback_value,
+                feedback_resolved_at=feedback.dispute_resolved_at,
+                has_observable_success_metric=(
+                    occurrence.has_observable_success_metric
+                    and feedback.feedback_value != "not_actionable"
+                ),
+            )
+        )
+    return tuple(adjusted_occurrences)
+
+
 def qualifies_for_promotion(candidate: PromotionCandidate, state: PromotionState) -> bool:
     threshold = _promotion_threshold(state)
     if state == "one_game_focus_habit":
