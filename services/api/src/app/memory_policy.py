@@ -52,6 +52,17 @@ AdcBetaPatternKey = Literal[
 HabitAttemptStatus = Literal["not_observed", "succeeded", "repeated", "unclear", "needs_vod"]
 HabitKind = Literal["current_focus_habit", "one_game_focus_habit"]
 HabitStatus = Literal["active", "completed", "expired", "replaced"]
+L4ReportQualityGateStatus = Literal["pass", "blocked"]
+L4ReportQualityGateErrorCode = Literal[
+    "missing_primary_habit",
+    "multiple_primary_habits",
+    "competing_secondary_habits",
+    "missing_positive_behavior",
+    "weak_positive_behavior",
+    "weak_primary_habit_evidence",
+    "habit_window_invalid",
+    "current_focus_not_primary",
+]
 
 L4_MEMORY_POLICY_VERSION = "l4.memory-policy.v1"
 L4_PRACTICE_HABIT_SCHEMA_VERSION = "practice_habit.v1"
@@ -325,6 +336,26 @@ class MemoryEligibleFindingOccurrence:
             _require_allowed("feedback_value", self.feedback_value, FINDING_FEEDBACK_VALUES)
 
 
+@dataclass(frozen=True, slots=True)
+class L4ReportQualityGateIssue:
+    check_id: str
+    gate_class: str
+    error_code: L4ReportQualityGateErrorCode
+    reason: str
+    blocking: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class L4ReportQualityGateResult:
+    status: L4ReportQualityGateStatus
+    issues: tuple[L4ReportQualityGateIssue, ...]
+    retry_actions: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "pass"
+
+
 PROMOTION_THRESHOLDS: tuple[PromotionThreshold, ...] = (
     PromotionThreshold(
         state="watchlist_pattern",
@@ -492,6 +523,137 @@ def validate_next_three_habit_attempt_window(
     if len(observed_match_ids) != len(set(observed_match_ids)):
         raise ValueError("next-three habit attempts must refer to distinct ranked games")
     return (attempts[0], attempts[1], attempts[2])
+
+
+def validate_l4_report_memory_habit_quality(
+    *,
+    tenant_id: str,
+    user_id: str,
+    primary_habits: tuple[PracticeHabitAssignment, ...],
+    habit_attempt_windows: tuple[tuple[HabitAttempt, ...], ...],
+    positive_behavior_support_label: SupportLabel | None,
+    active_habits: tuple[PracticeHabitAssignment, ...] = (),
+    secondary_habit_count: int = 0,
+) -> L4ReportQualityGateResult:
+    _require_non_empty("tenant_id", tenant_id)
+    _require_non_empty("user_id", user_id)
+    issues: list[L4ReportQualityGateIssue] = []
+    retry_actions: list[str] = []
+
+    if len(primary_habits) == 0:
+        issues.append(
+            _l4_report_quality_issue(
+                "publication_constraints",
+                "missing_primary_habit",
+                "Layer 4 reports must publish exactly one primary practice habit.",
+            )
+        )
+        retry_actions.append("regenerate_primary_habit")
+    elif len(primary_habits) > 1:
+        issues.append(
+            _l4_report_quality_issue(
+                "publication_constraints",
+                "multiple_primary_habits",
+                "Layer 4 reports cannot publish competing primary practice habits.",
+            )
+        )
+        retry_actions.append("collapse_to_one_primary_habit")
+    if secondary_habit_count > 1:
+        issues.append(
+            _l4_report_quality_issue(
+                "publication_constraints",
+                "competing_secondary_habits",
+                "Layer 4 reports may include at most one non-competing secondary habit.",
+            )
+        )
+        retry_actions.append("collapse_secondary_habits")
+    if positive_behavior_support_label is None:
+        issues.append(
+            _l4_report_quality_issue(
+                "positive_evidence",
+                "missing_positive_behavior",
+                "Layer 4 reports must include one evidenced positive behavior to repeat.",
+            )
+        )
+        retry_actions.append("search_same_match_positive")
+    elif positive_behavior_support_label in {"knowledge_based", "limited_data"}:
+        issues.append(
+            _l4_report_quality_issue(
+                "positive_evidence",
+                "weak_positive_behavior",
+                "Positive behavior must be supported by timeline, VOD, or local evidence.",
+            )
+        )
+        retry_actions.append("downgrade_or_regenerate_positive_behavior")
+
+    try:
+        active_current_focus = select_current_focus_habit(
+            active_habits or primary_habits,
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+    except ValueError as exc:
+        active_current_focus = None
+        issues.append(
+            _l4_report_quality_issue(
+                "publication_constraints",
+                "current_focus_not_primary",
+                str(exc),
+            )
+        )
+        retry_actions.append("promote_current_focus_habit")
+    if len(primary_habits) == 1:
+        primary_habit = primary_habits[0]
+        if primary_habit.tenant_id != tenant_id or primary_habit.user_id != user_id:
+            issues.append(
+                _l4_report_quality_issue(
+                    "tenant_scope",
+                    "current_focus_not_primary",
+                    "Primary habit must belong to the requested tenant and user.",
+                )
+            )
+            retry_actions.append("reload_scoped_current_habit")
+        if primary_habit.source_support_label in {"knowledge_based", "limited_data"}:
+            issues.append(
+                _l4_report_quality_issue(
+                    "evidence_strength",
+                    "weak_primary_habit_evidence",
+                    "Primary habit cannot be backed only by knowledge or limited data.",
+                )
+            )
+            retry_actions.append("downgrade_or_regenerate_primary_habit")
+        if (
+            primary_habit.habit_kind == "current_focus_habit"
+            and active_current_focus != primary_habit
+        ):
+            issues.append(
+                _l4_report_quality_issue(
+                    "publication_constraints",
+                    "current_focus_not_primary",
+                    "The active current focus habit must be the report's primary habit.",
+                )
+            )
+            retry_actions.append("promote_current_focus_habit")
+
+    for attempts in habit_attempt_windows:
+        try:
+            matching_habit = _practice_habit_for_attempts(primary_habits, attempts)
+            validate_next_three_habit_attempt_window(matching_habit, attempts)
+        except ValueError as exc:
+            issues.append(
+                _l4_report_quality_issue(
+                    "habit_attempt_window",
+                    "habit_window_invalid",
+                    str(exc),
+                )
+            )
+            retry_actions.append("repair_habit_attempt_window")
+
+    return L4ReportQualityGateResult(
+        status="blocked" if issues else "pass",
+        issues=tuple(issues),
+        retry_actions=tuple(dict.fromkeys(retry_actions)),
+    )
 
 
 def record_user_finding_feedback(
@@ -716,6 +878,35 @@ def _promotion_threshold(state: PromotionState) -> PromotionThreshold:
         if threshold.state == state:
             return threshold
     raise ValueError(f"unknown promotion state {state!r}")
+
+
+def _l4_report_quality_issue(
+    gate_class: str,
+    error_code: L4ReportQualityGateErrorCode,
+    reason: str,
+) -> L4ReportQualityGateIssue:
+    return L4ReportQualityGateIssue(
+        check_id="T-L4-UT-136",
+        gate_class=gate_class,
+        error_code=error_code,
+        reason=reason,
+    )
+
+
+def _practice_habit_for_attempts(
+    habits: tuple[PracticeHabitAssignment, ...],
+    attempts: tuple[HabitAttempt, ...],
+) -> PracticeHabitAssignment:
+    if not attempts:
+        raise ValueError("habit attempt windows must contain exactly three attempts")
+    practice_habit_ids = {attempt.practice_habit_id for attempt in attempts}
+    if len(practice_habit_ids) != 1:
+        raise ValueError("habit attempt windows cannot mix practice habits")
+    practice_habit_id = next(iter(practice_habit_ids))
+    for habit in habits:
+        if habit.id == practice_habit_id:
+            return habit
+    raise ValueError("habit attempt window must reference a primary report habit")
 
 
 def _require_non_empty(field_name: str, value: str) -> None:

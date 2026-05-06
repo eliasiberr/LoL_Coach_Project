@@ -22,6 +22,7 @@ from app.memory_policy import (
     record_user_finding_feedback,
     select_current_focus_habit,
     summarize_attempt_window,
+    validate_l4_report_memory_habit_quality,
     validate_next_three_habit_attempt_window,
 )
 
@@ -439,6 +440,63 @@ def test_current_focus_habit_is_single_active_scoped_destination__T_L4_UT_134():
             tenant_id=current_focus.tenant_id,
             user_id=current_focus.user_id,
         )
+
+
+def test_report_quality_gates_block_memory_and_habit_publish_hazards__T_L4_UT_136():
+    current_focus = _habit()
+    attempts = create_next_three_habit_attempts(current_focus)
+
+    passing_result = validate_l4_report_memory_habit_quality(
+        tenant_id=current_focus.tenant_id,
+        user_id=current_focus.user_id,
+        primary_habits=(current_focus,),
+        habit_attempt_windows=(attempts,),
+        positive_behavior_support_label="timeline_supported",
+        active_habits=(current_focus,),
+    )
+    if not passing_result.ok:
+        raise AssertionError(f"expected valid Layer 4 report, got {passing_result.issues!r}")
+    if passing_result.retry_actions:
+        raise AssertionError("passing Layer 4 report should not request retry actions")
+
+    duplicate_focus = create_practice_habit_assignment(
+        id="habit-duplicate",
+        tenant_id=current_focus.tenant_id,
+        user_id=current_focus.user_id,
+        source_finding_id="finding-duplicate",
+        pattern_id="pattern-duplicate",
+        cue="Dragon is spawning and bot wave is already secured.",
+        action="Recall with support before walking back to the objective.",
+        success_metric="Enter the next dragon fight on the same reset timer as support.",
+        evidence_requirement="Judge from the next three ranked ADC matches.",
+        source_support_label="timeline_supported",
+    )
+    blocked_result = validate_l4_report_memory_habit_quality(
+        tenant_id=current_focus.tenant_id,
+        user_id=current_focus.user_id,
+        primary_habits=(current_focus, duplicate_focus),
+        habit_attempt_windows=(attempts[:2],),
+        positive_behavior_support_label=None,
+        active_habits=(current_focus, duplicate_focus),
+        secondary_habit_count=2,
+    )
+    error_codes = {issue.error_code for issue in blocked_result.issues}
+
+    if blocked_result.ok:
+        raise AssertionError("Layer 4 quality gates must block invalid memory/habit reports")
+    for expected_error_code in (
+        "multiple_primary_habits",
+        "competing_secondary_habits",
+        "missing_positive_behavior",
+        "habit_window_invalid",
+        "current_focus_not_primary",
+    ):
+        if expected_error_code not in error_codes:
+            raise AssertionError(f"missing quality gate error {expected_error_code}")
+    if "collapse_to_one_primary_habit" not in blocked_result.retry_actions:
+        raise AssertionError("multiple primary habits should request a collapse retry")
+    if "search_same_match_positive" not in blocked_result.retry_actions:
+        raise AssertionError("missing positive behavior should request a positive search")
 
 
 def test_promotion_policy_blocks_weak_or_unverified_memory__T_L4_CC_009_and_UT_122():
