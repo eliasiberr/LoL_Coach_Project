@@ -109,6 +109,21 @@ Layer5UpgradePromptTrigger = Literal[
     "habit_continuity",
     "controlled_followup",
 ]
+Layer5CreditRestorationOutcome = Literal[
+    "technical_failure",
+    "quality_gate_failed",
+    "no_usable_review",
+    "partial_result_declined",
+]
+Layer5RiotDisclaimerSurfaceKey = Literal[
+    "billing_checkout",
+    "vod_consent",
+    "report_footer",
+]
+Layer5ConsentSurfaceKey = Literal[
+    "selected_moment_vod_processing",
+    "reviewed_evidence_chat",
+]
 
 PLAN_KEYS: frozenset[str] = frozenset(
     {"free_coach_memo", "core_habit_coach", "private_beta_review_units"}
@@ -186,6 +201,15 @@ STRIPE_BILLING_EVENT_TYPES: frozenset[str] = frozenset(
 )
 LAYER_5_UPGRADE_PROMPT_TRIGGERS: frozenset[str] = frozenset(
     {"missing_evidence", "habit_continuity", "controlled_followup"}
+)
+LAYER_5_CREDIT_RESTORATION_OUTCOMES: frozenset[str] = frozenset(
+    {"technical_failure", "quality_gate_failed", "no_usable_review", "partial_result_declined"}
+)
+LAYER_5_RIOT_DISCLAIMER_SURFACE_KEYS: frozenset[str] = frozenset(
+    {"billing_checkout", "vod_consent", "report_footer"}
+)
+LAYER_5_CONSENT_SURFACE_KEYS: frozenset[str] = frozenset(
+    {"selected_moment_vod_processing", "reviewed_evidence_chat"}
 )
 NON_PAYWALLED_PRIVACY_RIGHTS: frozenset[str] = frozenset(
     {
@@ -988,6 +1012,122 @@ class Layer5UpgradePrompt:
 
 
 @dataclass(frozen=True, slots=True)
+class Layer5CreditRestorationRule:
+    outcome: Layer5CreditRestorationOutcome
+    event_type: ReviewCreditEventType
+    player_copy: str
+    review_scope: ReviewScope = "selected_moment_vod"
+    quantity_delta: int = 1
+    consumes_credit: bool = False
+    publishes_usable_review: bool = False
+
+    def __post_init__(self) -> None:
+        _require_allowed("outcome", self.outcome, LAYER_5_CREDIT_RESTORATION_OUTCOMES)
+        _require_allowed("event_type", self.event_type, REVIEW_CREDIT_EVENT_TYPES)
+        _require_allowed("review_scope", self.review_scope, REVIEW_SCOPES)
+        _require_non_empty("player_copy", self.player_copy)
+        if self.review_scope != "selected_moment_vod":
+            raise ValueError("L5 restoration applies only to selected-moment VOD credits")
+        if self.event_type not in {"credit_released", "credit_refunded", "credit_restored"}:
+            raise ValueError("failed or declined review outcomes must release or restore credit")
+        if self.quantity_delta <= 0:
+            raise ValueError("restoration rules add a credit back to the user")
+        if self.consumes_credit or self.publishes_usable_review:
+            raise ValueError("restoration outcomes cannot consume credit or publish a review")
+        _reject_layer_5_forbidden_copy(self.player_copy)
+
+
+@dataclass(frozen=True, slots=True)
+class Layer5RiotDisclaimerSurface:
+    surface_key: Layer5RiotDisclaimerSurfaceKey
+    copy_text: str
+    visible_before_checkout: bool = True
+    visible_on_billing_page: bool = True
+    visible_on_vod_or_report_surface: bool = True
+    riot_endorsement_claimed: bool = False
+
+    def __post_init__(self) -> None:
+        _require_allowed("surface_key", self.surface_key, LAYER_5_RIOT_DISCLAIMER_SURFACE_KEYS)
+        _require_non_empty("copy_text", self.copy_text)
+        if (
+            not self.visible_before_checkout
+            or not self.visible_on_billing_page
+            or not self.visible_on_vod_or_report_surface
+        ):
+            raise ValueError("Riot disclaimers must be visible on billing and review surfaces")
+        if self.riot_endorsement_claimed:
+            raise ValueError("Riot disclaimer surfaces cannot claim Riot endorsement")
+        normalized_copy = self.copy_text.casefold()
+        if "riot games" not in normalized_copy or "does not endorse" not in normalized_copy:
+            raise ValueError("Riot disclaimer copy must name Riot Games and no endorsement")
+        _reject_layer_5_forbidden_copy(self.copy_text)
+
+
+@dataclass(frozen=True, slots=True)
+class Layer5PrivacyControlSurface:
+    right_key: str
+    copy_text: str
+    available_to_free_tier: bool = True
+    available_to_paid_tiers: bool = True
+    requires_subscription: bool = False
+    synchronous_deletion_effect: bool = True
+
+    def __post_init__(self) -> None:
+        _require_allowed("right_key", self.right_key, NON_PAYWALLED_PRIVACY_RIGHTS)
+        _require_non_empty("copy_text", self.copy_text)
+        if (
+            not self.available_to_free_tier
+            or not self.available_to_paid_tiers
+            or self.requires_subscription
+        ):
+            raise ValueError("privacy controls are available to all tiers without subscription")
+        if (
+            self.right_key
+            in {
+                "report_deletion",
+                "vod_deletion",
+                "chat_deletion",
+                "share_link_revocation",
+            }
+            and not self.synchronous_deletion_effect
+        ):
+            raise ValueError("deletion and revocation controls must disable retrieval immediately")
+        _reject_layer_5_forbidden_copy(self.copy_text)
+
+
+@dataclass(frozen=True, slots=True)
+class Layer5VodChatConsentSurface:
+    consent_key: Layer5ConsentSurfaceKey
+    copy_text: str
+    requires_explicit_opt_in: bool = True
+    withdrawal_available: bool = True
+    stores_user_consent_event: bool = True
+    active_match_use_allowed: bool = False
+    server_secret_exposed: bool = False
+    opens_unscoped_chat: bool = False
+    player_pov_claim_allowed_from_replay: bool = False
+
+    def __post_init__(self) -> None:
+        _require_allowed("consent_key", self.consent_key, LAYER_5_CONSENT_SURFACE_KEYS)
+        _require_non_empty("copy_text", self.copy_text)
+        if (
+            not self.requires_explicit_opt_in
+            or not self.withdrawal_available
+            or not self.stores_user_consent_event
+        ):
+            raise ValueError("VOD/chat consent requires opt-in, withdrawal, and an audit event")
+        if self.active_match_use_allowed:
+            raise ValueError("VOD/chat consent cannot allow active-match use")
+        if self.server_secret_exposed:
+            raise ValueError("consent surfaces cannot expose server secrets")
+        if self.opens_unscoped_chat:
+            raise ValueError("chat consent cannot open unscoped or generic chat")
+        if self.player_pov_claim_allowed_from_replay:
+            raise ValueError("replay-world VOD consent cannot authorize player-POV claims")
+        _reject_layer_5_forbidden_copy(self.copy_text)
+
+
+@dataclass(frozen=True, slots=True)
 class Layer5CoherenceGate:
     native_capture_enabled: bool = False
     full_game_vod_enabled: bool = False
@@ -1361,6 +1501,93 @@ def layer_5_upgrade_prompts() -> tuple[Layer5UpgradePrompt, ...]:
             copy_text=(
                 "After this useful Coach Card and habit, save interest in a later "
                 "reviewed-evidence follow-up about this exact moment."
+            ),
+        ),
+    )
+
+
+def layer_5_credit_restoration_rules() -> tuple[Layer5CreditRestorationRule, ...]:
+    return (
+        Layer5CreditRestorationRule(
+            outcome="technical_failure",
+            event_type="credit_released",
+            player_copy=(
+                "If rendering, upload, analysis, or provider processing fails before a usable "
+                "selected-moment review exists, release the held VOD credit."
+            ),
+        ),
+        Layer5CreditRestorationRule(
+            outcome="quality_gate_failed",
+            event_type="credit_restored",
+            player_copy=(
+                "If quality gates block publication, restore the selected-moment VOD credit "
+                "instead of charging for an unsafe review."
+            ),
+        ),
+        Layer5CreditRestorationRule(
+            outcome="no_usable_review",
+            event_type="credit_restored",
+            player_copy=(
+                "If the evidence cannot produce a usable reviewed moment, restore the "
+                "selected-moment VOD credit."
+            ),
+        ),
+        Layer5CreditRestorationRule(
+            outcome="partial_result_declined",
+            event_type="credit_refunded",
+            player_copy=(
+                "If a limited partial result is offered and the player declines it, refund or "
+                "restore the selected-moment VOD credit."
+            ),
+        ),
+    )
+
+
+def layer_5_riot_disclaimer_surfaces() -> tuple[Layer5RiotDisclaimerSurface, ...]:
+    disclaimer = (
+        "Riot Games does not endorse AI LoL Coach, and this service does not reflect "
+        "Riot Games views."
+    )
+    return (
+        Layer5RiotDisclaimerSurface(
+            surface_key="billing_checkout",
+            copy_text=disclaimer,
+        ),
+        Layer5RiotDisclaimerSurface(
+            surface_key="vod_consent",
+            copy_text=disclaimer,
+        ),
+        Layer5RiotDisclaimerSurface(
+            surface_key="report_footer",
+            copy_text=disclaimer,
+        ),
+    )
+
+
+def layer_5_privacy_control_surfaces() -> tuple[Layer5PrivacyControlSurface, ...]:
+    return tuple(
+        Layer5PrivacyControlSurface(
+            right_key=right_key,
+            copy_text=f"{right_key.replace('_', ' ')} is available without a paid plan.",
+        )
+        for right_key in sorted(NON_PAYWALLED_PRIVACY_RIGHTS)
+    )
+
+
+def layer_5_vod_chat_consent_surfaces() -> tuple[Layer5VodChatConsentSurface, ...]:
+    return (
+        Layer5VodChatConsentSurface(
+            consent_key="selected_moment_vod_processing",
+            copy_text=(
+                "Selected-moment VOD processing requires explicit consent before upload, "
+                "analysis, clip storage, or private evidence retrieval."
+            ),
+        ),
+        Layer5VodChatConsentSurface(
+            consent_key="reviewed_evidence_chat",
+            copy_text=(
+                "Reviewed-evidence chat consent is required before any later scoped follow-up "
+                "uses reviewed evidence, and it does not enable generic chat."
             ),
         ),
     )

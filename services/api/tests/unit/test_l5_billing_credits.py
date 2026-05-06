@@ -11,20 +11,28 @@ from sqlalchemy import create_engine, inspect
 
 from app.entitlements import (
     Layer5CoherenceGate,
+    Layer5CreditRestorationRule,
     Layer5PlanLimit,
+    Layer5PrivacyControlSurface,
     Layer5ReportCap,
     Layer5ReviewCreditLedgerEntry,
+    Layer5RiotDisclaimerSurface,
     Layer5StripeBillingContract,
     Layer5UpgradePrompt,
+    Layer5VodChatConsentSurface,
     create_layer_5_credit_ledger_entry,
     create_layer_5_usage_meter_event,
     layer_5_billing_disclosure,
     layer_5_coherence_gate,
+    layer_5_credit_restoration_rules,
     layer_5_plan_limits,
+    layer_5_privacy_control_surfaces,
     layer_5_report_caps,
+    layer_5_riot_disclaimer_surfaces,
     layer_5_selected_moment_credit_scope,
     layer_5_stripe_contract,
     layer_5_upgrade_prompts,
+    layer_5_vod_chat_consent_surfaces,
 )
 
 MIGRATION_DIR = Path(__file__).parents[2] / "alembic" / "versions"
@@ -263,6 +271,55 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 partial_result_accepted=False,
             )
 
+    def test_credit_restoration_rules_cover_failed_and_declined_review_outcomes(self) -> None:
+        rules = {rule.outcome: rule for rule in layer_5_credit_restoration_rules()}
+
+        self.assertEqual(
+            {
+                "technical_failure",
+                "quality_gate_failed",
+                "no_usable_review",
+                "partial_result_declined",
+            },
+            set(rules),
+        )
+        self.assertEqual("credit_released", rules["technical_failure"].event_type)
+        self.assertEqual("credit_restored", rules["quality_gate_failed"].event_type)
+        self.assertEqual("credit_restored", rules["no_usable_review"].event_type)
+        self.assertEqual("credit_refunded", rules["partial_result_declined"].event_type)
+
+        for index, rule in enumerate(rules.values(), start=1):
+            self.assertEqual("selected_moment_vod", rule.review_scope)
+            self.assertEqual(1, rule.quantity_delta)
+            self.assertFalse(rule.consumes_credit)
+            self.assertFalse(rule.publishes_usable_review)
+
+            ledger_entry = create_layer_5_credit_ledger_entry(
+                id=f"restore-{index}",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                event_type=rule.event_type,
+                reason_code=rule.outcome,
+                quantity_delta=rule.quantity_delta,
+            )
+            self.assertEqual(rule.outcome, ledger_entry.reason_code)
+            self.assertGreater(ledger_entry.quantity_delta, 0)
+
+        with self.assertRaises(ValueError):
+            Layer5CreditRestorationRule(
+                outcome="quality_gate_failed",
+                event_type="credit_consumed",
+                player_copy="Charge for the failed review.",
+                consumes_credit=True,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5CreditRestorationRule(
+                outcome="no_usable_review",
+                event_type="credit_restored",
+                player_copy="Restore a future full-game VOD credit.",
+            )
+
     def test_usage_metering_is_tenant_scoped_post_game_and_current_scope_only(self) -> None:
         timeline_usage = create_layer_5_usage_meter_event(
             id="usage-1",
@@ -464,6 +521,115 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 vod_consent_required=True,
                 chat_consent_required=True,
                 copy_text="selected-moment credit terms",
+            )
+
+    def test_riot_disclaimers_are_visible_without_endorsement_claims(self) -> None:
+        surfaces = {surface.surface_key: surface for surface in layer_5_riot_disclaimer_surfaces()}
+
+        self.assertEqual({"billing_checkout", "vod_consent", "report_footer"}, set(surfaces))
+        for surface in surfaces.values():
+            self.assertTrue(surface.visible_before_checkout)
+            self.assertTrue(surface.visible_on_billing_page)
+            self.assertTrue(surface.visible_on_vod_or_report_surface)
+            self.assertFalse(surface.riot_endorsement_claimed)
+            self.assertIn("Riot Games", surface.copy_text)
+            self.assertIn("does not endorse", surface.copy_text)
+
+        with self.assertRaises(ValueError):
+            Layer5RiotDisclaimerSurface(
+                surface_key="billing_checkout",
+                copy_text="Riot Games supports this service.",
+                riot_endorsement_claimed=True,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5RiotDisclaimerSurface(
+                surface_key="vod_consent",
+                copy_text="AI LoL Coach is independent.",
+                visible_before_checkout=False,
+            )
+
+    def test_privacy_controls_are_available_to_all_tiers_with_sync_disable_paths(
+        self,
+    ) -> None:
+        surfaces = {surface.right_key: surface for surface in layer_5_privacy_control_surfaces()}
+
+        self.assertEqual(
+            {
+                "privacy_controls",
+                "account_unlinking",
+                "report_deletion",
+                "vod_deletion",
+                "chat_deletion",
+                "export",
+                "share_link_revocation",
+                "billing_cancellation",
+            },
+            set(surfaces),
+        )
+        for surface in surfaces.values():
+            self.assertTrue(surface.available_to_free_tier)
+            self.assertTrue(surface.available_to_paid_tiers)
+            self.assertFalse(surface.requires_subscription)
+        for right_key in {
+            "report_deletion",
+            "vod_deletion",
+            "chat_deletion",
+            "share_link_revocation",
+        }:
+            self.assertTrue(surfaces[right_key].synchronous_deletion_effect)
+
+        with self.assertRaises(ValueError):
+            Layer5PrivacyControlSurface(
+                right_key="report_deletion",
+                copy_text="Pay to delete reports.",
+                requires_subscription=True,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5PrivacyControlSurface(
+                right_key="vod_deletion",
+                copy_text="Delayed VOD deletion.",
+                synchronous_deletion_effect=False,
+            )
+
+    def test_vod_and_chat_consent_surfaces_require_opt_in_without_live_or_unscoped_use(
+        self,
+    ) -> None:
+        surfaces = {surface.consent_key: surface for surface in layer_5_vod_chat_consent_surfaces()}
+
+        self.assertEqual(
+            {"selected_moment_vod_processing", "reviewed_evidence_chat"},
+            set(surfaces),
+        )
+        for surface in surfaces.values():
+            self.assertTrue(surface.requires_explicit_opt_in)
+            self.assertTrue(surface.withdrawal_available)
+            self.assertTrue(surface.stores_user_consent_event)
+            self.assertFalse(surface.active_match_use_allowed)
+            self.assertFalse(surface.server_secret_exposed)
+            self.assertFalse(surface.opens_unscoped_chat)
+            self.assertFalse(surface.player_pov_claim_allowed_from_replay)
+
+        with self.assertRaises(ValueError):
+            Layer5VodChatConsentSurface(
+                consent_key="selected_moment_vod_processing",
+                copy_text="Analyze the current live match.",
+                active_match_use_allowed=True,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5VodChatConsentSurface(
+                consent_key="reviewed_evidence_chat",
+                copy_text="Ask anything about League.",
+                opens_unscoped_chat=True,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5VodChatConsentSurface(
+                consent_key="selected_moment_vod_processing",
+                copy_text="Treat replay-world VOD as player POV.",
+                player_pov_claim_allowed_from_replay=True,
             )
 
     def test_upgrade_prompts_follow_useful_card_habit_and_current_l5_triggers(self) -> None:
