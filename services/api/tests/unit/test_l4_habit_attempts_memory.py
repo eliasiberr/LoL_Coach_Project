@@ -257,6 +257,61 @@ def test_persistent_memory_contract_includes_finding_feedback__T_L4_IT_010():
         )
 
 
+def test_finding_feedback_statuses_cover_basic_layer4_contract__T_L4_UT_129():
+    resolved_at = datetime(2026, 5, 6, tzinfo=UTC)
+    feedback_by_status = {
+        status: record_user_finding_feedback(
+            id=f"feedback-{status}",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            finding_id=f"finding-{status}",
+            feedback_value=status,
+            feedback_note=f"Feedback note for {status.replace('_', ' ')}.",
+        )
+        for status in FINDING_FEEDBACK_VALUES
+    }
+
+    assert tuple(feedback_by_status) == FINDING_FEEDBACK_VALUES
+    assert {feedback.feedback_value for feedback in feedback_by_status.values()} == set(
+        FINDING_FEEDBACK_VALUES
+    )
+    assert {
+        feedback.schema_version for feedback in feedback_by_status.values()
+    } == {"user_feedback_on_finding.v1"}
+    assert feedback_by_status["wrong"].dispute_resolved_at is None
+
+    resolved_wrong_feedback = record_user_finding_feedback(
+        id="feedback-wrong-resolved",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        finding_id="finding-wrong",
+        feedback_value="wrong",
+        feedback_note="The cited event described a different fight.",
+        dispute_resolved_at=resolved_at,
+    )
+    assert resolved_wrong_feedback.dispute_resolved_at == resolved_at
+
+    with pytest.raises(ValueError, match="feedback_note is required"):
+        record_user_finding_feedback(
+            id="feedback-empty-note",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            finding_id="finding-1",
+            feedback_value="too_generic",
+            feedback_note=" ",
+        )
+
+    with pytest.raises(ValueError, match="500 characters or fewer"):
+        record_user_finding_feedback(
+            id="feedback-long-note",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            finding_id="finding-1",
+            feedback_value="not_actionable",
+            feedback_note="x" * 501,
+        )
+
+
 def test_one_game_focus_habit_stays_separate_from_recurring_patterns__T_L4_UT_133():
     one_game_habit = create_practice_habit_assignment(
         id="habit-one-game-vod",
