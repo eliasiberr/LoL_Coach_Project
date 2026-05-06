@@ -8,6 +8,7 @@ from app.chat_contract import (
     LAYER_6_BOUNDARY_CHECK_IDS,
     LAYER_6_RETRIEVAL_ORDER,
     LAYER_6_SUPPORT_LABELS,
+    ChatRetrievalChunk,
     Layer6ComplianceBoundary,
     ReviewedMomentFollowupAction,
     ReviewedMomentRetrievalPlan,
@@ -16,6 +17,7 @@ from app.chat_contract import (
     build_reviewed_moment_retrieval_plan,
     create_reviewed_moment_followup_contract,
     resolve_reviewed_moment_followup_scope,
+    retrieve_reviewed_moment_chunks,
 )
 from app.source_lifecycle import (
     SourceLifecycleError,
@@ -83,6 +85,24 @@ def build_selection(**overrides: object):
     }
     values.update(overrides)
     return ReviewedMomentSelection(**values)
+
+
+def build_chunk(**overrides: object):
+    values: dict[str, Any] = {
+        "chunk_id": "chunk-reviewed",
+        "retrieval_stage": "match_specific_reviewed_evidence",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "match_id": "NA1_123",
+        "reviewed_moment_id": "moment-1",
+        "source_object_id": "evidence-source-1",
+        "evidence_item_id": "evidence-1",
+        "finding_id": "finding-1",
+        "support_label": "timeline_supported",
+        "rank_score": 0.9,
+    }
+    values.update(overrides)
+    return ChatRetrievalChunk(**values)
 
 
 class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
@@ -156,6 +176,161 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
         )
         self.assertEqual("moment-1", plan.chat_filters["reviewed_moment_id"])
 
+    def test_evidence_scoped_retrieval_filters_before_ranking__T_L6_UT_067(self) -> None:
+        plan = build_reviewed_moment_retrieval_plan(
+            scope=build_scope(),
+            source_lifecycle_registry=build_registry(),
+        )
+        wrong_tenant_high_rank = build_chunk(
+            chunk_id="chunk-cross-tenant",
+            tenant_id="tenant-2",
+            rank_score=100.0,
+        )
+        wrong_moment_high_rank = build_chunk(
+            chunk_id="chunk-wrong-moment",
+            reviewed_moment_id="moment-2",
+            rank_score=90.0,
+        )
+        wrong_source_high_rank = build_chunk(
+            chunk_id="chunk-wrong-source",
+            source_object_id="other-source",
+            rank_score=80.0,
+        )
+        valid_low_rank = build_chunk(chunk_id="chunk-valid", rank_score=0.1)
+
+        result = retrieve_reviewed_moment_chunks(
+            plan=plan,
+            candidate_chunks=(
+                wrong_tenant_high_rank,
+                wrong_moment_high_rank,
+                wrong_source_high_rank,
+                valid_low_rank,
+            ),
+        )
+
+        self.assertTrue(result.filters_applied_before_ranking)
+        self.assertEqual(
+            ("chunk-valid",),
+            tuple(chunk.chunk_id for chunk in result.retrieved_chunks),
+        )
+        self.assertEqual(
+            ("chunk-cross-tenant", "chunk-wrong-moment", "chunk-wrong-source"),
+            result.blocked_chunk_ids,
+        )
+        self.assertTrue(result.cites_reviewed_evidence)
+
+    def test_retrieval_order_uses_reviewed_evidence_before_memory_and_knowledge__T_L6_UX_029(
+        self,
+    ) -> None:
+        plan = build_reviewed_moment_retrieval_plan(
+            scope=build_scope(support_labels=("timeline_supported", "knowledge_based")),
+            source_lifecycle_registry=build_registry(),
+        )
+        knowledge = build_chunk(
+            chunk_id="chunk-knowledge",
+            retrieval_stage="generic_knowledge_labeled_context",
+            support_label="knowledge_based",
+            rank_score=99.0,
+        )
+        memory = build_chunk(
+            chunk_id="chunk-memory",
+            retrieval_stage="scoped_mistake_memory",
+            rank_score=50.0,
+        )
+        reviewed = build_chunk(
+            chunk_id="chunk-reviewed",
+            retrieval_stage="match_specific_reviewed_evidence",
+            rank_score=0.1,
+        )
+
+        result = retrieve_reviewed_moment_chunks(
+            plan=plan,
+            candidate_chunks=(knowledge, memory, reviewed),
+        )
+
+        self.assertEqual(
+            (
+                "match_specific_reviewed_evidence",
+                "scoped_mistake_memory",
+                "generic_knowledge_labeled_context",
+            ),
+            result.retrieval_stage_order,
+        )
+        self.assertEqual(
+            ("chunk-reviewed", "chunk-memory", "chunk-knowledge"),
+            tuple(chunk.chunk_id for chunk in result.retrieved_chunks),
+        )
+
+    def test_active_and_deleted_chunks_are_blocked_before_ranking__T_L6_CC_013_T_L6_SEC_014(
+        self,
+    ) -> None:
+        plan = build_reviewed_moment_retrieval_plan(
+            scope=build_scope(),
+            source_lifecycle_registry=build_registry(),
+        )
+        active_high_rank = build_chunk(
+            chunk_id="chunk-active",
+            source_session_state="active",
+            rank_score=100.0,
+        )
+        deleted_high_rank = build_chunk(
+            chunk_id="chunk-deleted",
+            source_deleted_at="2026-05-06T20:00:00Z",
+            rank_score=90.0,
+        )
+        disabled_high_rank = build_chunk(
+            chunk_id="chunk-disabled",
+            model_context_allowed=False,
+            rank_score=80.0,
+        )
+        valid_low_rank = build_chunk(chunk_id="chunk-valid", rank_score=0.1)
+
+        result = retrieve_reviewed_moment_chunks(
+            plan=plan,
+            candidate_chunks=(
+                active_high_rank,
+                deleted_high_rank,
+                disabled_high_rank,
+                valid_low_rank,
+            ),
+        )
+
+        self.assertEqual(
+            ("chunk-valid",),
+            tuple(chunk.chunk_id for chunk in result.retrieved_chunks),
+        )
+        self.assertEqual(
+            ("chunk-active", "chunk-deleted", "chunk-disabled"),
+            result.blocked_chunk_ids,
+        )
+        self.assertEqual(
+            ("T-L6-IT-006", "T-L6-SEC-014", "T-L6-SEC-014"),
+            tuple(check["check_id"] for check in result.quality_checks),
+        )
+
+    def test_chat_latency_gate_records_pre_ranking_filters_and_budget__T_L6_PERF_900(self) -> None:
+        plan = build_reviewed_moment_retrieval_plan(
+            scope=build_scope(),
+            source_lifecycle_registry=build_registry(),
+        )
+
+        result = retrieve_reviewed_moment_chunks(
+            plan=plan,
+            candidate_chunks=(build_chunk(),),
+            latency_budget_ms=500,
+        )
+
+        self.assertEqual(500, result.latency_budget_ms)
+        self.assertTrue(result.filters_applied_before_ranking)
+        self.assertTrue(result.cites_reviewed_evidence)
+
+        with self.assertRaises(ValueError):
+            retrieve_reviewed_moment_chunks(
+                plan=plan,
+                candidate_chunks=(build_chunk(),),
+                latency_budget_ms=0,
+            )
+
     def test_scope_resolver_blocks_unresolved_or_not_ready_selection__T_L6_UX_027(
         self,
     ) -> None:
@@ -200,6 +375,7 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
         self.assertEqual("NA1_123", plan.chat_filters["match_scope_id"])
         self.assertEqual("moment-1", plan.chat_filters["reviewed_moment_id"])
         self.assertTrue(plan.chat_filters["reviewed_evidence_only"])
+        self.assertTrue(plan.chat_filters["exclude_active_or_unfinalized"])
         self.assertEqual(("evidence-source-1",), plan.source_filters["source_object_ids"])
         self.assertIsNone(plan.source_filters["source_deleted_at"])
         self.assertTrue(plan.source_filters["model_context_allowed"])
@@ -261,6 +437,7 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
             "match_scope_id": "NA1_123",
             "reviewed_moment_id": "moment-1",
             "reviewed_evidence_only": True,
+            "exclude_active_or_unfinalized": True,
         }
         source_filters: dict[str, object] = {
             "source_object_ids": ("evidence-source-1",),

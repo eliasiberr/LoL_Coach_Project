@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from app.active_match_lockout import assert_post_game_source_session
+from app.active_match_lockout import (
+    ActiveMatchLockoutError,
+    assert_post_game_source_session,
+    build_post_game_retrieval_filters,
+)
 from app.source_lifecycle import SourceLifecycleRegistry, build_source_retrieval_filters
 from app.tenant import TenantScope, build_chat_retrieval_filters
 
@@ -52,6 +56,7 @@ LAYER_6_BOUNDARY_CHECK_IDS: frozenset[str] = frozenset(
         "T-L6-CC-023",
     }
 )
+LAYER_6_CHAT_LATENCY_BUDGET_MS = 750
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,12 +285,78 @@ class ReviewedMomentRetrievalPlan:
             raise ValueError("chat retrieval filters must bind the reviewed moment")
         if self.chat_filters.get("reviewed_evidence_only") is not True:
             raise ValueError("chat filters must require reviewed evidence")
+        if self.chat_filters.get("exclude_active_or_unfinalized") is not True:
+            raise ValueError("chat filters must exclude active or unfinalized source sessions")
         if self.source_filters.get("source_object_ids") != self.scope.source_object_ids:
             raise ValueError("source filters must bind the allowed source objects")
         if self.source_filters.get("source_deleted_at") is not None:
             raise ValueError("source filters must exclude deleted sources")
         if self.source_filters.get("model_context_allowed") is not True:
             raise ValueError("source filters must allow only model-context-eligible sources")
+
+
+@dataclass(frozen=True, slots=True)
+class ChatRetrievalChunk:
+    chunk_id: str
+    retrieval_stage: Layer6RetrievalStage
+    tenant_id: str
+    user_id: str
+    match_id: str
+    reviewed_moment_id: str
+    source_object_id: str
+    evidence_item_id: str
+    finding_id: str
+    support_label: Layer6SupportLabel
+    source_session_state: str = "published"
+    publication_state: str = "published"
+    retrieval_allowed: bool = True
+    model_context_allowed: bool = True
+    source_deleted_at: str | None = None
+    rank_score: float = 0.0
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("chunk_id", self.chunk_id),
+            ("tenant_id", self.tenant_id),
+            ("user_id", self.user_id),
+            ("match_id", self.match_id),
+            ("reviewed_moment_id", self.reviewed_moment_id),
+            ("source_object_id", self.source_object_id),
+            ("evidence_item_id", self.evidence_item_id),
+            ("finding_id", self.finding_id),
+        ):
+            _require_non_empty(field_name, value)
+        _require_allowed(
+            "retrieval_stage",
+            self.retrieval_stage,
+            frozenset(LAYER_6_RETRIEVAL_ORDER),
+        )
+        _require_allowed("support_label", self.support_label, LAYER_6_SUPPORT_LABELS)
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewedMomentRetrievalResult:
+    retrieved_chunks: tuple[ChatRetrievalChunk, ...]
+    blocked_chunk_ids: tuple[str, ...]
+    quality_checks: tuple[dict[str, str | None], ...]
+    filters_applied_before_ranking: bool = True
+    latency_budget_ms: int = LAYER_6_CHAT_LATENCY_BUDGET_MS
+
+    @property
+    def retrieval_stage_order(self) -> tuple[Layer6RetrievalStage, ...]:
+        ordered_stages: list[Layer6RetrievalStage] = []
+        for chunk in self.retrieved_chunks:
+            if chunk.retrieval_stage not in ordered_stages:
+                ordered_stages.append(chunk.retrieval_stage)
+        return tuple(ordered_stages)
+
+    @property
+    def cites_reviewed_evidence(self) -> bool:
+        return any(
+            chunk.retrieval_stage == "match_specific_reviewed_evidence"
+            and bool(chunk.evidence_item_id)
+            for chunk in self.retrieved_chunks
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -396,14 +467,18 @@ def build_reviewed_moment_retrieval_plan(
         scope.source_object_ids,
         blocked_resource="chat_retrieval",
     )
-    return ReviewedMomentRetrievalPlan(
-        scope=scope,
-        retrieval_order=LAYER_6_RETRIEVAL_ORDER,
-        chat_filters=build_chat_retrieval_filters(
+    chat_filters: dict[str, object] = dict(
+        build_chat_retrieval_filters(
             scope.tenant_scope,
             match_scope_id=scope.match_id,
             reviewed_moment_id=scope.reviewed_moment_id,
-        ),
+        )
+    )
+    chat_filters.update(build_post_game_retrieval_filters())
+    return ReviewedMomentRetrievalPlan(
+        scope=scope,
+        retrieval_order=LAYER_6_RETRIEVAL_ORDER,
+        chat_filters=chat_filters,
         source_filters=build_source_retrieval_filters(
             scope.tenant_scope,
             source_object_ids=scope.source_object_ids,
@@ -424,6 +499,93 @@ def create_reviewed_moment_followup_contract(
             source_lifecycle_registry=source_lifecycle_registry,
         ),
         compliance_boundary=Layer6ComplianceBoundary(),
+    )
+
+
+def retrieve_reviewed_moment_chunks(
+    *,
+    plan: ReviewedMomentRetrievalPlan,
+    candidate_chunks: tuple[ChatRetrievalChunk, ...],
+    latency_budget_ms: int = LAYER_6_CHAT_LATENCY_BUDGET_MS,
+) -> ReviewedMomentRetrievalResult:
+    if latency_budget_ms <= 0:
+        raise ValueError("chat retrieval latency budget must be positive")
+
+    eligible_chunks: list[ChatRetrievalChunk] = []
+    blocked_chunk_ids: list[str] = []
+    quality_checks: list[dict[str, str | None]] = []
+
+    for chunk in candidate_chunks:
+        if not _chunk_matches_resolved_scope(plan, chunk):
+            blocked_chunk_ids.append(chunk.chunk_id)
+            continue
+
+        try:
+            assert_post_game_source_session(
+                chunk.source_session_state,
+                operation="chat_retrieval",
+            )
+        except ActiveMatchLockoutError as exc:
+            blocked_chunk_ids.append(chunk.chunk_id)
+            quality_checks.append(exc.violation.as_quality_check_row(check_id="T-L6-IT-006"))
+            continue
+
+        if not _chunk_source_is_retrieval_allowed(chunk):
+            blocked_chunk_ids.append(chunk.chunk_id)
+            quality_checks.append(
+                {
+                    "check_id": "T-L6-SEC-014",
+                    "status": "blocked",
+                    "error_code": "source_retrieval_disabled",
+                    "reason": "deleted or disabled source chunks cannot enter chat retrieval",
+                    "blocked_resource": "chat_retrieval",
+                    "source_object_id": chunk.source_object_id,
+                    "tenant_id": plan.scope.tenant_id,
+                    "user_id": plan.scope.user_id,
+                }
+            )
+            continue
+
+        eligible_chunks.append(chunk)
+
+    return ReviewedMomentRetrievalResult(
+        retrieved_chunks=tuple(sorted(eligible_chunks, key=_chat_chunk_order_key)),
+        blocked_chunk_ids=tuple(blocked_chunk_ids),
+        quality_checks=tuple(quality_checks),
+        filters_applied_before_ranking=True,
+        latency_budget_ms=latency_budget_ms,
+    )
+
+
+def _chat_chunk_order_key(chunk: ChatRetrievalChunk) -> tuple[int, float, str]:
+    return (
+        LAYER_6_RETRIEVAL_ORDER.index(chunk.retrieval_stage),
+        -chunk.rank_score,
+        chunk.chunk_id,
+    )
+
+
+def _chunk_matches_resolved_scope(
+    plan: ReviewedMomentRetrievalPlan,
+    chunk: ChatRetrievalChunk,
+) -> bool:
+    scope = plan.scope
+    return (
+        chunk.tenant_id == scope.tenant_id
+        and chunk.user_id == scope.user_id
+        and chunk.match_id == scope.match_id
+        and chunk.reviewed_moment_id == scope.reviewed_moment_id
+        and chunk.source_object_id in scope.source_object_ids
+        and chunk.evidence_item_id in scope.evidence_item_ids
+        and chunk.finding_id in scope.reviewed_finding_ids
+        and chunk.support_label in scope.support_labels
+        and chunk.publication_state == "published"
+    )
+
+
+def _chunk_source_is_retrieval_allowed(chunk: ChatRetrievalChunk) -> bool:
+    return (
+        chunk.retrieval_allowed and chunk.model_context_allowed and chunk.source_deleted_at is None
     )
 
 
