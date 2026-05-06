@@ -42,6 +42,7 @@ PatternLifecycleState = Literal[
     "source_removed",
 ]
 PatternPolarity = Literal["mistake", "positive_strength"]
+MemoryContextSurface = Literal["future_report", "controlled_reviewed_moment_chat"]
 AdcBetaPatternKey = Literal[
     "adc_death_before_objective",
     "adc_unsafe_fight_entry",
@@ -99,6 +100,10 @@ HABIT_ATTEMPT_STATUSES: tuple[HabitAttemptStatus, ...] = (
 )
 HABIT_KINDS: tuple[HabitKind, ...] = ("current_focus_habit", "one_game_focus_habit")
 HABIT_STATUSES: tuple[HabitStatus, ...] = ("active", "completed", "expired", "replaced")
+MEMORY_CONTEXT_SURFACES: tuple[MemoryContextSurface, ...] = (
+    "future_report",
+    "controlled_reviewed_moment_chat",
+)
 PATTERN_LIFECYCLE_STATES: tuple[PatternLifecycleState, ...] = (
     "candidate",
     "watchlist_pattern",
@@ -315,6 +320,7 @@ class MemoryEligibleFindingOccurrence:
     support_label: SupportLabel
     memory_eligible: bool
     claim_id: str | None = None
+    evidence_item_id: str | None = None
     feedback_value: FindingFeedbackValue | None = None
     feedback_resolved_at: datetime | None = None
     source_deleted_at: datetime | None = None
@@ -332,8 +338,52 @@ class MemoryEligibleFindingOccurrence:
             raise ValueError("ranked_game_index must be 1 or greater")
         if self.claim_id is not None:
             _require_non_empty("claim_id", self.claim_id)
+        if self.evidence_item_id is not None:
+            _require_non_empty("evidence_item_id", self.evidence_item_id)
         if self.feedback_value is not None:
             _require_allowed("feedback_value", self.feedback_value, FINDING_FEEDBACK_VALUES)
+
+
+@dataclass(frozen=True, slots=True)
+class CitedPatternMemoryContext:
+    tenant_id: str
+    user_id: str
+    pattern_id: str
+    pattern_key: AdcBetaPatternKey
+    lifecycle_state: PatternLifecycleState
+    finding_id: str
+    claim_id: str
+    evidence_item_id: str
+    support_label: SupportLabel
+    summary: str
+    surfaces: tuple[MemoryContextSurface, ...]
+    source_report_id: str | None = None
+    schema_version: str = L4_MISTAKE_PATTERN_OCCURRENCE_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("tenant_id", self.tenant_id),
+            ("user_id", self.user_id),
+            ("pattern_id", self.pattern_id),
+            ("finding_id", self.finding_id),
+            ("claim_id", self.claim_id),
+            ("evidence_item_id", self.evidence_item_id),
+            ("summary", self.summary),
+        ):
+            _require_non_empty(field_name, value)
+        if self.source_report_id is not None:
+            _require_non_empty("source_report_id", self.source_report_id)
+        _require_allowed("pattern_key", self.pattern_key, ADC_BETA_PATTERN_KEYS)
+        _require_allowed("lifecycle_state", self.lifecycle_state, PATTERN_LIFECYCLE_STATES)
+        _require_allowed("support_label", self.support_label, tuple(OCCURRENCE_BASE_WEIGHTS))
+        if self.lifecycle_state in {"candidate", "archived", "source_removed"}:
+            raise ValueError("memory context requires an active cited pattern state")
+        if self.support_label in {"knowledge_based", "limited_data"}:
+            raise ValueError("memory context requires cited timeline/VOD/local/stat evidence")
+        if not self.surfaces:
+            raise ValueError("memory context must name at least one cited retrieval surface")
+        for surface in self.surfaces:
+            _require_allowed("surface", surface, MEMORY_CONTEXT_SURFACES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -816,6 +866,68 @@ def promotion_candidate_from_memory_eligible_findings(
             occurrence.evidence_backed_repeatable_cue for occurrence, _ in counted_occurrences
         ),
     )
+
+
+def build_cited_pattern_memory_context(
+    occurrences: tuple[MemoryEligibleFindingOccurrence, ...],
+    *,
+    tenant_id: str,
+    user_id: str,
+    pattern_id: str,
+    pattern_key: AdcBetaPatternKey,
+    lifecycle_state: PatternLifecycleState,
+    summary: str,
+    surfaces: tuple[MemoryContextSurface, ...] = (
+        "future_report",
+        "controlled_reviewed_moment_chat",
+    ),
+    source_report_id: str | None = None,
+) -> tuple[CitedPatternMemoryContext, ...]:
+    _require_non_empty("tenant_id", tenant_id)
+    _require_non_empty("user_id", user_id)
+    _require_non_empty("pattern_id", pattern_id)
+    _require_non_empty("summary", summary)
+    _require_allowed("pattern_key", pattern_key, ADC_BETA_PATTERN_KEYS)
+    _require_allowed("lifecycle_state", lifecycle_state, PATTERN_LIFECYCLE_STATES)
+
+    cited_context: list[CitedPatternMemoryContext] = []
+    for occurrence in occurrences:
+        if (
+            not occurrence.memory_eligible
+            or occurrence.source_deleted_at is not None
+            or not occurrence.same_role_or_champion_family
+        ):
+            continue
+        if not occurrence.claim_id or not occurrence.evidence_item_id:
+            raise ValueError(
+                "memory context requires finding, claim, and evidence refs "
+                "for every cited occurrence"
+            )
+        if occurrence_weight(
+            occurrence.support_label,
+            limited_data=occurrence.limited_data,
+            feedback_value=occurrence.feedback_value,
+        ) <= Decimal("0"):
+            continue
+        cited_context.append(
+            CitedPatternMemoryContext(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                pattern_id=pattern_id,
+                pattern_key=pattern_key,
+                lifecycle_state=lifecycle_state,
+                finding_id=occurrence.finding_id,
+                claim_id=occurrence.claim_id,
+                evidence_item_id=occurrence.evidence_item_id,
+                support_label=occurrence.support_label,
+                summary=summary,
+                surfaces=surfaces,
+                source_report_id=source_report_id,
+            )
+        )
+    if not cited_context:
+        raise ValueError("memory context requires at least one eligible cited occurrence")
+    return tuple(cited_context)
 
 
 def summarize_attempt_window(attempts: tuple[HabitAttempt, ...]) -> str:

@@ -8,10 +8,12 @@ from app.memory_policy import (
     ADC_BETA_PATTERN_KEYS,
     FINDING_FEEDBACK_VALUES,
     HABIT_ATTEMPT_STATUSES,
+    MEMORY_CONTEXT_SURFACES,
     FindingFeedbackValue,
     MemoryEligibleFindingOccurrence,
     PromotionCandidate,
     adc_beta_pattern_definition,
+    build_cited_pattern_memory_context,
     create_next_three_habit_attempts,
     create_practice_habit_assignment,
     initial_adc_beta_patterns,
@@ -799,6 +801,84 @@ def test_source_deletion_scope_and_recency_recalculate_candidate__T_L4_SEC_012()
         raise AssertionError("recalculated candidate should remain watchlist-eligible")
     if qualifies_for_promotion(candidate, "active_pattern"):
         raise AssertionError("deleted/stale/cross-role evidence must prevent active promotion")
+
+
+def test_memory_context_is_cited_pattern_evidence_not_uncited_model_memory__T_L4_UT_138():
+    contexts = build_cited_pattern_memory_context(
+        (
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-reset-1",
+                claim_id="claim-reset-1",
+                evidence_item_id="evidence-reset-1",
+                riot_match_id="NA1_7001",
+                support_label="timeline_supported",
+                memory_eligible=True,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-reset-deleted",
+                claim_id="claim-reset-deleted",
+                evidence_item_id="evidence-reset-deleted",
+                riot_match_id="NA1_7002",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+                source_deleted_at=datetime(2026, 5, 6, tzinfo=UTC),
+            ),
+        ),
+        tenant_id="tenant-1",
+        user_id="user-1",
+        pattern_id="pattern-reset",
+        pattern_key="adc_bad_reset_before_fight",
+        lifecycle_state="active_pattern",
+        summary="Repeated late reset before dragon setup.",
+        source_report_id="report-reset-1",
+    )
+
+    assert len(contexts) == 1
+    context = contexts[0]
+    assert context.finding_id == "finding-reset-1"
+    assert context.claim_id == "claim-reset-1"
+    assert context.evidence_item_id == "evidence-reset-1"
+    assert context.source_report_id == "report-reset-1"
+    assert context.surfaces == MEMORY_CONTEXT_SURFACES
+    assert context.lifecycle_state == "active_pattern"
+
+    with pytest.raises(ValueError, match="finding, claim, and evidence refs"):
+        build_cited_pattern_memory_context(
+            (
+                MemoryEligibleFindingOccurrence(
+                    finding_id="finding-uncited",
+                    riot_match_id="NA1_7003",
+                    support_label="timeline_supported",
+                    memory_eligible=True,
+                ),
+            ),
+            tenant_id="tenant-1",
+            user_id="user-1",
+            pattern_id="pattern-reset",
+            pattern_key="adc_bad_reset_before_fight",
+            lifecycle_state="active_pattern",
+            summary="This cannot enter model context without citations.",
+        )
+
+    with pytest.raises(ValueError, match="active cited pattern state"):
+        build_cited_pattern_memory_context(
+            (
+                MemoryEligibleFindingOccurrence(
+                    finding_id="finding-archived",
+                    claim_id="claim-archived",
+                    evidence_item_id="evidence-archived",
+                    riot_match_id="NA1_7004",
+                    support_label="timeline_supported",
+                    memory_eligible=True,
+                ),
+            ),
+            tenant_id="tenant-1",
+            user_id="user-1",
+            pattern_id="pattern-reset",
+            pattern_key="adc_bad_reset_before_fight",
+            lifecycle_state="source_removed",
+            summary="Deleted source memory must not be retrieved.",
+        )
 
 
 def test_attempt_window_summary_graduates_regresses_or_requests_vod__T_L4_UT_049_and_050():
