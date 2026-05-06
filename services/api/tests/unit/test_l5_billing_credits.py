@@ -12,12 +12,14 @@ from sqlalchemy import create_engine, inspect
 from app.entitlements import (
     Layer5CoherenceGate,
     Layer5PlanLimit,
+    Layer5ReportCap,
     Layer5ReviewCreditLedgerEntry,
     Layer5StripeBillingContract,
     create_layer_5_credit_ledger_entry,
     layer_5_billing_disclosure,
     layer_5_coherence_gate,
     layer_5_plan_limits,
+    layer_5_report_caps,
     layer_5_selected_moment_credit_scope,
     layer_5_stripe_contract,
 )
@@ -84,6 +86,130 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 selected_moment_vod_credits_monthly=4,
                 selected_moment_vod_addon_allowed=True,
                 full_game_vod_enabled=True,
+            )
+
+    def test_free_coach_memo_report_cap_keeps_one_card_one_positive_and_one_habit(
+        self,
+    ) -> None:
+        caps = {cap.cap_key: cap for cap in layer_5_report_caps()}
+        free_cap = caps["free_coach_memo"]
+
+        self.assertEqual(1, free_cap.min_major_findings)
+        self.assertEqual(1, free_cap.max_major_findings)
+        self.assertEqual(1, free_cap.primary_finding_count)
+        self.assertEqual(1, free_cap.positive_behavior_count)
+        self.assertEqual(1, free_cap.habit_count)
+        self.assertFalse(free_cap.secondary_material_competes_with_primary_habit)
+        self.assertFalse(free_cap.primary_clip_link_required)
+
+        with self.assertRaises(ValueError):
+            Layer5ReportCap(
+                cap_key="free_coach_memo",
+                report_depth="free_coach_memo",
+                min_major_findings=1,
+                max_major_findings=2,
+                primary_finding_count=1,
+                positive_behavior_count=1,
+                habit_count=1,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5ReportCap(
+                cap_key="free_coach_memo",
+                report_depth="free_coach_memo",
+                min_major_findings=1,
+                max_major_findings=1,
+                primary_finding_count=1,
+                positive_behavior_count=1,
+                habit_count=1,
+                secondary_material_competes_with_primary_habit=True,
+            )
+
+    def test_core_habit_coach_report_cap_limits_findings_and_keeps_habit_dominant(
+        self,
+    ) -> None:
+        caps = {cap.cap_key: cap for cap in layer_5_report_caps()}
+        core_cap = caps["core_habit_coach"]
+
+        self.assertEqual(3, core_cap.min_major_findings)
+        self.assertEqual(6, core_cap.max_major_findings)
+        self.assertEqual(1, core_cap.habit_count)
+        self.assertTrue(core_cap.primary_habit_dominant)
+        self.assertTrue(core_cap.low_impact_extras_moved_to_notes)
+        self.assertFalse(core_cap.primary_clip_link_required)
+
+        with self.assertRaises(ValueError):
+            Layer5ReportCap(
+                cap_key="core_habit_coach",
+                report_depth="core_habit_coach",
+                min_major_findings=3,
+                max_major_findings=7,
+                primary_finding_count=1,
+                positive_behavior_count=1,
+                habit_count=1,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5ReportCap(
+                cap_key="core_habit_coach",
+                report_depth="core_habit_coach",
+                min_major_findings=3,
+                max_major_findings=6,
+                primary_finding_count=1,
+                positive_behavior_count=1,
+                habit_count=1,
+                primary_habit_dominant=False,
+            )
+
+    def test_selected_moment_vod_report_cap_stays_clip_linked_without_full_game_scope(
+        self,
+    ) -> None:
+        caps = {cap.cap_key: cap for cap in layer_5_report_caps()}
+        vod_cap = caps["selected_moment_vod_review"]
+
+        self.assertEqual(1, vod_cap.primary_finding_count)
+        self.assertEqual(1, vod_cap.max_major_findings)
+        self.assertTrue(vod_cap.primary_clip_link_required)
+        self.assertTrue(vod_cap.supporting_notes_tied_to_same_habit)
+        self.assertFalse(vod_cap.full_game_expansion_allowed)
+        self.assertFalse(vod_cap.role_phase_expansion_allowed)
+
+        with self.assertRaises(ValueError):
+            Layer5ReportCap(
+                cap_key="selected_moment_vod_review",
+                report_depth="selected_moment_vod_review",
+                min_major_findings=1,
+                max_major_findings=1,
+                primary_finding_count=1,
+                positive_behavior_count=1,
+                habit_count=1,
+                primary_clip_link_required=False,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5ReportCap(
+                cap_key="selected_moment_vod_review",
+                report_depth="selected_moment_vod_review",
+                min_major_findings=1,
+                max_major_findings=1,
+                primary_finding_count=1,
+                positive_behavior_count=1,
+                habit_count=1,
+                primary_clip_link_required=True,
+                supporting_notes_tied_to_same_habit=False,
+            )
+
+        with self.assertRaises(ValueError):
+            Layer5ReportCap(
+                cap_key="selected_moment_vod_review",
+                report_depth="selected_moment_vod_review",
+                min_major_findings=1,
+                max_major_findings=1,
+                primary_finding_count=1,
+                positive_behavior_count=1,
+                habit_count=1,
+                primary_clip_link_required=True,
+                full_game_expansion_allowed=True,
             )
 
     def test_credit_ledger_consumes_only_usable_selected_moment_reviews(self) -> None:

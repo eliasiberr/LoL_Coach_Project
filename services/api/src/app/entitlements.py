@@ -24,6 +24,11 @@ Layer5ReportDepth = Literal[
     "core_habit_coach",
     "selected_moment_vod_review",
 ]
+Layer5ReportCapKey = Literal[
+    "free_coach_memo",
+    "core_habit_coach",
+    "selected_moment_vod_review",
+]
 FeatureFlagKey = Literal["free_depth", "core_depth", "vod_depth"]
 FeatureFlagState = Literal[
     "available",
@@ -104,6 +109,9 @@ REPORT_DEPTHS: frozenset[str] = frozenset(
     {"free_coach_memo", "core_habit_coach", "provisional_review_unit"}
 )
 LAYER_5_REPORT_DEPTHS: frozenset[str] = frozenset(
+    {"free_coach_memo", "core_habit_coach", "selected_moment_vod_review"}
+)
+LAYER_5_REPORT_CAP_KEYS: frozenset[str] = frozenset(
     {"free_coach_memo", "core_habit_coach", "selected_moment_vod_review"}
 )
 USAGE_EVENT_TYPES: frozenset[str] = frozenset(
@@ -578,6 +586,76 @@ class Layer5PlanLimit:
 
 
 @dataclass(frozen=True, slots=True)
+class Layer5ReportCap:
+    cap_key: Layer5ReportCapKey
+    report_depth: Layer5ReportDepth
+    min_major_findings: int
+    max_major_findings: int
+    primary_finding_count: int
+    positive_behavior_count: int
+    habit_count: int
+    secondary_material_competes_with_primary_habit: bool = False
+    low_impact_extras_moved_to_notes: bool = True
+    primary_habit_dominant: bool = True
+    primary_clip_link_required: bool = False
+    supporting_notes_tied_to_same_habit: bool = True
+    full_game_expansion_allowed: bool = False
+    role_phase_expansion_allowed: bool = False
+
+    def __post_init__(self) -> None:
+        _require_allowed("cap_key", self.cap_key, LAYER_5_REPORT_CAP_KEYS)
+        _require_allowed("report_depth", self.report_depth, LAYER_5_REPORT_DEPTHS)
+        if self.min_major_findings < 0:
+            raise ValueError("minimum major findings cannot be negative")
+        if self.max_major_findings < self.min_major_findings:
+            raise ValueError("maximum major findings cannot be below the minimum")
+        if self.primary_finding_count != 1:
+            raise ValueError("L5 reports must name exactly one primary finding")
+        if self.positive_behavior_count != 1:
+            raise ValueError("L5 reports must preserve exactly one positive behavior")
+        if self.habit_count != 1:
+            raise ValueError("L5 reports must preserve exactly one next-game habit")
+        if self.secondary_material_competes_with_primary_habit:
+            raise ValueError("secondary material cannot compete with the primary habit")
+        if not self.primary_habit_dominant:
+            raise ValueError("one primary habit must remain dominant")
+        if self.full_game_expansion_allowed:
+            raise ValueError("full-game expansion waits for later VOD layers")
+        if self.role_phase_expansion_allowed:
+            raise ValueError("role-phase expansion waits for role expansion layers")
+
+        if self.cap_key == "free_coach_memo":
+            if self.report_depth != "free_coach_memo":
+                raise ValueError("Free cap must use Free Coach Memo depth")
+            if self.min_major_findings != 1 or self.max_major_findings != 1:
+                raise ValueError("Free Coach Memo publishes exactly one major finding")
+            if not self.low_impact_extras_moved_to_notes:
+                raise ValueError("Free low-impact extras must be suppressed or moved out of focus")
+            if self.primary_clip_link_required:
+                raise ValueError("Free timeline memo cannot require a VOD clip link")
+
+        if self.cap_key == "core_habit_coach":
+            if self.report_depth != "core_habit_coach":
+                raise ValueError("Core cap must use Core Habit Coach depth")
+            if self.min_major_findings != 3 or self.max_major_findings != 6:
+                raise ValueError("Core reports publish 3 to 6 major findings at most")
+            if not self.low_impact_extras_moved_to_notes:
+                raise ValueError("Core low-impact extras must move to notes or be suppressed")
+            if self.primary_clip_link_required:
+                raise ValueError("Core timeline report cannot require a VOD clip link")
+
+        if self.cap_key == "selected_moment_vod_review":
+            if self.report_depth != "selected_moment_vod_review":
+                raise ValueError("selected-moment VOD cap must use selected-moment depth")
+            if self.min_major_findings != 1 or self.max_major_findings != 1:
+                raise ValueError("selected-moment VOD review has one primary Coach Card")
+            if not self.primary_clip_link_required:
+                raise ValueError("selected-moment VOD review requires a primary clip link")
+            if not self.supporting_notes_tied_to_same_habit:
+                raise ValueError("selected-moment supporting notes must share the same habit")
+
+
+@dataclass(frozen=True, slots=True)
 class Layer5ReviewCreditLedgerEntry:
     id: str
     tenant_id: str
@@ -947,6 +1025,42 @@ def layer_5_plan_limits() -> tuple[Layer5PlanLimit, ...]:
             mistake_memory_enabled=True,
             selected_moment_vod_credits_monthly=4,
             selected_moment_vod_addon_allowed=True,
+        ),
+    )
+
+
+def layer_5_report_caps() -> tuple[Layer5ReportCap, ...]:
+    return (
+        Layer5ReportCap(
+            cap_key="free_coach_memo",
+            report_depth="free_coach_memo",
+            min_major_findings=1,
+            max_major_findings=1,
+            primary_finding_count=1,
+            positive_behavior_count=1,
+            habit_count=1,
+            low_impact_extras_moved_to_notes=True,
+        ),
+        Layer5ReportCap(
+            cap_key="core_habit_coach",
+            report_depth="core_habit_coach",
+            min_major_findings=3,
+            max_major_findings=6,
+            primary_finding_count=1,
+            positive_behavior_count=1,
+            habit_count=1,
+            low_impact_extras_moved_to_notes=True,
+        ),
+        Layer5ReportCap(
+            cap_key="selected_moment_vod_review",
+            report_depth="selected_moment_vod_review",
+            min_major_findings=1,
+            max_major_findings=1,
+            primary_finding_count=1,
+            positive_behavior_count=1,
+            habit_count=1,
+            primary_clip_link_required=True,
+            supporting_notes_tied_to_same_habit=True,
         ),
     )
 
