@@ -4,10 +4,14 @@ from decimal import Decimal
 import pytest
 
 from app.memory_policy import (
+    ADC_BETA_PATTERN_KEYS,
     HABIT_ATTEMPT_STATUSES,
     PromotionCandidate,
+    adc_beta_pattern_definition,
     create_next_three_habit_attempts,
     create_practice_habit_assignment,
+    initial_adc_beta_patterns,
+    normalize_adc_beta_pattern_key,
     qualifies_for_promotion,
     record_habit_attempt,
     summarize_attempt_window,
@@ -30,6 +34,48 @@ def _habit():
         evidence_requirement="Judge from the next three ranked ADC matches.",
         source_support_label="timeline_supported",
     )
+
+
+def test_initial_ranked_adc_mistake_categories_cover_beta_patterns__T_L4_UT_127():
+    patterns = initial_adc_beta_patterns()
+
+    assert tuple(pattern.pattern_key for pattern in patterns) == ADC_BETA_PATTERN_KEYS
+    assert sum(pattern.polarity == "mistake" for pattern in patterns) == 4
+    assert sum(pattern.polarity == "positive_strength" for pattern in patterns) == 1
+    assert {pattern.category for pattern in patterns} == {
+        "midgame_income",
+        "objective_setup",
+        "reset_timing",
+        "teamfight_entry",
+    }
+    assert all(pattern.support_floor == "timeline_supported" for pattern in patterns)
+    assert all("confirmed_from_vod" not in pattern.pattern_key for pattern in patterns)
+    assert adc_beta_pattern_definition("adc_bad_reset_before_fight").habit_action == (
+        "Reset with support before walking back to the objective."
+    )
+
+
+def test_initial_adc_pattern_normalization_maps_only_adc_beta_patterns__T_L4_UT_130():
+    normalization_cases = {
+        ("death before objective", "ADC"): "adc_death_before_objective",
+        ("adc-frontline-positioning", "bottom"): "adc_unsafe_fight_entry",
+        ("cs_drop_after_lane", "bot"): "adc_farm_drop_after_lane",
+        ("late_recall_before_objective", "marksman"): "adc_bad_reset_before_fight",
+        ("good_reset_discipline", "ADC"): "adc_disciplined_fight_entry_positive",
+    }
+    for (raw_pattern_key, role), expected_pattern_key in normalization_cases.items():
+        normalized_pattern_key = normalize_adc_beta_pattern_key(raw_pattern_key, role=role)
+        if normalized_pattern_key != expected_pattern_key:
+            raise AssertionError(
+                f"expected {raw_pattern_key!r} for {role!r} to normalize to "
+                f"{expected_pattern_key!r}, got {normalized_pattern_key!r}"
+            )
+
+    with pytest.raises(ValueError, match="only for ADC roles"):
+        normalize_adc_beta_pattern_key("death_before_objective", role="jungle")
+
+    with pytest.raises(ValueError, match="unknown ADC beta pattern"):
+        normalize_adc_beta_pattern_key("bad_wave_roam", role="ADC")
 
 
 def test_thin_habit_assignment_persists_three_ranked_attempt_slots__T_L4_UT_126_and_IT_009():

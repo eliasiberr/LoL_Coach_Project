@@ -31,6 +31,14 @@ PromotionState = Literal[
     "one_game_focus_habit",
     "positive_strength_pattern",
 ]
+PatternPolarity = Literal["mistake", "positive_strength"]
+AdcBetaPatternKey = Literal[
+    "adc_death_before_objective",
+    "adc_unsafe_fight_entry",
+    "adc_farm_drop_after_lane",
+    "adc_bad_reset_before_fight",
+    "adc_disciplined_fight_entry_positive",
+]
 HabitAttemptStatus = Literal["not_observed", "succeeded", "repeated", "unclear", "needs_vod"]
 HabitKind = Literal["current_focus_habit", "one_game_focus_habit"]
 HabitStatus = Literal["active", "completed", "expired", "replaced"]
@@ -68,6 +76,38 @@ HABIT_ATTEMPT_STATUSES: tuple[HabitAttemptStatus, ...] = (
 )
 HABIT_KINDS: tuple[HabitKind, ...] = ("current_focus_habit", "one_game_focus_habit")
 HABIT_STATUSES: tuple[HabitStatus, ...] = ("active", "completed", "expired", "replaced")
+ADC_BETA_PATTERN_KEYS: tuple[AdcBetaPatternKey, ...] = (
+    "adc_death_before_objective",
+    "adc_unsafe_fight_entry",
+    "adc_farm_drop_after_lane",
+    "adc_bad_reset_before_fight",
+    "adc_disciplined_fight_entry_positive",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AdcBetaPatternDefinition:
+    pattern_key: AdcBetaPatternKey
+    title: str
+    polarity: PatternPolarity
+    category: str
+    habit_cue: str
+    habit_action: str
+    success_metric: str
+    support_floor: SupportLabel = "timeline_supported"
+
+    def __post_init__(self) -> None:
+        _require_allowed("pattern_key", self.pattern_key, ADC_BETA_PATTERN_KEYS)
+        _require_allowed("polarity", self.polarity, ("mistake", "positive_strength"))
+        _require_non_empty("title", self.title)
+        _require_non_empty("category", self.category)
+        _require_non_empty("habit_cue", self.habit_cue)
+        _require_non_empty("habit_action", self.habit_action)
+        _require_non_empty("success_metric", self.success_metric)
+        _require_allowed("support_floor", self.support_floor, tuple(OCCURRENCE_BASE_WEIGHTS))
+        _reject_vague_habit_text(self.habit_cue)
+        _reject_vague_habit_text(self.habit_action)
+        _reject_vague_habit_text(self.success_metric)
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,6 +425,32 @@ def occurrence_weight(
     return OCCURRENCE_BASE_WEIGHTS[support_label]
 
 
+def initial_adc_beta_patterns() -> tuple[AdcBetaPatternDefinition, ...]:
+    return ADC_BETA_PATTERN_DEFINITIONS
+
+
+def normalize_adc_beta_pattern_key(raw_pattern_key: str, *, role: str) -> AdcBetaPatternKey:
+    normalized_pattern_key = _normalize_pattern_key(raw_pattern_key)
+    normalized_role = role.strip().casefold()
+
+    if normalized_pattern_key in ADC_BETA_PATTERN_KEYS:
+        return normalized_pattern_key
+    try:
+        adc_pattern_key = ADC_PATTERN_ALIASES[normalized_pattern_key]
+    except KeyError as exc:
+        raise ValueError(f"unknown ADC beta pattern key {raw_pattern_key!r}") from exc
+    if normalized_role not in ADC_ROLE_NAMES:
+        raise ValueError("generic pattern keys normalize to ADC beta keys only for ADC roles")
+    return adc_pattern_key
+
+
+def adc_beta_pattern_definition(pattern_key: AdcBetaPatternKey) -> AdcBetaPatternDefinition:
+    for pattern_definition in ADC_BETA_PATTERN_DEFINITIONS:
+        if pattern_definition.pattern_key == pattern_key:
+            return pattern_definition
+    raise ValueError(f"unknown ADC beta pattern key {pattern_key!r}")
+
+
 def _promotion_threshold(state: PromotionState) -> PromotionThreshold:
     for threshold in PROMOTION_THRESHOLDS:
         if threshold.state == state:
@@ -406,3 +472,71 @@ def _require_allowed(field_name: str, value: str, allowed: tuple[str, ...]) -> N
 def _reject_vague_habit_text(value: str) -> None:
     if value.strip().casefold() in {"play safer", "die less", "farm better", "position better"}:
         raise ValueError("habit text must be an observable cue, action, or success metric")
+
+
+def _normalize_pattern_key(pattern_key: str) -> str:
+    return pattern_key.strip().casefold().replace("-", "_").replace(" ", "_")
+
+
+ADC_BETA_PATTERN_DEFINITIONS: tuple[AdcBetaPatternDefinition, ...] = (
+    AdcBetaPatternDefinition(
+        pattern_key="adc_death_before_objective",
+        title="ADC death before objective",
+        polarity="mistake",
+        category="objective_setup",
+        habit_cue="Major neutral objective spawns within the next minute.",
+        habit_action="Hold safe vision-side positioning until the team can set up.",
+        success_metric="Reach the objective setup alive and able to deal damage.",
+    ),
+    AdcBetaPatternDefinition(
+        pattern_key="adc_unsafe_fight_entry",
+        title="Unsafe ADC fight entry",
+        polarity="mistake",
+        category="teamfight_entry",
+        habit_cue="A fight starts before frontline or peel is in position.",
+        habit_action="Enter from max threat range after the first enemy engage cooldown is used.",
+        success_metric="Deal damage without becoming the first carry caught.",
+    ),
+    AdcBetaPatternDefinition(
+        pattern_key="adc_farm_drop_after_lane",
+        title="Farm drop after lane",
+        polarity="mistake",
+        category="midgame_income",
+        habit_cue="Lane phase ends and waves start meeting past river.",
+        habit_action="Catch the safest assigned wave before grouping mid.",
+        success_metric="Keep midgame CS/min from sharply dropping after lane.",
+    ),
+    AdcBetaPatternDefinition(
+        pattern_key="adc_bad_reset_before_fight",
+        title="Bad reset before fight",
+        polarity="mistake",
+        category="reset_timing",
+        habit_cue="Dragon, grubs, herald, or baron setup is approaching.",
+        habit_action="Reset with support before walking back to the objective.",
+        success_metric="Enter the fight on the same reset timer as support.",
+    ),
+    AdcBetaPatternDefinition(
+        pattern_key="adc_disciplined_fight_entry_positive",
+        title="Disciplined ADC fight entry",
+        polarity="positive_strength",
+        category="teamfight_entry",
+        habit_cue="The fight starts and enemy engage tools are still available.",
+        habit_action="Wait for the threatening cooldown before stepping into damage range.",
+        success_metric="Preserve carry uptime while repeating the safe entry pattern.",
+    ),
+)
+ADC_PATTERN_ALIASES: MappingProxyType[str, AdcBetaPatternKey] = MappingProxyType(
+    {
+        "death_before_objective": "adc_death_before_objective",
+        "died_before_objective": "adc_death_before_objective",
+        "adc_frontline_positioning": "adc_unsafe_fight_entry",
+        "unsafe_fight_entry": "adc_unsafe_fight_entry",
+        "cs_drop_after_lane": "adc_farm_drop_after_lane",
+        "farm_drop_after_lane": "adc_farm_drop_after_lane",
+        "late_recall_before_objective": "adc_bad_reset_before_fight",
+        "bad_reset_before_fight": "adc_bad_reset_before_fight",
+        "good_reset_discipline": "adc_disciplined_fight_entry_positive",
+        "disciplined_fight_entry_positive": "adc_disciplined_fight_entry_positive",
+    }
+)
+ADC_ROLE_NAMES = frozenset({"adc", "bottom", "bot", "marksman"})
