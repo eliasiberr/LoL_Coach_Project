@@ -40,7 +40,7 @@ test("T-L3.5-UX-001 T-L3.5-E2E-001 evidence gap packaging is backed by real sele
     "data-missing-evidence-copy-state",
     "state_backed_cta"
   );
-  await expect(ctas).toHaveCount(3);
+  await expect(ctas).toHaveCount(4);
 
   await expect(ctas.nth(0)).toHaveAttribute("data-finding-support-label", "timeline_supported");
   await expect(ctas.nth(0)).toHaveAttribute("data-required-source", "replay_or_uploaded_vod");
@@ -51,9 +51,15 @@ test("T-L3.5-UX-001 T-L3.5-E2E-001 evidence gap packaging is backed by real sele
   await expect(ctas.nth(1)).toHaveAttribute("data-required-source", "replay_or_uploaded_vod");
   await expect(ctas.nth(1)).toHaveAttribute("data-analytics-trigger", "fallback_video_interest");
 
-  await expect(ctas.nth(2)).toHaveAttribute("data-finding-support-label", "limited_data");
-  await expect(ctas.nth(2)).toHaveAttribute("data-required-source", "uploaded_player_pov_vod");
-  await expect(ctas.nth(2)).toContainText("player-POV evidence");
+  await expect(ctas.nth(2)).toHaveAttribute("data-finding-support-label", "timeline_supported");
+  await expect(ctas.nth(2)).toHaveAttribute("data-required-source", "replay_or_uploaded_vod");
+  await expect(ctas.nth(2)).toHaveAttribute("data-analytics-trigger", "second_review_interest");
+  await expect(ctas.nth(2)).toContainText("second selected-window review interest");
+
+  await expect(ctas.nth(3)).toHaveAttribute("data-finding-support-label", "limited_data");
+  await expect(ctas.nth(3)).toHaveAttribute("data-required-source", "uploaded_player_pov_vod");
+  await expect(ctas.nth(3)).toHaveAttribute("data-analytics-trigger", "core_continuity_interest");
+  await expect(ctas.nth(3)).toContainText("player-POV evidence");
 
   for (const copy of forbiddenLayer35Copy) {
     await expect(page.getByText(copy)).toHaveCount(0);

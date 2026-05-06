@@ -539,6 +539,16 @@ def layer_3_5_evidence_gap_ctas() -> tuple[Layer35EvidenceGapCTA, ...]:
             analytics_trigger="fallback_video_interest",
         ),
         Layer35EvidenceGapCTA(
+            gap_key="spacing",
+            finding_support_label="timeline_supported",
+            player_copy=(
+                "Track second selected-window review interest when spacing remains the "
+                "unanswered evidence gap."
+            ),
+            required_source="replay_or_uploaded_vod",
+            analytics_trigger="second_review_interest",
+        ),
+        Layer35EvidenceGapCTA(
             gap_key="camera_awareness",
             finding_support_label="limited_data",
             player_copy=(

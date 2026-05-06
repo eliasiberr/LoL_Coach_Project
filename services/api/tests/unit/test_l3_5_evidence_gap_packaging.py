@@ -18,11 +18,23 @@ class TestLayer35EvidenceGapPackaging(unittest.TestCase):
     def test_state_backed_ctas_cover_timeline_stat_render_and_player_pov_gaps(self) -> None:
         ctas = {cta.gap_key: cta for cta in layer_3_5_evidence_gap_ctas()}
 
-        self.assertEqual({"camera_awareness", "target_selection", "wave_state"}, set(ctas))
+        self.assertEqual(
+            {"camera_awareness", "spacing", "target_selection", "wave_state"}, set(ctas)
+        )
         self.assertEqual("timeline_supported", ctas["wave_state"].finding_support_label)
         self.assertEqual("stat_inferred", ctas["target_selection"].finding_support_label)
+        self.assertEqual("timeline_supported", ctas["spacing"].finding_support_label)
         self.assertEqual("limited_data", ctas["camera_awareness"].finding_support_label)
         self.assertEqual("uploaded_player_pov_vod", ctas["camera_awareness"].required_source)
+        self.assertEqual(
+            {
+                "core_continuity_interest",
+                "fallback_video_interest",
+                "replay_upload_interest",
+                "second_review_interest",
+            },
+            {cta.analytics_trigger for cta in ctas.values()},
+        )
         self.assertTrue(all(cta.visible_to_player for cta in ctas.values()))
         self.assertTrue(
             all(

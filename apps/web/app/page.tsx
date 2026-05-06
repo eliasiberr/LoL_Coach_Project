@@ -95,6 +95,15 @@ const evidenceGapPackaging = [
     cta: "Attach same-window video when render cannot run"
   },
   {
+    key: "spacing",
+    findingSupportLabel: "timeline_supported",
+    requiredSource: "replay_or_uploaded_vod",
+    analyticsTrigger: "second_review_interest",
+    copy:
+      "If spacing remains the unanswered evidence gap, track demand for another selected-window review.",
+    cta: "Track second selected-window review interest"
+  },
+  {
     key: "camera_awareness",
     findingSupportLabel: "limited_data",
     requiredSource: "uploaded_player_pov_vod",
