@@ -13,6 +13,7 @@ from app.memory_policy import (
     LIMITED_DATA_ACTIVE_CAP,
     NEEDS_VIDEO_WEIGHT_CAP,
     OCCURRENCE_BASE_WEIGHTS,
+    PATTERN_LIFECYCLE_STATES,
     PROMOTION_THRESHOLDS,
     STAT_INFERRED_ACTIVE_CAP,
     occurrence_weight,
@@ -135,3 +136,10 @@ class TestLayer4HabitMemoryMigration(unittest.TestCase):
         self.assertTrue(thresholds["current_focus_habit"].requires_observable_success_metric)
         self.assertTrue(thresholds["current_focus_habit"].blocks_unresolved_wrong_dispute)
         self.assertEqual("2.40", str(thresholds["positive_strength_pattern"].weighted_score))
+
+        migration_states = cast(
+            tuple[str, ...], load_migration(L4_MIGRATION_PATH)["PATTERN_STATES"]
+        )
+        self.assertEqual(PATTERN_LIFECYCLE_STATES, migration_states)
+        self.assertIn("archived", migration_states)
+        self.assertIn("source_removed", migration_states)

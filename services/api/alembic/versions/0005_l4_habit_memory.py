@@ -57,8 +57,8 @@ PATTERN_STATES: Final[tuple[str, ...]] = (
     "current_focus_habit",
     "one_game_focus_habit",
     "positive_strength_pattern",
-    "disputed",
-    "source_deleted_recalculation_required",
+    "archived",
+    "source_removed",
 )
 
 PATTERN_POLARITIES: Final[tuple[str, ...]] = ("mistake", "positive_strength")

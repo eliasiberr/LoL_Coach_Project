@@ -31,6 +31,16 @@ PromotionState = Literal[
     "one_game_focus_habit",
     "positive_strength_pattern",
 ]
+PatternLifecycleState = Literal[
+    "candidate",
+    "watchlist_pattern",
+    "active_pattern",
+    "current_focus_habit",
+    "one_game_focus_habit",
+    "positive_strength_pattern",
+    "archived",
+    "source_removed",
+]
 PatternPolarity = Literal["mistake", "positive_strength"]
 AdcBetaPatternKey = Literal[
     "adc_death_before_objective",
@@ -49,6 +59,8 @@ L4_HABIT_ATTEMPT_SCHEMA_VERSION = "habit_attempt.v1"
 L4_MISTAKE_PATTERN_SCHEMA_VERSION = "mistake_pattern.v1"
 L4_MISTAKE_PATTERN_OCCURRENCE_SCHEMA_VERSION = "mistake_pattern_occurrence.v1"
 L4_USER_FEEDBACK_SCHEMA_VERSION = "user_feedback_on_finding.v1"
+RECENT_MATCH_PROMOTION_WINDOW = 10
+CURRENT_FOCUS_RECENCY_WINDOW = 5
 
 OCCURRENCE_BASE_WEIGHTS: MappingProxyType[str, Decimal] = MappingProxyType(
     {
@@ -76,6 +88,16 @@ HABIT_ATTEMPT_STATUSES: tuple[HabitAttemptStatus, ...] = (
 )
 HABIT_KINDS: tuple[HabitKind, ...] = ("current_focus_habit", "one_game_focus_habit")
 HABIT_STATUSES: tuple[HabitStatus, ...] = ("active", "completed", "expired", "replaced")
+PATTERN_LIFECYCLE_STATES: tuple[PatternLifecycleState, ...] = (
+    "candidate",
+    "watchlist_pattern",
+    "active_pattern",
+    "current_focus_habit",
+    "one_game_focus_habit",
+    "positive_strength_pattern",
+    "archived",
+    "source_removed",
+)
 FINDING_FEEDBACK_VALUES: tuple[FindingFeedbackValue, ...] = (
     "useful",
     "obvious",
@@ -129,6 +151,9 @@ class PromotionThreshold:
     limited_data_cap: Decimal | None = None
     requires_observable_success_metric: bool = False
     blocks_unresolved_wrong_dispute: bool = False
+    requires_highest_priority_cluster: bool = False
+    max_last_seen_ranked_game_index: int | None = None
+    requires_evidence_backed_repeatable_cue: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,6 +292,9 @@ class PromotionCandidate:
     has_observable_success_metric: bool = True
     unresolved_wrong_dispute: bool = False
     single_critical_vod_confirmed: bool = False
+    is_highest_priority_cluster: bool = True
+    last_seen_ranked_game_index: int | None = None
+    has_evidence_backed_repeatable_cue: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,11 +309,16 @@ class MemoryEligibleFindingOccurrence:
     source_deleted_at: datetime | None = None
     limited_data: bool = False
     has_observable_success_metric: bool = True
+    ranked_game_index: int = 1
+    same_role_or_champion_family: bool = True
+    evidence_backed_repeatable_cue: bool = True
 
     def __post_init__(self) -> None:
         _require_non_empty("finding_id", self.finding_id)
         _require_non_empty("riot_match_id", self.riot_match_id)
         _require_allowed("support_label", self.support_label, tuple(OCCURRENCE_BASE_WEIGHTS))
+        if self.ranked_game_index < 1:
+            raise ValueError("ranked_game_index must be 1 or greater")
         if self.claim_id is not None:
             _require_non_empty("claim_id", self.claim_id)
         if self.feedback_value is not None:
@@ -319,6 +352,8 @@ PROMOTION_THRESHOLDS: tuple[PromotionThreshold, ...] = (
         limited_data_cap=LIMITED_DATA_ACTIVE_CAP,
         requires_observable_success_metric=True,
         blocks_unresolved_wrong_dispute=True,
+        requires_highest_priority_cluster=True,
+        max_last_seen_ranked_game_index=CURRENT_FOCUS_RECENCY_WINDOW,
     ),
     PromotionThreshold(
         state="one_game_focus_habit",
@@ -334,6 +369,7 @@ PROMOTION_THRESHOLDS: tuple[PromotionThreshold, ...] = (
         unique_matches=3,
         eligible_occurrences=3,
         timeline_or_better_occurrences=2,
+        requires_evidence_backed_repeatable_cue=True,
     ),
 )
 
@@ -506,6 +542,18 @@ def qualifies_for_promotion(candidate: PromotionCandidate, state: PromotionState
         return False
     if threshold.requires_observable_success_metric and not candidate.has_observable_success_metric:
         return False
+    if threshold.requires_highest_priority_cluster and not candidate.is_highest_priority_cluster:
+        return False
+    if threshold.max_last_seen_ranked_game_index is not None and (
+        candidate.last_seen_ranked_game_index is None
+        or candidate.last_seen_ranked_game_index > threshold.max_last_seen_ranked_game_index
+    ):
+        return False
+    if (
+        threshold.requires_evidence_backed_repeatable_cue
+        and not candidate.has_evidence_backed_repeatable_cue
+    ):
+        return False
     return not (threshold.blocks_unresolved_wrong_dispute and candidate.unresolved_wrong_dispute)
 
 
@@ -515,7 +563,10 @@ def promotion_candidate_from_memory_eligible_findings(
     eligible_occurrences = tuple(
         occurrence
         for occurrence in occurrences
-        if occurrence.memory_eligible and occurrence.source_deleted_at is None
+        if occurrence.memory_eligible
+        and occurrence.source_deleted_at is None
+        and occurrence.same_role_or_champion_family
+        and occurrence.ranked_game_index <= RECENT_MATCH_PROMOTION_WINDOW
     )
     weighted_occurrences = tuple(
         (
@@ -529,9 +580,7 @@ def promotion_candidate_from_memory_eligible_findings(
         for occurrence in eligible_occurrences
     )
     counted_occurrences = tuple(
-        (occurrence, weight)
-        for occurrence, weight in weighted_occurrences
-        if weight > Decimal("0")
+        (occurrence, weight) for occurrence, weight in weighted_occurrences if weight > Decimal("0")
     )
     stat_inferred_contribution = sum(
         (
@@ -569,10 +618,16 @@ def promotion_candidate_from_memory_eligible_findings(
             for occurrence in eligible_occurrences
         ),
         single_critical_vod_confirmed=any(
-            occurrence.support_label == "vod_confirmed"
-            and occurrence.has_observable_success_metric
+            occurrence.support_label == "vod_confirmed" and occurrence.has_observable_success_metric
             for occurrence, weight in counted_occurrences
             if weight >= OCCURRENCE_BASE_WEIGHTS["vod_confirmed"]
+        ),
+        last_seen_ranked_game_index=min(
+            (occurrence.ranked_game_index for occurrence, _ in counted_occurrences),
+            default=None,
+        ),
+        has_evidence_backed_repeatable_cue=all(
+            occurrence.evidence_backed_repeatable_cue for occurrence, _ in counted_occurrences
         ),
     )
 

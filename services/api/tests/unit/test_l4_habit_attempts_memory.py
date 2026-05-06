@@ -277,9 +277,9 @@ def test_finding_feedback_statuses_cover_basic_layer4_contract__T_L4_UT_129():
     assert {feedback.feedback_value for feedback in feedback_by_status.values()} == set(
         FINDING_FEEDBACK_VALUES
     )
-    assert {
-        feedback.schema_version for feedback in feedback_by_status.values()
-    } == {"user_feedback_on_finding.v1"}
+    assert {feedback.schema_version for feedback in feedback_by_status.values()} == {
+        "user_feedback_on_finding.v1"
+    }
     assert feedback_by_status["wrong"].dispute_resolved_at is None
 
     resolved_wrong_feedback = record_user_finding_feedback(
@@ -393,6 +393,7 @@ def test_promotion_policy_blocks_weak_or_unverified_memory__T_L4_CC_009_and_UT_1
         stat_inferred_contribution=Decimal("0.50"),
         limited_data_contribution=Decimal("0.30"),
         has_observable_success_metric=True,
+        last_seen_ranked_game_index=1,
     )
     single_critical = PromotionCandidate(
         weighted_score=Decimal("1.00"),
@@ -522,6 +523,144 @@ def test_pattern_promotion_uses_only_memory_eligible_findings__T_L4_UT_132():
     assert disputed_candidate.eligible_occurrences == 1
     assert disputed_candidate.unresolved_wrong_dispute
     assert not qualifies_for_promotion(disputed_candidate, "current_focus_habit")
+
+
+def test_promotion_threshold_table_exact_states_and_caps__T_L4_UT_140():
+    watchlist_candidate = PromotionCandidate(
+        weighted_score=Decimal("1.40"),
+        unique_matches=2,
+        eligible_occurrences=2,
+        timeline_or_better_occurrences=1,
+        last_seen_ranked_game_index=8,
+    )
+    active_candidate = PromotionCandidate(
+        weighted_score=Decimal("2.20"),
+        unique_matches=3,
+        eligible_occurrences=3,
+        timeline_or_better_occurrences=2,
+        stat_inferred_contribution=Decimal("0.50"),
+        limited_data_contribution=Decimal("0.30"),
+        last_seen_ranked_game_index=6,
+    )
+    current_focus_candidate = PromotionCandidate(
+        weighted_score=Decimal("2.20"),
+        unique_matches=3,
+        eligible_occurrences=3,
+        timeline_or_better_occurrences=2,
+        stat_inferred_contribution=Decimal("0.50"),
+        limited_data_contribution=Decimal("0.30"),
+        is_highest_priority_cluster=True,
+        last_seen_ranked_game_index=5,
+    )
+    lower_priority_candidate = PromotionCandidate(
+        weighted_score=Decimal("3.00"),
+        unique_matches=4,
+        eligible_occurrences=4,
+        timeline_or_better_occurrences=4,
+        is_highest_priority_cluster=False,
+        last_seen_ranked_game_index=1,
+    )
+    stat_cap_breach = PromotionCandidate(
+        weighted_score=Decimal("2.20"),
+        unique_matches=3,
+        eligible_occurrences=3,
+        timeline_or_better_occurrences=2,
+        stat_inferred_contribution=Decimal("0.51"),
+        last_seen_ranked_game_index=1,
+    )
+    limited_cap_breach = PromotionCandidate(
+        weighted_score=Decimal("2.20"),
+        unique_matches=3,
+        eligible_occurrences=3,
+        timeline_or_better_occurrences=2,
+        limited_data_contribution=Decimal("0.31"),
+        last_seen_ranked_game_index=1,
+    )
+
+    if not qualifies_for_promotion(watchlist_candidate, "watchlist_pattern"):
+        raise AssertionError("watchlist threshold must promote at exactly 1.40")
+    if qualifies_for_promotion(watchlist_candidate, "active_pattern"):
+        raise AssertionError("watchlist threshold must not promote as active")
+    if not qualifies_for_promotion(active_candidate, "active_pattern"):
+        raise AssertionError("active threshold must promote at exactly 2.20")
+    if qualifies_for_promotion(active_candidate, "current_focus_habit"):
+        raise AssertionError("current focus must require last seen within 5 ranked games")
+    if not qualifies_for_promotion(current_focus_candidate, "current_focus_habit"):
+        raise AssertionError("current focus must allow highest-priority recent active patterns")
+    if qualifies_for_promotion(lower_priority_candidate, "current_focus_habit"):
+        raise AssertionError("current focus must require the highest-priority habit cluster")
+    if qualifies_for_promotion(stat_cap_breach, "active_pattern"):
+        raise AssertionError("stat_inferred contribution above 0.50 must block active promotion")
+    if qualifies_for_promotion(limited_cap_breach, "active_pattern"):
+        raise AssertionError("limited_data contribution above 0.30 must block active promotion")
+
+
+def test_source_deletion_scope_and_recency_recalculate_candidate__T_L4_SEC_012():
+    candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-timeline-recent",
+                riot_match_id="NA1_6001",
+                support_label="timeline_supported",
+                memory_eligible=True,
+                ranked_game_index=1,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-vod-recent",
+                riot_match_id="NA1_6002",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+                ranked_game_index=2,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-stat-recent",
+                riot_match_id="NA1_6003",
+                support_label="stat_inferred",
+                memory_eligible=True,
+                ranked_game_index=3,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-deleted",
+                riot_match_id="NA1_6004",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+                ranked_game_index=4,
+                source_deleted_at=datetime(2026, 5, 6, tzinfo=UTC),
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-cross-role",
+                riot_match_id="NA1_6005",
+                support_label="vod_confirmed",
+                memory_eligible=True,
+                ranked_game_index=5,
+                same_role_or_champion_family=False,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-too-old",
+                riot_match_id="NA1_6006",
+                support_label="local_log_supported",
+                memory_eligible=True,
+                ranked_game_index=11,
+            ),
+        )
+    )
+
+    if candidate.weighted_score != Decimal("1.95"):
+        raise AssertionError("deleted, stale, or cross-role occurrences changed weighted score")
+    if candidate.unique_matches != 3:
+        raise AssertionError("candidate should count only three eligible recent matches")
+    if candidate.eligible_occurrences != 3:
+        raise AssertionError("candidate should count exactly three eligible occurrences")
+    if candidate.timeline_or_better_occurrences != 2:
+        raise AssertionError("candidate should keep two timeline-or-better occurrences")
+    if candidate.stat_inferred_contribution != Decimal("0.25"):
+        raise AssertionError("candidate should retain only the recent stat contribution")
+    if candidate.last_seen_ranked_game_index != 1:
+        raise AssertionError("candidate should preserve the most recent eligible occurrence")
+    if not qualifies_for_promotion(candidate, "watchlist_pattern"):
+        raise AssertionError("recalculated candidate should remain watchlist-eligible")
+    if qualifies_for_promotion(candidate, "active_pattern"):
+        raise AssertionError("deleted/stale/cross-role evidence must prevent active promotion")
 
 
 def test_attempt_window_summary_graduates_regresses_or_requests_vod__T_L4_UT_049_and_050():
