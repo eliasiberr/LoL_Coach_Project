@@ -76,6 +76,14 @@ HABIT_ATTEMPT_STATUSES: tuple[HabitAttemptStatus, ...] = (
 )
 HABIT_KINDS: tuple[HabitKind, ...] = ("current_focus_habit", "one_game_focus_habit")
 HABIT_STATUSES: tuple[HabitStatus, ...] = ("active", "completed", "expired", "replaced")
+FINDING_FEEDBACK_VALUES: tuple[FindingFeedbackValue, ...] = (
+    "useful",
+    "obvious",
+    "wrong",
+    "too_generic",
+    "needs_video",
+    "not_actionable",
+)
 ADC_BETA_PATTERN_KEYS: tuple[AdcBetaPatternKey, ...] = (
     "adc_death_before_objective",
     "adc_unsafe_fight_entry",
@@ -140,6 +148,7 @@ class PracticeHabitAssignment:
     attempt_window_count: int = 3
     pattern_id: str | None = None
     created_from_report_id: str | None = None
+    completed_at: datetime | None = None
     subject_verified: bool = True
     manual_preview_subject: bool = False
     schema_version: str = L4_PRACTICE_HABIT_SCHEMA_VERSION
@@ -168,6 +177,10 @@ class PracticeHabitAssignment:
             raise ValueError(
                 "manual-preview or unverified subjects cannot create durable habit memory"
             )
+        if self.habit_kind == "current_focus_habit" and not self.pattern_id:
+            raise ValueError("current focus habits must link to a durable mistake pattern")
+        if self.habit_kind == "one_game_focus_habit" and self.pattern_id:
+            raise ValueError("one-game focus habits must not be labeled as recurring patterns")
         if self.source_support_label in {"knowledge_based", "limited_data"}:
             raise ValueError(
                 "durable habits need timeline/VOD/local evidence, not weak-only support"
@@ -180,6 +193,32 @@ class PracticeHabitAssignment:
         _reject_vague_habit_text(self.cue)
         _reject_vague_habit_text(self.action)
         _reject_vague_habit_text(self.success_metric)
+
+
+@dataclass(frozen=True, slots=True)
+class UserFindingFeedback:
+    id: str
+    tenant_id: str
+    user_id: str
+    finding_id: str
+    feedback_value: FindingFeedbackValue
+    feedback_note: str | None = None
+    dispute_resolved_at: datetime | None = None
+    schema_version: str = L4_USER_FEEDBACK_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("id", self.id),
+            ("tenant_id", self.tenant_id),
+            ("user_id", self.user_id),
+            ("finding_id", self.finding_id),
+        ):
+            _require_non_empty(field_name, value)
+        _require_allowed("feedback_value", self.feedback_value, FINDING_FEEDBACK_VALUES)
+        if self.feedback_note is not None:
+            _require_non_empty("feedback_note", self.feedback_note)
+            if len(self.feedback_note) > 500:
+                raise ValueError("feedback_note must be 500 characters or fewer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,6 +328,7 @@ def create_practice_habit_assignment(
     habit_kind: HabitKind = "current_focus_habit",
     pattern_id: str | None = None,
     created_from_report_id: str | None = None,
+    completed_at: datetime | None = None,
     subject_verified: bool = True,
     manual_preview_subject: bool = False,
 ) -> PracticeHabitAssignment:
@@ -306,6 +346,7 @@ def create_practice_habit_assignment(
         source_support_label=source_support_label,
         pattern_id=pattern_id,
         created_from_report_id=created_from_report_id,
+        completed_at=completed_at,
         subject_verified=subject_verified,
         manual_preview_subject=manual_preview_subject,
     )
@@ -339,6 +380,27 @@ def create_next_three_habit_attempts(
             attempt_number=3,
             status="not_observed",
         ),
+    )
+
+
+def record_user_finding_feedback(
+    *,
+    id: str,
+    tenant_id: str,
+    user_id: str,
+    finding_id: str,
+    feedback_value: FindingFeedbackValue,
+    feedback_note: str | None = None,
+    dispute_resolved_at: datetime | None = None,
+) -> UserFindingFeedback:
+    return UserFindingFeedback(
+        id=id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        finding_id=finding_id,
+        feedback_value=feedback_value,
+        feedback_note=feedback_note,
+        dispute_resolved_at=dispute_resolved_at,
     )
 
 

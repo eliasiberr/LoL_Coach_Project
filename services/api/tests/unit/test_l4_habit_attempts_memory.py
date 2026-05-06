@@ -1,11 +1,14 @@
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import cast
 
 import pytest
 
 from app.memory_policy import (
     ADC_BETA_PATTERN_KEYS,
+    FINDING_FEEDBACK_VALUES,
     HABIT_ATTEMPT_STATUSES,
+    FindingFeedbackValue,
     PromotionCandidate,
     adc_beta_pattern_definition,
     create_next_three_habit_attempts,
@@ -14,6 +17,7 @@ from app.memory_policy import (
     normalize_adc_beta_pattern_key,
     qualifies_for_promotion,
     record_habit_attempt,
+    record_user_finding_feedback,
     summarize_attempt_window,
 )
 
@@ -83,6 +87,8 @@ def test_thin_habit_assignment_persists_three_ranked_attempt_slots__T_L4_UT_126_
     attempts = create_next_three_habit_attempts(habit)
 
     assert habit.status == "active"
+    assert habit.habit_kind == "current_focus_habit"
+    assert habit.pattern_id == "pattern-dragon-reset-sync"
     assert habit.attempt_window_count == 3
     assert habit.target_window == "next_three_ranked_games"
     assert habit.schema_version == "practice_habit.v1"
@@ -141,6 +147,85 @@ def test_habit_attempt_status_contract_covers_all_l4_statuses__T_L4_UT_128():
             attempt_number=1,
             status="repeated",
             riot_match_id="NA1_1002",
+        )
+
+
+def test_persistent_memory_contract_includes_finding_feedback__T_L4_IT_010():
+    feedback = record_user_finding_feedback(
+        id="feedback-1",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        finding_id="finding-1",
+        feedback_value="useful",
+        feedback_note="The reset cue matched the replay review.",
+    )
+
+    assert FINDING_FEEDBACK_VALUES == (
+        "useful",
+        "obvious",
+        "wrong",
+        "too_generic",
+        "needs_video",
+        "not_actionable",
+    )
+    assert feedback.schema_version == "user_feedback_on_finding.v1"
+    assert feedback.feedback_value == "useful"
+    assert feedback.feedback_note == "The reset cue matched the replay review."
+
+    with pytest.raises(ValueError, match="feedback_value must be one of"):
+        record_user_finding_feedback(
+            id="feedback-invalid",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            finding_id="finding-1",
+            feedback_value=cast(FindingFeedbackValue, "liked_it"),
+        )
+
+
+def test_one_game_focus_habit_stays_separate_from_recurring_patterns__T_L4_UT_133():
+    one_game_habit = create_practice_habit_assignment(
+        id="habit-one-game-vod",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        source_finding_id="finding-critical-vod",
+        cue="Dragon is spawning and the replay clip shows late reset timing.",
+        action="Reset with support before walking back to the objective.",
+        success_metric="Enter the next dragon fight on the same reset timer as support.",
+        evidence_requirement="Judge from the next three ranked ADC matches.",
+        source_support_label="vod_confirmed",
+        habit_kind="one_game_focus_habit",
+    )
+
+    assert one_game_habit.pattern_id is None
+    assert one_game_habit.habit_kind == "one_game_focus_habit"
+    assert one_game_habit.attempt_window_count == 3
+
+    with pytest.raises(ValueError, match="must not be labeled as recurring patterns"):
+        create_practice_habit_assignment(
+            id="habit-one-game-linked",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            source_finding_id="finding-critical-vod",
+            pattern_id="pattern-recurring",
+            cue="Dragon is spawning and the replay clip shows late reset timing.",
+            action="Reset with support before walking back to the objective.",
+            success_metric="Enter the next dragon fight on the same reset timer as support.",
+            evidence_requirement="Judge from the next three ranked ADC matches.",
+            source_support_label="vod_confirmed",
+            habit_kind="one_game_focus_habit",
+        )
+
+    with pytest.raises(ValueError, match="must link to a durable mistake pattern"):
+        create_practice_habit_assignment(
+            id="habit-current-unlinked",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            source_finding_id="finding-1",
+            cue="Dragon is spawning and bot wave is already secured.",
+            action="Recall with support before walking back to the objective.",
+            success_metric="Enter the next dragon fight on the same reset timer as support.",
+            evidence_requirement="Judge from the next three ranked ADC matches.",
+            source_support_label="timeline_supported",
         )
 
 
