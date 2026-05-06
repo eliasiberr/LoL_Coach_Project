@@ -7,8 +7,7 @@ const forbiddenFutureCopy = [
   /pricing/i,
   /standalone coach chat/i,
   /native capture/i,
-  /full-game vod/i,
-  /attempt 1|attempt 2|attempt 3/i
+  /full-game vod/i
 ];
 
 test("T-L2.5-UX-014 T-L2.5-UX-022 first-run onboarding starts inside the review flow", async ({
@@ -43,7 +42,7 @@ test("T-L2.5-UX-014 T-L2.5-UX-022 first-run onboarding starts inside the review 
   }
 });
 
-test("T-L2.5-UX-015 T-L2.5-UX-023 Current Habit page carries the report-embedded habit only", async ({
+test("T-L4-E2E-001 T-L4-UX-006 Current Habit page carries the active Layer 4 habit loop", async ({
   page
 }) => {
   await page.goto("/");
@@ -55,18 +54,24 @@ test("T-L2.5-UX-015 T-L2.5-UX-023 Current Habit page carries the report-embedded
   const habitShell = page.locator('[data-ui="current-habit-shell"]');
 
   await expect(pageShell).toBeVisible();
-  await expect(pageShell).toHaveAttribute("data-pattern-memory", "not_started");
+  await expect(pageShell).toHaveAttribute("data-pattern-memory", "thin_beta_memory");
   await expect(pageShell).toHaveAttribute("data-review-unit-state", "private_beta_placeholder");
   await expect(pageShell).toHaveAttribute("data-provisional-review-units", "1");
+  await expect(pageShell).toHaveAttribute("data-attempt-window-count", "3");
   await expect(habitShell).toHaveAttribute(
     "data-habit-source",
-    "report_embedded_primary_habit"
+    "persistent_practice_habit"
   );
   await expect(habitShell).toHaveAttribute(
     "data-habit-continuity",
-    "report_embedded_only_until_layer_4"
+    "layer_4_next_three_ranked_games"
   );
-  await expect(habitShell).toHaveAttribute("data-persistent-attempts", "not_started");
+  await expect(habitShell).toHaveAttribute(
+    "data-persistent-attempts",
+    "active_next_three_ranked_games"
+  );
+  await expect(habitShell).toHaveAttribute("data-habit-status", "active");
+  await expect(habitShell).toHaveAttribute("data-evidence-count", "3");
   await expect(habitShell).toHaveAttribute(
     "data-last-reviewed-moment",
     "Bot lane tempo break at 18:42"
@@ -79,6 +84,27 @@ test("T-L2.5-UX-015 T-L2.5-UX-023 Current Habit page carries the report-embedded
   );
   await expect(page.locator('[data-ui="last-reviewed-coach-card"]')).toContainText(
     "Bot lane tempo break at 18:42"
+  );
+  await expect(page.locator('[data-ui="habit-attempt-ledger"]')).toHaveAttribute(
+    "data-attempt-statuses",
+    "succeeded,repeated,needs_vod"
+  );
+  await expect(page.locator('[data-ui="habit-attempt"]')).toHaveCount(3);
+  await expect(page.locator('[data-ui="habit-attempt"]').nth(0)).toHaveAttribute(
+    "data-attempt-status",
+    "succeeded"
+  );
+  await expect(page.locator('[data-ui="habit-attempt"]').nth(1)).toHaveAttribute(
+    "data-attempt-status",
+    "repeated"
+  );
+  await expect(page.locator('[data-ui="habit-attempt"]').nth(2)).toHaveAttribute(
+    "data-attempt-status",
+    "needs_vod"
+  );
+  await expect(page.locator('[data-ui="pattern-memory-card"]')).toContainText("Active focus");
+  await expect(page.locator('[data-ui="recurring-strength"]')).toContainText(
+    "Protected slow-push"
   );
   await expect(page.locator('[data-ui="provisional-review-unit-message"]')).toContainText(
     "not charged or consumed"

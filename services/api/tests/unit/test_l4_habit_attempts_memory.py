@@ -1,0 +1,194 @@
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+
+from app.memory_policy import (
+    HABIT_ATTEMPT_STATUSES,
+    PromotionCandidate,
+    create_next_three_habit_attempts,
+    create_practice_habit_assignment,
+    qualifies_for_promotion,
+    record_habit_attempt,
+    summarize_attempt_window,
+)
+
+pytestmark = pytest.mark.layer_4
+
+
+def _habit():
+    return create_practice_habit_assignment(
+        id="habit-dragon-reset-sync",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        source_finding_id="finding-1",
+        pattern_id="pattern-dragon-reset-sync",
+        created_from_report_id="report-1",
+        cue="Dragon is spawning and bot wave is already secured.",
+        action="Recall with support before walking back to the objective.",
+        success_metric="Enter the next dragon fight on the same reset timer as support.",
+        evidence_requirement="Judge from the next three ranked ADC matches.",
+        source_support_label="timeline_supported",
+    )
+
+
+def test_thin_habit_assignment_persists_three_ranked_attempt_slots__T_L4_UT_126_and_IT_009():
+    habit = _habit()
+    attempts = create_next_three_habit_attempts(habit)
+
+    assert habit.status == "active"
+    assert habit.attempt_window_count == 3
+    assert habit.target_window == "next_three_ranked_games"
+    assert habit.schema_version == "practice_habit.v1"
+    assert [attempt.attempt_number for attempt in attempts] == [1, 2, 3]
+    assert {attempt.status for attempt in attempts} == {"not_observed"}
+    assert {attempt.tenant_id for attempt in attempts} == {habit.tenant_id}
+    assert {attempt.user_id for attempt in attempts} == {habit.user_id}
+
+
+def test_habit_attempt_status_contract_covers_all_l4_statuses__T_L4_UT_128():
+    judged_at = datetime(2026, 5, 6, tzinfo=UTC)
+    status_attempt_numbers = {
+        "not_observed": 1,
+        "succeeded": 2,
+        "repeated": 3,
+        "unclear": 1,
+        "needs_vod": 2,
+    }
+    attempts = {
+        status: record_habit_attempt(
+            id=f"attempt-{status}",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            practice_habit_id="habit-1",
+            attempt_number=status_attempt_numbers[status],
+            status=status,
+            riot_match_id="NA1_1001" if status != "not_observed" else None,
+            finding_id=f"finding-{status}" if status in {"succeeded", "repeated"} else None,
+            evidence_item_id=f"evidence-{status}" if status in {"succeeded", "repeated"} else None,
+            judged_at=judged_at if status != "not_observed" else None,
+        )
+        for status in HABIT_ATTEMPT_STATUSES
+    }
+
+    assert attempts["not_observed"].judged_at is None
+    assert attempts["succeeded"].evidence_item_id == "evidence-succeeded"
+    assert attempts["repeated"].finding_id == "finding-repeated"
+    assert attempts["needs_vod"].riot_match_id == "NA1_1001"
+
+    with pytest.raises(ValueError, match="attempts 1 through 3"):
+        record_habit_attempt(
+            id="attempt-4",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            practice_habit_id="habit-1",
+            attempt_number=4,
+            status="not_observed",
+        )
+
+    with pytest.raises(ValueError, match="require match, finding, and evidence refs"):
+        record_habit_attempt(
+            id="attempt-repeated-missing-evidence",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            practice_habit_id="habit-1",
+            attempt_number=1,
+            status="repeated",
+            riot_match_id="NA1_1002",
+        )
+
+
+def test_promotion_policy_blocks_weak_or_unverified_memory__T_L4_CC_009_and_UT_122():
+    with pytest.raises(ValueError, match="unverified subjects"):
+        create_practice_habit_assignment(
+            id="habit-manual-preview",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            source_finding_id="finding-1",
+            cue="Dragon is spawning and bot wave is already secured.",
+            action="Recall with support before walking back to the objective.",
+            success_metric="Enter the next dragon fight on the same reset timer as support.",
+            evidence_requirement="Judge from the next three ranked ADC matches.",
+            source_support_label="timeline_supported",
+            subject_verified=False,
+            manual_preview_subject=True,
+        )
+
+    weak_volume = PromotionCandidate(
+        weighted_score=Decimal("2.40"),
+        unique_matches=10,
+        eligible_occurrences=10,
+        timeline_or_better_occurrences=0,
+        stat_inferred_contribution=Decimal("1.00"),
+        limited_data_contribution=Decimal("0.75"),
+    )
+    durable_focus = PromotionCandidate(
+        weighted_score=Decimal("2.30"),
+        unique_matches=3,
+        eligible_occurrences=3,
+        timeline_or_better_occurrences=2,
+        stat_inferred_contribution=Decimal("0.50"),
+        limited_data_contribution=Decimal("0.30"),
+        has_observable_success_metric=True,
+    )
+    single_critical = PromotionCandidate(
+        weighted_score=Decimal("1.00"),
+        unique_matches=1,
+        eligible_occurrences=1,
+        timeline_or_better_occurrences=1,
+        single_critical_vod_confirmed=True,
+    )
+
+    assert not qualifies_for_promotion(weak_volume, "current_focus_habit")
+    assert qualifies_for_promotion(durable_focus, "current_focus_habit")
+    assert qualifies_for_promotion(single_critical, "one_game_focus_habit")
+    assert not qualifies_for_promotion(single_critical, "active_pattern")
+
+
+def test_attempt_window_summary_graduates_regresses_or_requests_vod__T_L4_UT_049_and_050():
+    succeeded = record_habit_attempt(
+        id="attempt-success-1",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        practice_habit_id="habit-1",
+        attempt_number=1,
+        status="succeeded",
+        riot_match_id="NA1_1001",
+        finding_id="finding-success-1",
+        evidence_item_id="evidence-success-1",
+    )
+    second_success = record_habit_attempt(
+        id="attempt-success-2",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        practice_habit_id="habit-1",
+        attempt_number=2,
+        status="succeeded",
+        riot_match_id="NA1_1002",
+        finding_id="finding-success-2",
+        evidence_item_id="evidence-success-2",
+    )
+    repeated = record_habit_attempt(
+        id="attempt-repeat",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        practice_habit_id="habit-1",
+        attempt_number=3,
+        status="repeated",
+        riot_match_id="NA1_1003",
+        finding_id="finding-repeat",
+        evidence_item_id="evidence-repeat",
+    )
+    needs_vod = record_habit_attempt(
+        id="attempt-needs-vod",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        practice_habit_id="habit-1",
+        attempt_number=3,
+        status="needs_vod",
+        riot_match_id="NA1_1004",
+    )
+
+    assert summarize_attempt_window((succeeded, second_success, needs_vod)) == "graduated"
+    assert summarize_attempt_window((succeeded, second_success, repeated)) == "regressed"
+    assert summarize_attempt_window((succeeded, needs_vod, needs_vod)) == "needs_vod"

@@ -132,8 +132,11 @@ test("T-L2.5-UX-016 T-L2.5-UX-026 missing-evidence copy is plain and state-backe
     "success_failure_fallback_limited_data_explained"
   );
   await expect(copy).toHaveAttribute("data-billing-placeholder-state", "not_started");
-  await expect(ctas).toHaveCount(3);
-  await expect(ctas.first()).toHaveAttribute("data-public-vod-cta-scope", "selected_window_visual_confirmation_only");
+  await expect(ctas).toHaveCount(4);
+  await expect(ctas.first()).toHaveAttribute(
+    "data-public-vod-cta-scope",
+    "selected_window_visual_confirmation_only"
+  );
   await expect(copy).toContainText("Timeline data alone cannot judge wave state");
   await expect(copy).toContainText("spacing or target selection");
   await expect(copy).toContainText("uploaded player-POV evidence");
