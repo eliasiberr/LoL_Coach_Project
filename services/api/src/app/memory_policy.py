@@ -246,6 +246,8 @@ class HabitAttempt:
         _require_allowed("status", self.status, HABIT_ATTEMPT_STATUSES)
         if self.attempt_number < 1 or self.attempt_number > 3:
             raise ValueError("habit attempts are limited to attempts 1 through 3")
+        if self.status != "not_observed" and (not self.riot_match_id or not self.judged_at):
+            raise ValueError("observed habit attempts require ranked match and judged_at refs")
         if self.status in {"succeeded", "repeated"} and (
             not self.riot_match_id or not self.evidence_item_id or not self.finding_id
         ):
@@ -381,6 +383,32 @@ def create_next_three_habit_attempts(
             status="not_observed",
         ),
     )
+
+
+def validate_next_three_habit_attempt_window(
+    habit: PracticeHabitAssignment,
+    attempts: tuple[HabitAttempt, ...],
+) -> tuple[HabitAttempt, HabitAttempt, HabitAttempt]:
+    if len(attempts) != habit.attempt_window_count:
+        raise ValueError("Layer 4 habit windows must contain exactly three attempts")
+    if [attempt.attempt_number for attempt in attempts] != [1, 2, 3]:
+        raise ValueError("habit attempt windows must be ordered attempts 1, 2, and 3")
+    if any(attempt.practice_habit_id != habit.id for attempt in attempts):
+        raise ValueError("habit attempt windows cannot mix practice habits")
+    if any(
+        attempt.tenant_id != habit.tenant_id or attempt.user_id != habit.user_id
+        for attempt in attempts
+    ):
+        raise ValueError("habit attempt windows cannot cross tenant or user boundaries")
+
+    observed_match_ids = [
+        attempt.riot_match_id
+        for attempt in attempts
+        if attempt.status != "not_observed" and attempt.riot_match_id is not None
+    ]
+    if len(observed_match_ids) != len(set(observed_match_ids)):
+        raise ValueError("next-three habit attempts must refer to distinct ranked games")
+    return (attempts[0], attempts[1], attempts[2])
 
 
 def record_user_finding_feedback(

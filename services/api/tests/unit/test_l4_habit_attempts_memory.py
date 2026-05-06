@@ -19,6 +19,7 @@ from app.memory_policy import (
     record_habit_attempt,
     record_user_finding_feedback,
     summarize_attempt_window,
+    validate_next_three_habit_attempt_window,
 )
 
 pytestmark = pytest.mark.layer_4
@@ -147,6 +148,80 @@ def test_habit_attempt_status_contract_covers_all_l4_statuses__T_L4_UT_128():
             attempt_number=1,
             status="repeated",
             riot_match_id="NA1_1002",
+            judged_at=judged_at,
+        )
+
+    with pytest.raises(ValueError, match="ranked match and judged_at refs"):
+        record_habit_attempt(
+            id="attempt-unclear-missing-judgement",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            practice_habit_id="habit-1",
+            attempt_number=1,
+            status="unclear",
+            riot_match_id="NA1_1003",
+        )
+
+
+def test_next_three_ranked_habit_attempt_window_is_strict__T_L4_UT_135():
+    habit = _habit()
+    judged_at = datetime(2026, 5, 6, tzinfo=UTC)
+    attempts = (
+        record_habit_attempt(
+            id="attempt-window-1",
+            tenant_id=habit.tenant_id,
+            user_id=habit.user_id,
+            practice_habit_id=habit.id,
+            attempt_number=1,
+            status="succeeded",
+            riot_match_id="NA1_2001",
+            evidence_item_id="evidence-window-1",
+            finding_id="finding-window-1",
+            judged_at=judged_at,
+        ),
+        record_habit_attempt(
+            id="attempt-window-2",
+            tenant_id=habit.tenant_id,
+            user_id=habit.user_id,
+            practice_habit_id=habit.id,
+            attempt_number=2,
+            status="unclear",
+            riot_match_id="NA1_2002",
+            judged_at=judged_at,
+        ),
+        record_habit_attempt(
+            id="attempt-window-3",
+            tenant_id=habit.tenant_id,
+            user_id=habit.user_id,
+            practice_habit_id=habit.id,
+            attempt_number=3,
+            status="needs_vod",
+            riot_match_id="NA1_2003",
+            judged_at=judged_at,
+        ),
+    )
+
+    assert validate_next_three_habit_attempt_window(habit, attempts) == attempts
+
+    with pytest.raises(ValueError, match="exactly three attempts"):
+        validate_next_three_habit_attempt_window(habit, attempts[:2])
+
+    with pytest.raises(ValueError, match="ordered attempts 1, 2, and 3"):
+        validate_next_three_habit_attempt_window(habit, (attempts[1], attempts[0], attempts[2]))
+
+    duplicate_match_attempt = record_habit_attempt(
+        id="attempt-window-duplicate",
+        tenant_id=habit.tenant_id,
+        user_id=habit.user_id,
+        practice_habit_id=habit.id,
+        attempt_number=3,
+        status="needs_vod",
+        riot_match_id="NA1_2002",
+        judged_at=judged_at,
+    )
+    with pytest.raises(ValueError, match="distinct ranked games"):
+        validate_next_three_habit_attempt_window(
+            habit, (attempts[0], attempts[1], duplicate_match_attempt)
         )
 
 
@@ -287,6 +362,7 @@ def test_attempt_window_summary_graduates_regresses_or_requests_vod__T_L4_UT_049
         riot_match_id="NA1_1001",
         finding_id="finding-success-1",
         evidence_item_id="evidence-success-1",
+        judged_at=datetime(2026, 5, 6, tzinfo=UTC),
     )
     second_success = record_habit_attempt(
         id="attempt-success-2",
@@ -298,6 +374,7 @@ def test_attempt_window_summary_graduates_regresses_or_requests_vod__T_L4_UT_049
         riot_match_id="NA1_1002",
         finding_id="finding-success-2",
         evidence_item_id="evidence-success-2",
+        judged_at=datetime(2026, 5, 6, tzinfo=UTC),
     )
     repeated = record_habit_attempt(
         id="attempt-repeat",
@@ -309,6 +386,7 @@ def test_attempt_window_summary_graduates_regresses_or_requests_vod__T_L4_UT_049
         riot_match_id="NA1_1003",
         finding_id="finding-repeat",
         evidence_item_id="evidence-repeat",
+        judged_at=datetime(2026, 5, 6, tzinfo=UTC),
     )
     needs_vod = record_habit_attempt(
         id="attempt-needs-vod",
@@ -318,6 +396,7 @@ def test_attempt_window_summary_graduates_regresses_or_requests_vod__T_L4_UT_049
         attempt_number=3,
         status="needs_vod",
         riot_match_id="NA1_1004",
+        judged_at=datetime(2026, 5, 6, tzinfo=UTC),
     )
 
     assert summarize_attempt_window((succeeded, second_success, needs_vod)) == "graduated"
