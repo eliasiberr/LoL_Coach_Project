@@ -27,6 +27,16 @@ from app.memory_policy import (
     validate_l4_report_memory_habit_quality,
     validate_next_three_habit_attempt_window,
 )
+from app.riot import (
+    NormalizedMatchParticipantRow,
+    NormalizedMatchRow,
+    NormalizedUserMatchSubjectRow,
+    RiotApiError,
+    RiotVerificationLevel,
+    UserMatchSubjectScope,
+    build_user_match_subject_row,
+    evaluate_saved_profile_account_link_gate,
+)
 
 pytestmark = pytest.mark.layer_4
 
@@ -44,6 +54,42 @@ def _habit():
         success_metric="Enter the next dragon fight on the same reset timer as support.",
         evidence_requirement="Judge from the next three ranked ADC matches.",
         source_support_label="timeline_supported",
+    )
+
+
+def _subject_row(
+    *,
+    verification_level: str,
+    subject_scope: str,
+    ownership_verified: bool,
+    durable_features_allowed: bool,
+    riot_account_profile_id: str | None,
+    riot_account_link_id: str | None,
+) -> NormalizedUserMatchSubjectRow:
+    return NormalizedUserMatchSubjectRow(
+        id=f"subject-{verification_level}",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        riot_account_profile_id=riot_account_profile_id,
+        riot_account_link_id=riot_account_link_id,
+        manual_lookup_session_id="manual-1"
+        if verification_level == RiotVerificationLevel.MANUAL_PREVIEW.value
+        else None,
+        riot_match_id="NA1_8001",
+        participant_id=3,
+        puuid="subject-puuid",
+        subject_scope=subject_scope,
+        verification_level=verification_level,
+        ownership_verified=ownership_verified,
+        ownership_claim_allowed=ownership_verified,
+        durable_features_allowed=durable_features_allowed,
+        memory_allowed=durable_features_allowed,
+        private_chat_allowed=durable_features_allowed,
+        paid_history_allowed=durable_features_allowed,
+        share_profile_allowed=durable_features_allowed,
+        retention_expires_at="2026-05-07T00:00:00+00:00"
+        if verification_level == RiotVerificationLevel.MANUAL_PREVIEW.value
+        else None,
     )
 
 
@@ -878,6 +924,89 @@ def test_memory_context_is_cited_pattern_evidence_not_uncited_model_memory__T_L4
             pattern_key="adc_bad_reset_before_fight",
             lifecycle_state="source_removed",
             summary="Deleted source memory must not be retrieved.",
+        )
+
+
+def test_verified_account_link_gate_for_saved_profiles__T_L4_UT_139():
+    manual_subject = _subject_row(
+        verification_level=RiotVerificationLevel.MANUAL_PREVIEW.value,
+        subject_scope=UserMatchSubjectScope.MANUAL_PREVIEW_TARGET.value,
+        ownership_verified=False,
+        durable_features_allowed=False,
+        riot_account_profile_id=None,
+        riot_account_link_id=None,
+    )
+    missing_link_subject = _subject_row(
+        verification_level=RiotVerificationLevel.RSO_VERIFIED.value,
+        subject_scope=UserMatchSubjectScope.VERIFIED_USER.value,
+        ownership_verified=True,
+        durable_features_allowed=True,
+        riot_account_profile_id="profile-1",
+        riot_account_link_id=None,
+    )
+    verified_subject = _subject_row(
+        verification_level=RiotVerificationLevel.APPROVED_VERIFIED.value,
+        subject_scope=UserMatchSubjectScope.VERIFIED_USER.value,
+        ownership_verified=True,
+        durable_features_allowed=True,
+        riot_account_profile_id="profile-1",
+        riot_account_link_id="link-1",
+    )
+
+    manual_decision = evaluate_saved_profile_account_link_gate(user_match_subject=manual_subject)
+    missing_link_decision = evaluate_saved_profile_account_link_gate(
+        user_match_subject=missing_link_subject
+    )
+    verified_decision = evaluate_saved_profile_account_link_gate(
+        user_match_subject=verified_subject
+    )
+
+    assert not manual_decision.allowed
+    assert manual_decision.reason_code == "manual_preview_not_saved_profile_eligible"
+    assert manual_decision.no_saved_profile_row_written
+    assert not missing_link_decision.allowed
+    assert missing_link_decision.reason_code == "missing_verified_account_link"
+    assert missing_link_decision.no_saved_profile_row_written
+    assert verified_decision.allowed
+    assert verified_decision.reason_code == "verified_account_link_saved_profile_allowed"
+    assert not verified_decision.no_saved_profile_row_written
+
+    match_row = NormalizedMatchRow(
+        riot_match_id="NA1_8001",
+        platform_route="na1",
+        regional_route="americas",
+        queue_scope="ranked_solo_duo",
+        game_version="16.9.1",
+        game_creation_ms=1_775_000_000_000,
+        game_duration_seconds=1800,
+        ended_at="2026-05-06T17:00:00+00:00",
+    )
+    participant_row = NormalizedMatchParticipantRow(
+        id="participant-3",
+        riot_match_id="NA1_8001",
+        participant_id=3,
+        puuid="subject-puuid",
+        riot_id_game_name="ArcBolt",
+        riot_id_tag_line="NA1",
+        team_id=100,
+        champion_id=222,
+        champion_name="Jinx",
+        team_position="BOTTOM",
+        individual_position="BOTTOM",
+        win=True,
+        kills=8,
+        deaths=2,
+        assists=7,
+    )
+    with pytest.raises(RiotApiError, match="user_riot_account_link_id"):
+        build_user_match_subject_row(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_row=match_row,
+            participant_row=participant_row,
+            verification_level=RiotVerificationLevel.RSO_VERIFIED,
+            riot_account_profile_id="profile-1",
+            riot_account_link_id=None,
         )
 
 

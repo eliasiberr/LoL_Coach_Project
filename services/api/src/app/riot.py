@@ -348,6 +348,25 @@ class ManualPreviewDurableFeatureGateDecision:
 
 
 @dataclass(frozen=True, slots=True)
+class SavedProfileAccountLinkGateDecision:
+    user_match_subject_id: str
+    verification_level: str
+    allowed: bool
+    reason_code: str
+    reason: str
+    ownership_verified: bool
+    riot_account_profile_id: str | None
+    riot_account_link_id: str | None
+    durable_features_allowed: bool
+    no_saved_profile_row_written: bool = True
+    post_game_only: bool = True
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class L1EvidenceScopeBoundaryDecision:
     evidence_scope: str
     claim_requires_player_pov: bool
@@ -1301,6 +1320,81 @@ def assert_manual_preview_durable_feature_blocked(
     return decision
 
 
+def evaluate_saved_profile_account_link_gate(
+    *,
+    user_match_subject: NormalizedUserMatchSubjectRow,
+) -> SavedProfileAccountLinkGateDecision:
+    if user_match_subject.verification_level == RiotVerificationLevel.MANUAL_PREVIEW.value:
+        return SavedProfileAccountLinkGateDecision(
+            user_match_subject_id=user_match_subject.id,
+            verification_level=user_match_subject.verification_level,
+            allowed=False,
+            reason_code="manual_preview_not_saved_profile_eligible",
+            reason=(
+                "Manual-preview subjects cannot create production saved profiles until "
+                "RSO or another approved ownership-verification flow upgrades the subject."
+            ),
+            ownership_verified=user_match_subject.ownership_verified,
+            riot_account_profile_id=user_match_subject.riot_account_profile_id,
+            riot_account_link_id=user_match_subject.riot_account_link_id,
+            durable_features_allowed=user_match_subject.durable_features_allowed,
+        )
+
+    if user_match_subject.verification_level not in {
+        RiotVerificationLevel.RSO_VERIFIED.value,
+        RiotVerificationLevel.APPROVED_VERIFIED.value,
+    }:
+        return SavedProfileAccountLinkGateDecision(
+            user_match_subject_id=user_match_subject.id,
+            verification_level=user_match_subject.verification_level,
+            allowed=False,
+            reason_code="unknown_ownership_verification_level",
+            reason="Production saved profiles require a recognized ownership-verification level.",
+            ownership_verified=user_match_subject.ownership_verified,
+            riot_account_profile_id=user_match_subject.riot_account_profile_id,
+            riot_account_link_id=user_match_subject.riot_account_link_id,
+            durable_features_allowed=user_match_subject.durable_features_allowed,
+        )
+
+    missing_account_link = (
+        user_match_subject.riot_account_profile_id is None
+        or user_match_subject.riot_account_link_id is None
+    )
+    if (
+        user_match_subject.subject_scope != UserMatchSubjectScope.VERIFIED_USER.value
+        or not user_match_subject.ownership_verified
+        or not user_match_subject.durable_features_allowed
+        or missing_account_link
+    ):
+        return SavedProfileAccountLinkGateDecision(
+            user_match_subject_id=user_match_subject.id,
+            verification_level=user_match_subject.verification_level,
+            allowed=False,
+            reason_code="missing_verified_account_link",
+            reason=(
+                "Production saved profiles require verified ownership plus both "
+                "riot_account_profile_id and user_riot_account_link_id."
+            ),
+            ownership_verified=user_match_subject.ownership_verified,
+            riot_account_profile_id=user_match_subject.riot_account_profile_id,
+            riot_account_link_id=user_match_subject.riot_account_link_id,
+            durable_features_allowed=user_match_subject.durable_features_allowed,
+        )
+
+    return SavedProfileAccountLinkGateDecision(
+        user_match_subject_id=user_match_subject.id,
+        verification_level=user_match_subject.verification_level,
+        allowed=True,
+        reason_code="verified_account_link_saved_profile_allowed",
+        reason="The subject has a verified account profile and user account-link row.",
+        ownership_verified=user_match_subject.ownership_verified,
+        riot_account_profile_id=user_match_subject.riot_account_profile_id,
+        riot_account_link_id=user_match_subject.riot_account_link_id,
+        durable_features_allowed=user_match_subject.durable_features_allowed,
+        no_saved_profile_row_written=False,
+    )
+
+
 def evaluate_l1_evidence_scope_boundary(
     *,
     evidence_scope: L1EvidenceScope,
@@ -1650,6 +1744,16 @@ def build_user_match_subject_row(
         share_profile_allowed = policy.shareable_profile_allowed
         normalized_account_link_id = None
     else:
+        if not riot_account_profile_id or not riot_account_profile_id.strip():
+            raise RiotApiError(
+                "verified saved profiles require a riot_account_profile_id",
+                status_code=403,
+            )
+        if not riot_account_link_id or not riot_account_link_id.strip():
+            raise RiotApiError(
+                "verified saved profiles require a user_riot_account_link_id",
+                status_code=403,
+            )
         subject_scope = UserMatchSubjectScope.VERIFIED_USER
         retention_expires_at = None
         ownership_verified = True
@@ -5854,6 +5958,16 @@ def l1_riot_readiness(settings: ApiSettings | None = None) -> dict[str, object]:
             ),
             "reason_code": "manual_preview_not_durable",
             "no_durable_row_written": True,
+        },
+        "saved_profile_account_link_gate": {
+            "required_verification_levels": (
+                RiotVerificationLevel.RSO_VERIFIED.value,
+                RiotVerificationLevel.APPROVED_VERIFIED.value,
+            ),
+            "requires_riot_account_profile_id": True,
+            "requires_user_riot_account_link_id": True,
+            "manual_preview_reason_code": "manual_preview_not_saved_profile_eligible",
+            "missing_link_reason_code": "missing_verified_account_link",
         },
         "l1_evidence_scope_boundary": {
             "allowed_scopes": (
