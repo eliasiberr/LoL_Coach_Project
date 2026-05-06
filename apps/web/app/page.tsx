@@ -45,20 +45,24 @@ const coachCardReport = {
 };
 
 const entitlementScaffold = {
-  surface: "layer_2_5_internal_entitlement_scaffold",
+  surface: "layer_3_5_evidence_gap_packaging",
   freeCoachCard: "available",
   coreDepth: "internal_only",
-  vodDepth: "disabled_until_real_render_states",
+  vodDepth: "selected_window_visual_confirmation_only",
   billingEnforcement: "not_started",
   billingPlaceholderState: "not_started",
-  lockedSectionPreviewState: "absent_until_layer_3_5",
-  missingEvidenceCopyState: "copy_only",
-  publicPackagingState: "deferred_until_real_states",
-  visibleUpgradePrompt: false,
-  layer25bPackagingVisible: false,
-  reviewUnitLedger: "not_started",
-  reviewUnitState: "private_beta_placeholder",
+  lockedSectionPreviewState: "visible_below_complete_card_and_habit",
+  missingEvidenceCopyState: "state_backed_cta",
+  publicPackagingState: "selected_window_visual_confirmation_only",
+  replayRenderStateProof: "success_failure_fallback_limited_data_explained",
+  publicVodCtaScope: "selected_window_visual_confirmation_only",
+  visibleUpgradePrompt: true,
+  layer25bPackagingVisible: true,
+  reviewUnitLedger: "private_beta_hold_release_only",
+  reviewUnitState: "private_beta_selected_window_hold",
   reviewUnitRequired: 1,
+  stripeCheckoutState: "absent",
+  paidCreditConsumptionState: "absent",
   futureCreditMapping: "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
 } as const;
 
@@ -71,10 +75,54 @@ const partialResultPolicy = {
   nextActions: "accept_retry_fallback_timeline_or_release"
 } as const;
 
-const missingEvidenceCopy = [
-  "Timeline data alone cannot judge wave state. Treat it as an evidence gap until replay or uploaded VOD can show the wave.",
-  "Timeline data alone cannot confirm spacing or target selection. Keep those claims limited until visual evidence exists.",
-  "Camera awareness, screen attention, cursor-visible mechanics, original player POV UI, comms, and intent require uploaded player-POV evidence."
+const evidenceGapPackaging = [
+  {
+    key: "wave_state",
+    findingSupportLabel: "timeline_supported",
+    requiredSource: "replay_or_uploaded_vod",
+    analyticsTrigger: "replay_upload_interest",
+    copy:
+      "Timeline data alone cannot judge wave state. Treat it as an evidence gap until replay or uploaded VOD can show the wave.",
+    cta: "Add selected-window visual confirmation"
+  },
+  {
+    key: "target_selection",
+    findingSupportLabel: "stat_inferred",
+    requiredSource: "replay_or_uploaded_vod",
+    analyticsTrigger: "fallback_video_interest",
+    copy:
+      "Timeline data alone cannot confirm spacing or target selection. Keep those claims limited until visual evidence exists.",
+    cta: "Attach same-window video when render cannot run"
+  },
+  {
+    key: "camera_awareness",
+    findingSupportLabel: "limited_data",
+    requiredSource: "uploaded_player_pov_vod",
+    analyticsTrigger: "core_continuity_interest",
+    copy:
+      "Camera awareness, screen attention, cursor-visible mechanics, original player POV UI, comms, and intent require uploaded player-POV evidence.",
+    cta: "Mark as player-POV evidence needed"
+  }
+] as const;
+
+const lockedPreviews = [
+  {
+    key: "vod_confirmation",
+    title: "VOD confirmation preview",
+    copy:
+      "Selected-window video can add proof for visible wave, spacing, and target-selection questions."
+  },
+  {
+    key: "mistake_continuity",
+    title: "Mistake continuity preview",
+    copy:
+      "Future habit memory will compare this mistake against later games after the beta memory layer opens."
+  },
+  {
+    key: "controlled_followup",
+    title: "Controlled follow-up preview",
+    copy: "Later follow-up answers will stay scoped to reviewed evidence for this moment."
+  }
 ] as const;
 
 export default function Home() {
@@ -186,9 +234,13 @@ export default function Home() {
         data-locked-section-preview-state={entitlementScaffold.lockedSectionPreviewState}
         data-missing-evidence-copy-state={entitlementScaffold.missingEvidenceCopyState}
         data-public-packaging-state={entitlementScaffold.publicPackagingState}
+        data-public-vod-cta-scope={entitlementScaffold.publicVodCtaScope}
         data-provisional-review-units={String(entitlementScaffold.reviewUnitRequired)}
+        data-replay-render-state-proof={entitlementScaffold.replayRenderStateProof}
         data-review-unit-ledger={entitlementScaffold.reviewUnitLedger}
         data-review-unit-state={entitlementScaffold.reviewUnitState}
+        data-paid-credit-consumption-state={entitlementScaffold.paidCreditConsumptionState}
+        data-stripe-checkout-state={entitlementScaffold.stripeCheckoutState}
         data-ui="coach-card-page"
         data-visible-upgrade-prompt={String(entitlementScaffold.visibleUpgradePrompt)}
         data-vod-depth={entitlementScaffold.vodDepth}
@@ -258,12 +310,28 @@ export default function Home() {
               data-locked-section-preview-state={entitlementScaffold.lockedSectionPreviewState}
               data-missing-evidence-copy-state={entitlementScaffold.missingEvidenceCopyState}
               data-public-packaging-state={entitlementScaffold.publicPackagingState}
+              data-public-vod-cta-scope={entitlementScaffold.publicVodCtaScope}
+              data-replay-render-state-proof={entitlementScaffold.replayRenderStateProof}
               data-support-label="limited_data"
               data-ui="missing-evidence-copy"
             >
               <h2 id="missing-evidence-title">Evidence gaps</h2>
-              {missingEvidenceCopy.map((copy) => (
-                <p key={copy}>{copy}</p>
+              {evidenceGapPackaging.map((gap) => (
+                <div
+                  className="evidence-gap-row"
+                  data-analytics-trigger={gap.analyticsTrigger}
+                  data-finding-support-label={gap.findingSupportLabel}
+                  data-gap-key={gap.key}
+                  data-public-vod-cta-scope={entitlementScaffold.publicVodCtaScope}
+                  data-required-source={gap.requiredSource}
+                  data-ui="evidence-gap-cta"
+                  key={gap.key}
+                >
+                  <p>{gap.copy}</p>
+                  <a className="evidence-affordance" href="/replay-upload">
+                    {gap.cta}
+                  </a>
+                </div>
               ))}
             </section>
 
@@ -299,6 +367,7 @@ export default function Home() {
             className="habit-panel"
             data-future-credit-mapping={entitlementScaffold.futureCreditMapping}
             data-limited-data={String(partialResultPolicy.limitedData)}
+            data-paid-enforcement-active="false"
             data-partial-result-acceptance-required={String(
               partialResultPolicy.userAcceptanceRequired
             )}
@@ -312,11 +381,44 @@ export default function Home() {
           >
             <h2 id="review-unit-title">Private beta review unit</h2>
             <p>
-              One provisional review unit is reserved for selected-window VOD
-              review. Technical or no-usable-review failures restore it
-              automatically; partial or limited usable reviews ask for acceptance
-              before the unit is consumed.
+              One private beta review unit can hold a selected-window VOD review.
+              Technical, policy, unsupported-patch, low-alignment, or no-usable-review
+              outcomes release it automatically; partial or limited usable reviews ask
+              for acceptance before the unit is used.
             </p>
+          </section>
+
+          <section
+            aria-labelledby="layer35-packaging-title"
+            className="habit-panel"
+            data-billing-enforcement={entitlementScaffold.billingEnforcement}
+            data-locked-preview-count={String(lockedPreviews.length)}
+            data-locked-section-preview-state={entitlementScaffold.lockedSectionPreviewState}
+            data-paid-credit-consumption-state={entitlementScaffold.paidCreditConsumptionState}
+            data-placement-state="visible_below_complete_card_and_habit"
+            data-stripe-checkout-state={entitlementScaffold.stripeCheckoutState}
+            data-ui="layer35-packaging"
+          >
+            <SectionLabel className="eyebrow">Evidence depth</SectionLabel>
+            <h2 id="layer35-packaging-title">More proof, same reviewed moment</h2>
+            <p>
+              These previews point to proof, precision, continuity, and controlled follow-up
+              paths after this complete Coach Card and habit.
+            </p>
+            <div className="habit-detail-grid" aria-label="Locked evidence-depth previews">
+              {lockedPreviews.map((preview) => (
+                <section
+                  className="habit-detail"
+                  data-paid-enforcement-active="false"
+                  data-preview-key={preview.key}
+                  data-ui="locked-preview"
+                  key={preview.key}
+                >
+                  <h3>{preview.title}</h3>
+                  <p>{preview.copy}</p>
+                </section>
+              ))}
+            </div>
           </section>
         </section>
 

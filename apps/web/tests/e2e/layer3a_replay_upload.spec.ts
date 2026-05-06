@@ -461,7 +461,7 @@ test("T-L3A-CT-018 partial and limited VOD reviews require acceptance before uni
     "data-partial-result-next-actions",
     "accept_retry_fallback_timeline_or_release"
   );
-  await expect(reviewUnitMessage).toContainText("failures restore it automatically");
+  await expect(reviewUnitMessage).toContainText("outcomes release it automatically");
   await expect(reviewUnitMessage).toContainText(
     "partial or limited usable reviews ask for acceptance"
   );

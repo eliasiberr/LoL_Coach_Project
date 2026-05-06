@@ -11,11 +11,7 @@ const forbiddenVisibleCopy = [
 
 const forbiddenFutureSurfaces = [
   '[data-ui="upgrade-prompt"]',
-  '[data-ui="locked-preview"]',
-  '[data-ui="locked-section-preview"]',
   '[data-ui="billing-placeholder"]',
-  '[data-ui="layer25b-packaging"]',
-  '[data-ui="layer35-packaging"]',
   '[data-ui="vod-credit-ledger"]'
 ];
 
@@ -37,29 +33,48 @@ test("T-L2.5-UT-014 T-L2.5-E2E-001 internal entitlement scaffold keeps the usefu
 
   await expect(pageShell).toHaveAttribute(
     "data-entitlement-surface",
-    "layer_2_5_internal_entitlement_scaffold"
+    "layer_3_5_evidence_gap_packaging"
   );
   await expect(pageShell).toHaveAttribute("data-free-coach-card", "available");
   await expect(pageShell).toHaveAttribute("data-core-depth", "internal_only");
   await expect(pageShell).toHaveAttribute(
     "data-vod-depth",
-    "disabled_until_real_render_states"
+    "selected_window_visual_confirmation_only"
   );
   await expect(pageShell).toHaveAttribute("data-billing-enforcement", "not_started");
-  await expect(pageShell).toHaveAttribute("data-review-unit-ledger", "not_started");
-  await expect(pageShell).toHaveAttribute("data-review-unit-state", "private_beta_placeholder");
+  await expect(pageShell).toHaveAttribute(
+    "data-review-unit-ledger",
+    "private_beta_hold_release_only"
+  );
+  await expect(pageShell).toHaveAttribute(
+    "data-review-unit-state",
+    "private_beta_selected_window_hold"
+  );
   await expect(pageShell).toHaveAttribute("data-provisional-review-units", "1");
-  await expect(pageShell).toHaveAttribute("data-missing-evidence-copy-state", "copy_only");
+  await expect(pageShell).toHaveAttribute(
+    "data-missing-evidence-copy-state",
+    "state_backed_cta"
+  );
   await expect(pageShell).toHaveAttribute(
     "data-locked-section-preview-state",
-    "absent_until_layer_3_5"
+    "visible_below_complete_card_and_habit"
   );
   await expect(pageShell).toHaveAttribute(
     "data-public-packaging-state",
-    "deferred_until_real_states"
+    "selected_window_visual_confirmation_only"
+  );
+  await expect(pageShell).toHaveAttribute(
+    "data-replay-render-state-proof",
+    "success_failure_fallback_limited_data_explained"
+  );
+  await expect(pageShell).toHaveAttribute(
+    "data-public-vod-cta-scope",
+    "selected_window_visual_confirmation_only"
   );
   await expect(pageShell).toHaveAttribute("data-billing-placeholder-state", "not_started");
-  await expect(pageShell).toHaveAttribute("data-visible-upgrade-prompt", "false");
+  await expect(pageShell).toHaveAttribute("data-visible-upgrade-prompt", "true");
+  await expect(pageShell).toHaveAttribute("data-stripe-checkout-state", "absent");
+  await expect(pageShell).toHaveAttribute("data-paid-credit-consumption-state", "absent");
 });
 
 test("T-L2.5-UX-018 T-L2.5-UX-027 provisional review units stay private-beta placeholders", async ({
@@ -70,7 +85,10 @@ test("T-L2.5-UX-018 T-L2.5-UX-027 provisional review units stay private-beta pla
   const reviewUnitMessage = page.locator('[data-ui="provisional-review-unit-message"]');
 
   await expect(reviewUnitMessage).toBeVisible();
-  await expect(reviewUnitMessage).toHaveAttribute("data-review-unit-state", "private_beta_placeholder");
+  await expect(reviewUnitMessage).toHaveAttribute(
+    "data-review-unit-state",
+    "private_beta_selected_window_hold"
+  );
   await expect(reviewUnitMessage).toHaveAttribute("data-provisional-review-units", "1");
   await expect(reviewUnitMessage).toHaveAttribute(
     "data-review-unit-consumption",
@@ -80,8 +98,9 @@ test("T-L2.5-UX-018 T-L2.5-UX-027 provisional review units stay private-beta pla
     "data-future-credit-mapping",
     "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
   );
+  await expect(reviewUnitMessage).toHaveAttribute("data-paid-enforcement-active", "false");
   await expect(reviewUnitMessage).toContainText("Private beta review unit");
-  await expect(reviewUnitMessage).toContainText("failures restore it automatically");
+  await expect(reviewUnitMessage).toContainText("outcomes release it automatically");
   await expect(reviewUnitMessage).toContainText("partial or limited usable reviews ask");
 
   await expect(
@@ -95,19 +114,26 @@ test("T-L2.5-UX-016 T-L2.5-UX-026 missing-evidence copy is plain and state-backe
   await page.goto("/");
 
   const copy = page.locator('[data-ui="missing-evidence-copy"]');
+  const ctas = copy.locator('[data-ui="evidence-gap-cta"]');
 
   await expect(copy).toBeVisible();
   await expect(copy).toHaveAttribute("data-support-label", "limited_data");
-  await expect(copy).toHaveAttribute("data-missing-evidence-copy-state", "copy_only");
+  await expect(copy).toHaveAttribute("data-missing-evidence-copy-state", "state_backed_cta");
   await expect(copy).toHaveAttribute(
     "data-locked-section-preview-state",
-    "absent_until_layer_3_5"
+    "visible_below_complete_card_and_habit"
   );
   await expect(copy).toHaveAttribute(
     "data-public-packaging-state",
-    "deferred_until_real_states"
+    "selected_window_visual_confirmation_only"
+  );
+  await expect(copy).toHaveAttribute(
+    "data-replay-render-state-proof",
+    "success_failure_fallback_limited_data_explained"
   );
   await expect(copy).toHaveAttribute("data-billing-placeholder-state", "not_started");
+  await expect(ctas).toHaveCount(3);
+  await expect(ctas.first()).toHaveAttribute("data-public-vod-cta-scope", "selected_window_visual_confirmation_only");
   await expect(copy).toContainText("Timeline data alone cannot judge wave state");
   await expect(copy).toContainText("spacing or target selection");
   await expect(copy).toContainText("uploaded player-POV evidence");
@@ -127,7 +153,11 @@ test("T-L2.5-UX-019 visible upgrade prompts wait for a useful Coach Card and rea
   await expect(page.locator('[data-ui="positive-behavior"]')).toBeVisible();
   await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
     "data-visible-upgrade-prompt",
-    "false"
+    "true"
+  );
+  await expect(page.locator('[data-ui="layer35-packaging"]')).toHaveAttribute(
+    "data-placement-state",
+    "visible_below_complete_card_and_habit"
   );
 
   for (const copy of forbiddenVisibleCopy) {
@@ -139,17 +169,19 @@ test("T-L2.5-UX-019 visible upgrade prompts wait for a useful Coach Card and rea
   }
 });
 
-test("T-L2.5-UX-020 Layer 2.5b packaging stays absent until Layer 3.5 VOD proof exists", async ({
+test("T-L2.5-UX-020 Layer 2.5b packaging becomes explicit Layer 3.5 after VOD proof", async ({
   page
 }) => {
   await page.goto("/");
 
   const currentHabit = page.locator('[data-ui="current-habit-shell"]');
+  const layer35Packaging = page.locator('[data-ui="layer35-packaging"]');
 
   await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
     "data-layer25b-packaging-visible",
-    "false"
+    "true"
   );
+  await expect(layer35Packaging).toBeVisible();
   await expect(currentHabit).toHaveAttribute(
     "data-habit-continuity",
     "report_embedded_only_until_layer_4"
@@ -157,20 +189,35 @@ test("T-L2.5-UX-020 Layer 2.5b packaging stays absent until Layer 3.5 VOD proof 
   await expect(currentHabit).toHaveAttribute("data-persistent-attempts", "not_started");
   await expect(page.getByText(/attempt 1|attempt 2|attempt 3/i)).toHaveCount(0);
 
+  const habitBox = await currentHabit.boundingBox();
+  const packagingBox = await layer35Packaging.boundingBox();
+  expect(habitBox).not.toBeNull();
+  expect(packagingBox).not.toBeNull();
+  expect(habitBox?.y ?? 0).toBeLessThan(packagingBox?.y ?? 0);
+
   for (const selector of forbiddenFutureSurfaces) {
     await expect(page.locator(selector)).toHaveCount(0);
   }
 });
 
-test("T-L2.5-UX-017 T-L2.5-SEC-001 T-L2.5-SEC-002 future package surfaces stay absent", async ({
+test("T-L2.5-UX-017 T-L2.5-SEC-001 T-L2.5-SEC-002 paid package surfaces stay absent", async ({
   page
 }) => {
   await page.goto("/");
 
   await expect(page.locator('[data-ui="missing-evidence-copy"]')).toBeVisible();
+  await expect(page.locator('[data-ui="layer35-packaging"]')).toBeVisible();
   await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
     "data-billing-placeholder-state",
     "not_started"
+  );
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
+    "data-stripe-checkout-state",
+    "absent"
+  );
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
+    "data-paid-credit-consumption-state",
+    "absent"
   );
 
   for (const selector of forbiddenFutureSurfaces) {
