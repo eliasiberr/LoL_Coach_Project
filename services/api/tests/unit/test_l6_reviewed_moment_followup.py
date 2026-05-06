@@ -11,9 +11,11 @@ from app.chat_contract import (
     Layer6ComplianceBoundary,
     ReviewedMomentFollowupAction,
     ReviewedMomentRetrievalPlan,
+    ReviewedMomentSelection,
     build_reviewed_moment_followup_scope,
     build_reviewed_moment_retrieval_plan,
     create_reviewed_moment_followup_contract,
+    resolve_reviewed_moment_followup_scope,
 )
 from app.source_lifecycle import (
     SourceLifecycleError,
@@ -65,7 +67,110 @@ def build_scope(**overrides: object):
     return build_reviewed_moment_followup_scope(**values)
 
 
+def build_selection(**overrides: object):
+    values: dict[str, Any] = {
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "source_session_id": "source-session-1",
+        "source_session_state": "published",
+        "match_id": "NA1_123",
+        "report_id": "report-1",
+        "reviewed_moment_id": "moment-1",
+        "reviewed_finding_ids": ("finding-1",),
+        "evidence_item_ids": ("evidence-1",),
+        "source_object_ids": ("evidence-source-1",),
+        "support_labels": ("timeline_supported", "limited_data"),
+    }
+    values.update(overrides)
+    return ReviewedMomentSelection(**values)
+
+
 class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
+    def test_ask_about_this_moment_action_requires_selected_reviewed_evidence__T_L6_UT_066(
+        self,
+    ) -> None:
+        action = ReviewedMomentFollowupAction()
+
+        enabled_payload = action.as_payload(
+            reviewed_moment_id=" moment-1 ",
+            report_completed=True,
+            published_findings=True,
+        )
+        self.assertEqual("ask_about_this_moment", enabled_payload.action_key)
+        self.assertEqual("Ask about this moment", enabled_payload.label)
+        self.assertEqual("reviewed_moment", enabled_payload.scope_type)
+        self.assertEqual("moment-1", enabled_payload.reviewed_moment_id)
+        self.assertTrue(enabled_payload.enabled)
+        self.assertIsNone(enabled_payload.disabled_reason)
+        self.assertEqual(3, enabled_payload.max_questions_per_reviewed_moment)
+
+        missing_selection = action.as_payload(
+            reviewed_moment_id=None,
+            report_completed=True,
+            published_findings=True,
+        )
+        self.assertFalse(missing_selection.enabled)
+        self.assertEqual("select_reviewed_moment", missing_selection.disabled_reason)
+
+        incomplete_report = action.as_payload(
+            reviewed_moment_id="moment-1",
+            report_completed=False,
+            published_findings=True,
+        )
+        self.assertFalse(incomplete_report.enabled)
+        self.assertEqual("report_not_completed", incomplete_report.disabled_reason)
+
+        unpublished_findings = action.as_payload(
+            reviewed_moment_id="moment-1",
+            report_completed=True,
+            published_findings=False,
+        )
+        self.assertFalse(unpublished_findings.enabled)
+        self.assertEqual("published_findings_required", unpublished_findings.disabled_reason)
+
+    def test_scope_resolver_converts_selection_to_allowed_evidence_set__T_L6_UX_028(
+        self,
+    ) -> None:
+        selection = build_selection()
+
+        scope = resolve_reviewed_moment_followup_scope(selection)
+
+        self.assertEqual(selection.allowed_evidence_set(), scope.allowed_evidence_set)
+        self.assertEqual("tenant-1", scope.tenant_id)
+        self.assertEqual("user-1", scope.user_id)
+        self.assertEqual("NA1_123", scope.match_id)
+        self.assertEqual("report-1", scope.report_id)
+        self.assertEqual("moment-1", scope.reviewed_moment_id)
+        self.assertEqual(("finding-1",), scope.reviewed_finding_ids)
+        self.assertEqual(("evidence-1",), scope.evidence_item_ids)
+        self.assertEqual(("evidence-source-1",), scope.source_object_ids)
+        self.assertEqual(("timeline_supported", "limited_data"), scope.support_labels)
+
+        plan = build_reviewed_moment_retrieval_plan(
+            scope=scope,
+            source_lifecycle_registry=build_registry(),
+        )
+        self.assertEqual(
+            scope.allowed_evidence_set["source_object_ids"],
+            plan.source_filters["source_object_ids"],
+        )
+        self.assertEqual("moment-1", plan.chat_filters["reviewed_moment_id"])
+
+    def test_scope_resolver_blocks_unresolved_or_not_ready_selection__T_L6_UX_027(
+        self,
+    ) -> None:
+        with self.assertRaises(ValueError):
+            build_selection(report_completed=False)
+
+        with self.assertRaises(ValueError):
+            build_selection(published_findings=False)
+
+        with self.assertRaises(ValueError):
+            build_selection(reviewed_moment_id=" ")
+
+        with self.assertRaises(ValueError):
+            build_selection(evidence_item_ids=())
+
     def test_followup_skeleton_is_small_grounded_and_reviewed_moment_scoped(self) -> None:
         contract = create_reviewed_moment_followup_contract(
             scope=build_scope(),

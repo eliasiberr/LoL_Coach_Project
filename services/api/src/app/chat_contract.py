@@ -55,6 +55,17 @@ LAYER_6_BOUNDARY_CHECK_IDS: frozenset[str] = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewedMomentActionPayload:
+    action_key: str
+    label: str
+    scope_type: str
+    reviewed_moment_id: str | None
+    enabled: bool
+    disabled_reason: str | None
+    max_questions_per_reviewed_moment: int
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewedMomentFollowupAction:
     action_key: str = "ask_about_this_moment"
     label: str = "Ask about this moment"
@@ -88,6 +99,88 @@ class ReviewedMomentFollowupAction:
             or self.live_match_entrypoint
         ):
             raise ValueError("L6 cannot expose generic, full-history, or live chat surfaces")
+
+    def as_payload(
+        self,
+        *,
+        reviewed_moment_id: str | None,
+        report_completed: bool,
+        published_findings: bool,
+    ) -> ReviewedMomentActionPayload:
+        disabled_reason: str | None = None
+        if reviewed_moment_id is None or not reviewed_moment_id.strip():
+            disabled_reason = "select_reviewed_moment"
+        elif not report_completed:
+            disabled_reason = "report_not_completed"
+        elif not published_findings:
+            disabled_reason = "published_findings_required"
+
+        return ReviewedMomentActionPayload(
+            action_key=self.action_key,
+            label=self.label,
+            scope_type="reviewed_moment",
+            reviewed_moment_id=reviewed_moment_id.strip() if reviewed_moment_id else None,
+            enabled=disabled_reason is None,
+            disabled_reason=disabled_reason,
+            max_questions_per_reviewed_moment=self.max_questions_per_reviewed_moment,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewedMomentSelection:
+    tenant_id: str
+    user_id: str
+    source_session_id: str
+    source_session_state: str
+    match_id: str
+    report_id: str
+    reviewed_moment_id: str
+    reviewed_finding_ids: tuple[str, ...]
+    evidence_item_ids: tuple[str, ...]
+    source_object_ids: tuple[str, ...]
+    support_labels: tuple[Layer6SupportLabel, ...]
+    report_completed: bool = True
+    published_findings: bool = True
+    subject_is_manual_preview: bool = False
+    subscription_allows_followup: bool = True
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("tenant_id", self.tenant_id),
+            ("user_id", self.user_id),
+            ("source_session_id", self.source_session_id),
+            ("source_session_state", self.source_session_state),
+            ("match_id", self.match_id),
+            ("report_id", self.report_id),
+            ("reviewed_moment_id", self.reviewed_moment_id),
+        ):
+            _require_non_empty(field_name, value)
+        for field_name, values in (
+            ("reviewed_finding_ids", self.reviewed_finding_ids),
+            ("evidence_item_ids", self.evidence_item_ids),
+            ("source_object_ids", self.source_object_ids),
+            ("support_labels", self.support_labels),
+        ):
+            _require_non_empty_tuple(field_name, values)
+        for label in self.support_labels:
+            _require_allowed("support_label", label, LAYER_6_SUPPORT_LABELS)
+        if not self.report_completed:
+            raise ValueError("reviewed-moment follow-up requires a completed report")
+        if not self.published_findings:
+            raise ValueError("reviewed-moment follow-up requires published findings")
+
+    def allowed_evidence_set(self) -> dict[str, object]:
+        return {
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+            "match_id": self.match_id,
+            "report_id": self.report_id,
+            "reviewed_moment_id": self.reviewed_moment_id,
+            "reviewed_finding_ids": self.reviewed_finding_ids,
+            "evidence_item_ids": self.evidence_item_ids,
+            "source_object_ids": self.source_object_ids,
+            "support_labels": self.support_labels,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +231,20 @@ class ReviewedMomentFollowupScope:
     @property
     def tenant_scope(self) -> TenantScope:
         return TenantScope(tenant_id=self.tenant_id, user_id=self.user_id)
+
+    @property
+    def allowed_evidence_set(self) -> dict[str, object]:
+        return {
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+            "match_id": self.match_id,
+            "report_id": self.report_id,
+            "reviewed_moment_id": self.reviewed_moment_id,
+            "reviewed_finding_ids": self.reviewed_finding_ids,
+            "evidence_item_ids": self.evidence_item_ids,
+            "source_object_ids": self.source_object_ids,
+            "support_labels": self.support_labels,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +363,26 @@ def build_reviewed_moment_followup_scope(
         support_labels=support_labels,
         subject_is_manual_preview=subject_is_manual_preview,
         subscription_allows_followup=subscription_allows_followup,
+    )
+
+
+def resolve_reviewed_moment_followup_scope(
+    selection: ReviewedMomentSelection,
+) -> ReviewedMomentFollowupScope:
+    return build_reviewed_moment_followup_scope(
+        tenant_id=selection.tenant_id,
+        user_id=selection.user_id,
+        source_session_id=selection.source_session_id,
+        source_session_state=selection.source_session_state,
+        match_id=selection.match_id,
+        report_id=selection.report_id,
+        reviewed_moment_id=selection.reviewed_moment_id,
+        reviewed_finding_ids=selection.reviewed_finding_ids,
+        evidence_item_ids=selection.evidence_item_ids,
+        source_object_ids=selection.source_object_ids,
+        support_labels=selection.support_labels,
+        subject_is_manual_preview=selection.subject_is_manual_preview,
+        subscription_allows_followup=selection.subscription_allows_followup,
     )
 
 
