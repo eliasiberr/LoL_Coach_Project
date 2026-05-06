@@ -130,6 +130,29 @@ ADC_BETA_PATTERN_KEYS: tuple[AdcBetaPatternKey, ...] = (
     "adc_bad_reset_before_fight",
     "adc_disciplined_fight_entry_positive",
 )
+L4_COMPLIANCE_GATE_IDS: tuple[str, ...] = (
+    "T-L4-CC-005",
+    "T-L4-CC-006",
+    "T-L4-CC-007",
+    "T-L4-CC-008",
+    "T-L4-CC-009",
+    "T-L4-CC-010",
+    "T-L4-CC-011",
+    "T-L4-CC-012",
+    "T-L4-CC-013",
+    "T-L4-CC-014",
+)
+L4_VERTICAL_QA_GATE_IDS: tuple[str, ...] = (
+    "T-L4-UT-126",
+    "T-L4-E2E-001",
+    *L4_COMPLIANCE_GATE_IDS,
+    "T-L4-UT-128",
+    "T-L4-IT-900",
+    "T-L4-IT-901",
+    "T-L4-UT-140",
+    "T-L4-UT-141",
+    "T-L4-UT-142",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1160,6 +1183,46 @@ def export_mistake_memory_evidence(
         finding_feedback=scoped_finding_feedback,
         generated_at=generated_at,
     )
+
+
+def l4_habit_attempt_qa_gate() -> dict[str, object]:
+    return {
+        "layer": "L4",
+        "status": "ready_for_habit_attempt_qa",
+        "post_game_only": True,
+        "vertical_goal": (
+            "track one active habit across the next three ranked games with canonical "
+            "attempt statuses before full pattern promotion expands"
+        ),
+        "required_gate_ids": L4_VERTICAL_QA_GATE_IDS,
+        "compliance_gate_ids": L4_COMPLIANCE_GATE_IDS,
+        "habit_attempt_statuses": HABIT_ATTEMPT_STATUSES,
+        "habit_contract": {
+            "active_habit_count": 1,
+            "attempt_window": "next_three_ranked_games",
+            "attempt_window_count": 3,
+            "full_pattern_promotion": "can_mature_after_attempt_loop",
+            "positive_behavior_required": True,
+        },
+        "hard_blocks": {
+            "live_coaching": "blocked_before_model_or_report_generation",
+            "client_side_riot_keys": "backend_settings_only",
+            "cross_tenant_memory": "tenant_user_scope_required_before_retrieval",
+            "deleted_source_retrieval": "source_lifecycle_synchronous_disablement",
+            "manual_preview_durable_features": "manual_preview_not_durable",
+            "active_match_generation": "active_match_lockout",
+            "unsupported_evidence_spine": "finding_claim_evidence_refs_required",
+            "legacy_support_labels": "canonical_labels_only",
+            "quality_gate_publication": "blocking_quality_check_row_required",
+            "replay_world_player_pov": "replay_world_vod_not_player_pov",
+        },
+        "quality_check_contract": {
+            "auditable_quality_check_rows_required": True,
+            "invalid_publication_status": "blocked",
+            "retry_or_retract_required": True,
+        },
+        "future_surfaces_enabled": (),
+    }
 
 
 def propagate_source_deletion_to_mistake_memory(

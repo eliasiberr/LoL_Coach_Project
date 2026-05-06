@@ -8,6 +8,8 @@ from app.memory_policy import (
     ADC_BETA_PATTERN_KEYS,
     FINDING_FEEDBACK_VALUES,
     HABIT_ATTEMPT_STATUSES,
+    L4_COMPLIANCE_GATE_IDS,
+    L4_VERTICAL_QA_GATE_IDS,
     MEMORY_CONTEXT_SURFACES,
     FindingFeedbackValue,
     MemoryEligibleFindingOccurrence,
@@ -23,6 +25,7 @@ from app.memory_policy import (
     export_mistake_memory_evidence,
     initial_adc_beta_patterns,
     inspect_mistake_memory_evidence,
+    l4_habit_attempt_qa_gate,
     normalize_adc_beta_pattern_key,
     promotion_candidate_from_memory_eligible_findings,
     propagate_source_deletion_to_mistake_memory,
@@ -159,6 +162,80 @@ def test_initial_ranked_adc_mistake_categories_cover_beta_patterns__T_L4_UT_127(
     assert adc_beta_pattern_definition("adc_bad_reset_before_fight").habit_action == (
         "Reset with support before walking back to the objective."
     )
+
+
+def test_l4_vertical_habit_attempt_qa_gate_names_required_gates__T_L4_E2E_001():
+    payload = l4_habit_attempt_qa_gate()
+    required_gate_ids = cast(tuple[str, ...], payload["required_gate_ids"])
+    compliance_gate_ids = cast(tuple[str, ...], payload["compliance_gate_ids"])
+    hard_blocks = cast(dict[str, str], payload["hard_blocks"])
+    habit_contract = cast(dict[str, object], payload["habit_contract"])
+    quality_check_contract = cast(dict[str, object], payload["quality_check_contract"])
+
+    if payload["status"] != "ready_for_habit_attempt_qa":
+        raise AssertionError("Layer 4 QA gate must expose habit-attempt readiness")
+    if not bool(payload["post_game_only"]):
+        raise AssertionError("Layer 4 QA gate must stay post-game-only")
+    if required_gate_ids != L4_VERTICAL_QA_GATE_IDS:
+        raise AssertionError("Layer 4 QA gate must expose the complete required gate set")
+    if compliance_gate_ids != L4_COMPLIANCE_GATE_IDS:
+        raise AssertionError("Layer 4 QA gate must expose the complete compliance gate set")
+    for gate_id in (
+        "T-L4-UT-126",
+        "T-L4-E2E-001",
+        "T-L4-CC-005",
+        "T-L4-CC-006",
+        "T-L4-CC-007",
+        "T-L4-CC-008",
+        "T-L4-CC-009",
+        "T-L4-CC-010",
+        "T-L4-CC-011",
+        "T-L4-CC-012",
+        "T-L4-CC-013",
+        "T-L4-CC-014",
+        "T-L4-UT-128",
+        "T-L4-IT-900",
+        "T-L4-IT-901",
+        "T-L4-UT-140",
+        "T-L4-UT-141",
+        "T-L4-UT-142",
+    ):
+        if gate_id not in required_gate_ids:
+            raise AssertionError(f"Layer 4 QA gate is missing {gate_id}")
+
+    if payload["habit_attempt_statuses"] != HABIT_ATTEMPT_STATUSES:
+        raise AssertionError("Layer 4 QA gate must expose canonical habit statuses")
+    if habit_contract["active_habit_count"] != 1:
+        raise AssertionError("Layer 4 QA gate must keep one active habit")
+    if habit_contract["attempt_window"] != "next_three_ranked_games":
+        raise AssertionError("Layer 4 QA gate must track the next three ranked games")
+    if habit_contract["attempt_window_count"] != 3:
+        raise AssertionError("Layer 4 QA gate must require exactly three attempts")
+    if habit_contract["full_pattern_promotion"] != "can_mature_after_attempt_loop":
+        raise AssertionError("Layer 4 QA gate must defer mature pattern promotion")
+    expected_hard_blocks = {
+        "live_coaching": "blocked_before_model_or_report_generation",
+        "client_side_riot_keys": "backend_settings_only",
+        "cross_tenant_memory": "tenant_user_scope_required_before_retrieval",
+        "deleted_source_retrieval": "source_lifecycle_synchronous_disablement",
+        "manual_preview_durable_features": "manual_preview_not_durable",
+        "active_match_generation": "active_match_lockout",
+        "unsupported_evidence_spine": "finding_claim_evidence_refs_required",
+        "legacy_support_labels": "canonical_labels_only",
+        "quality_gate_publication": "blocking_quality_check_row_required",
+        "replay_world_player_pov": "replay_world_vod_not_player_pov",
+    }
+    for block_name, expected_value in expected_hard_blocks.items():
+        if hard_blocks[block_name] != expected_value:
+            raise AssertionError(f"Layer 4 QA gate has wrong hard block for {block_name}")
+    if not bool(quality_check_contract["auditable_quality_check_rows_required"]):
+        raise AssertionError("Layer 4 QA gate must require auditable quality check rows")
+    if quality_check_contract["invalid_publication_status"] != "blocked":
+        raise AssertionError("Layer 4 QA gate must block invalid publication")
+    if not bool(quality_check_contract["retry_or_retract_required"]):
+        raise AssertionError("Layer 4 QA gate must require retry or retraction")
+    if payload["future_surfaces_enabled"] != ():
+        raise AssertionError("Layer 4 QA gate must not enable future surfaces")
 
 
 def test_initial_adc_pattern_normalization_maps_only_adc_beta_patterns__T_L4_UT_130():
@@ -1088,9 +1165,18 @@ def test_memory_evidence_controls_inspect_export_and_delete__T_L4_SEC_013():
     assert not archived_record.retrieval_enabled
     assert not archived_record.memory_eligible
     assert not archived_record.model_context_enabled
-    assert len(reset_records) == 1
-    assert reset_records[0].reset_at == controlled_at
-    assert reset_records[0].lifecycle_state == "archived"
+    if len(reset_records) != 1:
+        raise AssertionError("reset control must affect exactly one scoped record")
+    reset_record = reset_records[0]
+    reset_snapshot = (
+        reset_record.reset_at.isoformat() if reset_record.reset_at is not None else None,
+        reset_record.lifecycle_state,
+    )
+    expected_reset_snapshot = (controlled_at.isoformat(), "archived")
+    if reset_snapshot not in (expected_reset_snapshot,):
+        raise AssertionError(
+            "reset control must disable the pattern as archived with reset timestamp"
+        )
 
     deleted_records = propagate_source_deletion_to_mistake_memory(
         (cross_user_record, active_record),
@@ -1201,15 +1287,26 @@ def test_verified_account_link_gate_for_saved_profiles__T_L4_UT_139():
         user_match_subject=verified_subject
     )
 
-    assert not manual_decision.allowed
-    assert manual_decision.reason_code == "manual_preview_not_saved_profile_eligible"
-    assert manual_decision.no_saved_profile_row_written
-    assert not missing_link_decision.allowed
-    assert missing_link_decision.reason_code == "missing_verified_account_link"
-    assert missing_link_decision.no_saved_profile_row_written
-    assert verified_decision.allowed
-    assert verified_decision.reason_code == "verified_account_link_saved_profile_allowed"
-    assert not verified_decision.no_saved_profile_row_written
+    if manual_decision.allowed:
+        raise AssertionError("manual-preview subjects cannot create saved profiles")
+    if manual_decision.reason_code != "manual_preview_not_saved_profile_eligible":
+        raise AssertionError("manual-preview saved profile gate returned the wrong reason")
+    if not manual_decision.no_saved_profile_row_written:
+        raise AssertionError("manual-preview gate must not write a saved profile row")
+    if missing_link_decision.allowed:
+        raise AssertionError("verified subjects without links cannot create saved profiles")
+    if missing_link_decision.reason_code != "missing_verified_account_link":
+        raise AssertionError("missing-link saved profile gate returned the wrong reason")
+    if not missing_link_decision.no_saved_profile_row_written:
+        raise AssertionError("missing-link gate must not write a saved profile row")
+    if not verified_decision.allowed:
+        raise AssertionError("verified linked subjects should pass saved profile gate")
+    if verified_decision.reason_code != "verified_account_link_saved_profile_allowed":
+        raise AssertionError("verified saved profile gate returned the wrong reason")
+    if verified_decision.no_saved_profile_row_written:
+        raise AssertionError(
+            "verified linked subjects should be allowed to write saved profile row"
+        )
 
     match_row = NormalizedMatchRow(
         riot_match_id="NA1_8001",
