@@ -3855,6 +3855,39 @@ def validate_vod_claim_evidence_compatibility(
                 )
             )
             continue
+        if evidence_ref.compatibility.get("clip_visibly_supports_claim") is not True:
+            decisions.append(
+                VodClaimEvidenceCompatibilityDecision(
+                    claim_id=claim.id,
+                    evidence_item_id=evidence_ref.evidence_item_id,
+                    evidence_scope=evidence_ref.evidence_scope,
+                    claim_requires_player_pov=claim_requires_player_pov,
+                    allowed=False,
+                    reason_code="vod_claim_evidence_not_visibly_supported",
+                    reason="VOD-confirmed claims require visible support in the selected clip.",
+                    required_evidence_scope=evidence_ref.evidence_scope,
+                    support_label_downgrade="limited_data",
+                )
+            )
+            continue
+        if evidence_ref.compatibility.get("alignment_confidence_sufficient") is not True:
+            decisions.append(
+                VodClaimEvidenceCompatibilityDecision(
+                    claim_id=claim.id,
+                    evidence_item_id=evidence_ref.evidence_item_id,
+                    evidence_scope=evidence_ref.evidence_scope,
+                    claim_requires_player_pov=claim_requires_player_pov,
+                    allowed=False,
+                    reason_code="vod_claim_alignment_confidence_low",
+                    reason=(
+                        "Low-alignment rendered output may be cited as limited-data or "
+                        "video-time-only evidence, but cannot create vod_confirmed claims."
+                    ),
+                    required_evidence_scope=evidence_ref.evidence_scope,
+                    support_label_downgrade="limited_data",
+                )
+            )
+            continue
         decisions.append(
             VodClaimEvidenceCompatibilityDecision(
                 claim_id=claim.id,

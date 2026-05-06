@@ -310,6 +310,7 @@ class RenderJobMetricSample(BaseModel):
     queued_at: datetime | None = None
     leased_at: datetime | None = None
     completed_at: datetime | None = None
+    alignment_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class RenderSuccessRateMetric(BaseModel):
@@ -333,6 +334,22 @@ class RenderQueueAgeMetric(BaseModel):
     environment_family: str
     observed_jobs: int
     median_queue_age_seconds: float
+
+
+class RenderAlignmentConfidenceMetric(BaseModel):
+    metric_name: Literal["render_alignment_confidence_distribution"] = (
+        "render_alignment_confidence_distribution"
+    )
+    patch_line: str
+    client_version: str
+    environment_family: str
+    observed_outputs: int
+    high_confidence_jobs: int
+    medium_confidence_jobs: int
+    low_confidence_jobs: int
+    unaligned_jobs: int
+    vod_confirmed_eligible_jobs: int
+    minimum_vod_confirmed_alignment_confidence: float = 0.75
 
 
 FORBIDDEN_LOG_PATTERNS: tuple[Pattern[str], ...] = (
@@ -763,6 +780,53 @@ def build_render_queue_age_metrics(
             median_queue_age_seconds=float(median(queue_ages)),
         )
         for (patch_line, client_version, environment_family), queue_ages in sorted(grouped.items())
+    )
+
+
+def build_alignment_confidence_metrics(
+    samples: Iterable[RenderJobMetricSample],
+) -> tuple[RenderAlignmentConfidenceMetric, ...]:
+    grouped: dict[tuple[str, str, str], dict[str, int]] = {}
+    for sample in samples:
+        if sample.alignment_confidence is None:
+            continue
+        key = (sample.patch_line, sample.client_version, sample.environment_family)
+        counts = grouped.setdefault(
+            key,
+            {
+                "observed": 0,
+                "high": 0,
+                "medium": 0,
+                "low": 0,
+                "unaligned": 0,
+                "vod_confirmed_eligible": 0,
+            },
+        )
+        counts["observed"] += 1
+        if sample.alignment_confidence >= 0.90:
+            counts["high"] += 1
+            counts["vod_confirmed_eligible"] += 1
+        elif sample.alignment_confidence >= 0.75:
+            counts["medium"] += 1
+            counts["vod_confirmed_eligible"] += 1
+        elif sample.alignment_confidence >= 0.50:
+            counts["low"] += 1
+        else:
+            counts["unaligned"] += 1
+
+    return tuple(
+        RenderAlignmentConfidenceMetric(
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            observed_outputs=counts["observed"],
+            high_confidence_jobs=counts["high"],
+            medium_confidence_jobs=counts["medium"],
+            low_confidence_jobs=counts["low"],
+            unaligned_jobs=counts["unaligned"],
+            vod_confirmed_eligible_jobs=counts["vod_confirmed_eligible"],
+        )
+        for (patch_line, client_version, environment_family), counts in sorted(grouped.items())
     )
 
 

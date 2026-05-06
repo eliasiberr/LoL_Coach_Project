@@ -15,6 +15,7 @@ from replay_renderer.render_host import (
     RenderJobMetricSample,
     RenderPhase,
     ReplayControlOperation,
+    build_alignment_confidence_metrics,
     build_lease_expiry_decision,
     build_redacted_diagnostic_log,
     build_render_failure_report,
@@ -673,3 +674,103 @@ def test_render_queue_age_metric_endpoint__T_L0_CC_026_T_L3B_PERF_015() -> None:
         raise AssertionError("endpoint fixture should count durable queued timestamp rows")
     if metrics[0]["median_queue_age_seconds"] != 60.0:
         raise AssertionError("endpoint fixture should report deterministic median queue age")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_alignment_confidence_distribution_counts_low_outputs__T_L0_CC_026_T_L3B_PERF_008() -> None:
+    metrics = build_alignment_confidence_metrics(
+        (
+            RenderJobMetricSample(
+                job_id="job-high",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed",
+                alignment_confidence=0.96,
+            ),
+            RenderJobMetricSample(
+                job_id="job-medium",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed",
+                alignment_confidence=0.80,
+            ),
+            RenderJobMetricSample(
+                job_id="job-low",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed_partial",
+                alignment_confidence=0.58,
+            ),
+            RenderJobMetricSample(
+                job_id="job-unaligned",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed_partial",
+                alignment_confidence=0.24,
+            ),
+            RenderJobMetricSample(
+                job_id="job-other-env",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="backup_replay_control",
+                status="completed_partial",
+                alignment_confidence=0.49,
+            ),
+            RenderJobMetricSample(
+                job_id="job-without-alignment",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="rendering",
+            ),
+        )
+    )
+
+    primary = next(
+        metric for metric in metrics if metric.environment_family == "mock_replay_control"
+    )
+    backup = next(
+        metric for metric in metrics if metric.environment_family == "backup_replay_control"
+    )
+
+    if primary.metric_name != "render_alignment_confidence_distribution":
+        raise AssertionError("metric must be explicitly named for dashboard/CI collection")
+    if primary.patch_line != "current_patch" or primary.client_version != "current_patch":
+        raise AssertionError("alignment metric dimensions must include patch/client version")
+    if primary.observed_outputs != 4:
+        raise AssertionError("alignment metrics should ignore samples without confidence")
+    if primary.high_confidence_jobs != 1 or primary.medium_confidence_jobs != 1:
+        raise AssertionError("high and medium alignment should be bucketed separately")
+    if primary.low_confidence_jobs != 1 or primary.unaligned_jobs != 1:
+        raise AssertionError("low-alignment outputs must count in the distribution")
+    if primary.vod_confirmed_eligible_jobs != 2:
+        raise AssertionError("only high/medium aligned outputs may be vod_confirmed eligible")
+    if backup.unaligned_jobs != 1:
+        raise AssertionError("alignment metrics must group by render environment family")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_alignment_confidence_metric_endpoint__T_L0_CC_026_T_L3B_PERF_008() -> None:
+    client = TestClient(app)
+    metrics = client.get("/render-host/metrics/alignment-confidence").json()
+
+    if metrics[0]["metric_name"] != "render_alignment_confidence_distribution":
+        raise AssertionError("endpoint must expose the canonical alignment metric name")
+    if metrics[0]["patch_line"] != "current_patch":
+        raise AssertionError("endpoint must expose patch-line dimension")
+    if metrics[0]["client_version"] != "current_patch":
+        raise AssertionError("endpoint must expose client-version dimension")
+    if metrics[0]["environment_family"] != "mock_replay_control":
+        raise AssertionError("endpoint must expose render environment family dimension")
+    if metrics[0]["observed_outputs"] != 3:
+        raise AssertionError("endpoint fixture should count confidence-bearing outputs")
+    if metrics[0]["low_confidence_jobs"] != 1:
+        raise AssertionError("endpoint fixture must count low-alignment outputs")
+    if metrics[0]["vod_confirmed_eligible_jobs"] != 2:
+        raise AssertionError("endpoint fixture must separate vod_confirmed eligibility")

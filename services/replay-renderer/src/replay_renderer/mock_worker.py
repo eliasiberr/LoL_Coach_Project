@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from replay_renderer.render_host import (
     RedactedDiagnosticLog,
+    RenderAlignmentConfidenceMetric,
     RenderedOutputUploadPlan,
     RenderFailureCode,
     RenderFailureReport,
@@ -20,6 +21,7 @@ from replay_renderer.render_host import (
     RenderQueueAgeMetric,
     RenderSuccessRateMetric,
     SelectedWindowRenderControlPlan,
+    build_alignment_confidence_metrics,
     build_heartbeat_event,
     build_lease_expiry_decision,
     build_redacted_diagnostic_log,
@@ -236,6 +238,45 @@ def render_host_queue_age_metrics() -> tuple[RenderQueueAgeMetric, ...]:
             ),
         ),
         observed_at=observed_at,
+    )
+
+
+@app.get("/render-host/metrics/alignment-confidence")
+def render_host_alignment_confidence_metrics() -> tuple[RenderAlignmentConfidenceMetric, ...]:
+    return build_alignment_confidence_metrics(
+        (
+            RenderJobMetricSample(
+                job_id="job-high-alignment",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed",
+                alignment_confidence=0.94,
+            ),
+            RenderJobMetricSample(
+                job_id="job-medium-alignment",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed",
+                alignment_confidence=0.81,
+            ),
+            RenderJobMetricSample(
+                job_id="job-low-alignment",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed_partial",
+                alignment_confidence=0.58,
+            ),
+            RenderJobMetricSample(
+                job_id="job-unobserved-alignment",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="rendering",
+            ),
+        )
     )
 
 

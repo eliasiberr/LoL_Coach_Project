@@ -20,6 +20,8 @@ def _vod_evidence_ref(
     evidence_item_id: str,
     evidence_scope: str = "replay_world_vod",
     player_pov_required: bool = False,
+    clip_visibly_supports_claim: bool = True,
+    alignment_confidence_sufficient: bool = True,
 ) -> TimelineCandidateClaimEvidenceRef:
     return TimelineCandidateClaimEvidenceRef(
         id=f"{claim_id}-evidence-ref",
@@ -34,8 +36,8 @@ def _vod_evidence_ref(
         retrieval_allowed=True,
         source_deleted_at=None,
         compatibility={
-            "clip_visibly_supports_claim": True,
-            "alignment_confidence_sufficient": True,
+            "clip_visibly_supports_claim": clip_visibly_supports_claim,
+            "alignment_confidence_sufficient": alignment_confidence_sufficient,
             "player_pov_required": player_pov_required,
         },
     )
@@ -260,4 +262,69 @@ class TestL3BVodConfirmedCanonicalClaims(unittest.TestCase):
                 tenant_id="tenant-1",
                 user_id="user-1",
                 claims=(replay_world_claim, positive_claim),
+            )
+
+    def test_low_alignment_vod_cannot_write_vod_confirmed_claims__T_L3B_IT_038(
+        self,
+    ) -> None:
+        low_alignment_claim = _vod_claim(
+            claim_id="vod-claim-low-alignment",
+            claim_order=1,
+            claim_role="primary_improvement",
+            claim_type="positioning_visible_in_clip",
+            claim_text="You stepped into river before your support could contest vision.",
+            evidence_item_id="vod-evidence-low-alignment",
+        )
+        low_alignment_ref = replace(
+            low_alignment_claim.evidence_refs[0],
+            compatibility={
+                "clip_visibly_supports_claim": True,
+                "alignment_confidence_sufficient": False,
+                "alignment_confidence": 0.42,
+                "player_pov_required": False,
+            },
+        )
+        low_alignment_claim = replace(
+            low_alignment_claim,
+            evidence_refs=(low_alignment_ref,),
+        )
+        not_visible_claim = _vod_claim(
+            claim_id="vod-claim-not-visible",
+            claim_order=1,
+            claim_role="primary_improvement",
+            claim_type="positioning_visible_in_clip",
+            claim_text="The selected clip does not actually show the claimed play.",
+            evidence_item_id="vod-evidence-not-visible",
+        )
+        not_visible_ref = replace(
+            not_visible_claim.evidence_refs[0],
+            compatibility={
+                "clip_visibly_supports_claim": False,
+                "alignment_confidence_sufficient": True,
+                "alignment_confidence": 0.92,
+                "player_pov_required": False,
+            },
+        )
+        not_visible_claim = replace(not_visible_claim, evidence_refs=(not_visible_ref,))
+        positive_claim = _vod_claim(
+            claim_id="vod-claim-positive",
+            claim_order=2,
+            claim_role="positive_behavior",
+            claim_type="positive_visible_in_clip",
+            claim_text="You kited back after the first engage and preserved flash.",
+            evidence_item_id="vod-evidence-positive",
+        )
+
+        with self.assertRaisesRegex(RiotApiError, "vod_claim_alignment_confidence_low"):
+            write_vod_confirmed_claims_under_canonical_finding(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                claims=(low_alignment_claim, positive_claim),
+            )
+
+        with self.assertRaisesRegex(RiotApiError, "vod_claim_evidence_not_visibly_supported"):
+            write_vod_confirmed_claims_under_canonical_finding(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                claims=(not_visible_claim, positive_claim),
             )
