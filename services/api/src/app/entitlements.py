@@ -1,4 +1,4 @@
-"""Layer 2.5 entitlement and usage-event contracts."""
+"""Entitlement, evidence-gap packaging, and billing/credit contracts."""
 
 from __future__ import annotations
 
@@ -7,8 +7,23 @@ from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, Literal
 
-PlanKey = Literal["free_coach_memo", "core_habit_coach", "private_beta_review_units"]
+PlanKey = Literal[
+    "free_coach_memo",
+    "core_habit_coach",
+    "private_beta_review_units",
+]
+Layer5PlanKey = Literal[
+    "free_coach_memo",
+    "core_habit_coach",
+    "vod_review_pass",
+    "pro_review_credits",
+]
 ReportDepth = Literal["free_coach_memo", "core_habit_coach", "provisional_review_unit"]
+Layer5ReportDepth = Literal[
+    "free_coach_memo",
+    "core_habit_coach",
+    "selected_moment_vod_review",
+]
 FeatureFlagKey = Literal["free_depth", "core_depth", "vod_depth"]
 FeatureFlagState = Literal[
     "available",
@@ -51,12 +66,45 @@ UsageEventType = Literal[
     "provisional_review_unit_reserved",
     "provisional_review_unit_released",
 ]
+ReviewScope = Literal["timeline_coach_card", "current_habit", "selected_moment_vod"]
+ReviewCreditEventType = Literal[
+    "credit_granted",
+    "credit_held",
+    "credit_released",
+    "credit_consumed",
+    "credit_refunded",
+    "credit_restored",
+]
+ReviewCreditReasonCode = Literal[
+    "monthly_pro_grant",
+    "one_off_vod_review_pass",
+    "selected_moment_review_started",
+    "usable_review_published",
+    "technical_failure",
+    "quality_gate_failed",
+    "no_usable_review",
+    "partial_result_declined",
+]
+StripeBillingEventType = Literal[
+    "checkout_session_created",
+    "subscription_started",
+    "subscription_renewed",
+    "subscription_cancel_requested",
+    "subscription_cancelled",
+    "payment_failed",
+]
 
 PLAN_KEYS: frozenset[str] = frozenset(
     {"free_coach_memo", "core_habit_coach", "private_beta_review_units"}
 )
+LAYER_5_PLAN_KEYS: frozenset[str] = frozenset(
+    {"free_coach_memo", "core_habit_coach", "vod_review_pass", "pro_review_credits"}
+)
 REPORT_DEPTHS: frozenset[str] = frozenset(
     {"free_coach_memo", "core_habit_coach", "provisional_review_unit"}
+)
+LAYER_5_REPORT_DEPTHS: frozenset[str] = frozenset(
+    {"free_coach_memo", "core_habit_coach", "selected_moment_vod_review"}
 )
 USAGE_EVENT_TYPES: frozenset[str] = frozenset(
     {
@@ -69,6 +117,57 @@ USAGE_EVENT_TYPES: frozenset[str] = frozenset(
 
 FUTURE_PAID_USAGE_EVENT_TYPES: frozenset[str] = frozenset(
     {"vod_credit_consumed", "stripe_subscription_started", "paid_followup_chat_used"}
+)
+REVIEW_SCOPES: frozenset[str] = frozenset(
+    {"timeline_coach_card", "current_habit", "selected_moment_vod"}
+)
+VOD_CREDIT_SCOPES: frozenset[str] = frozenset({"selected_moment_vod"})
+FUTURE_REVIEW_SCOPES: frozenset[str] = frozenset(
+    {"lane_phase_vod", "full_game_vod", "full_history_chat", "native_capture"}
+)
+REVIEW_CREDIT_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "credit_granted",
+        "credit_held",
+        "credit_released",
+        "credit_consumed",
+        "credit_refunded",
+        "credit_restored",
+    }
+)
+REVIEW_CREDIT_REASON_CODES: frozenset[str] = frozenset(
+    {
+        "monthly_pro_grant",
+        "one_off_vod_review_pass",
+        "selected_moment_review_started",
+        "usable_review_published",
+        "technical_failure",
+        "quality_gate_failed",
+        "no_usable_review",
+        "partial_result_declined",
+    }
+)
+STRIPE_BILLING_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "checkout_session_created",
+        "subscription_started",
+        "subscription_renewed",
+        "subscription_cancel_requested",
+        "subscription_cancelled",
+        "payment_failed",
+    }
+)
+NON_PAYWALLED_PRIVACY_RIGHTS: frozenset[str] = frozenset(
+    {
+        "privacy_controls",
+        "account_unlinking",
+        "report_deletion",
+        "vod_deletion",
+        "chat_deletion",
+        "export",
+        "share_link_revocation",
+        "billing_cancellation",
+    }
 )
 
 FEATURE_FLAG_KEYS: frozenset[str] = frozenset({"free_depth", "core_depth", "vod_depth"})
@@ -415,6 +514,220 @@ class Layer35PublicPackagingGate:
             raise ValueError("Stripe, billing enforcement, and paid credits wait until Layer 5")
 
 
+@dataclass(frozen=True, slots=True)
+class Layer5PlanLimit:
+    plan_key: Layer5PlanKey
+    report_depth: Layer5ReportDepth
+    monthly_timeline_report_limit: int | None
+    free_coach_card_limit_weekly: int
+    current_habit_enabled: bool
+    mistake_memory_enabled: bool
+    selected_moment_vod_credits_monthly: int
+    selected_moment_vod_addon_allowed: bool
+    open_coach_chat_enabled: bool = False
+    native_capture_enabled: bool = False
+    full_game_vod_enabled: bool = False
+    role_expansion_enabled: bool = False
+
+    def __post_init__(self) -> None:
+        _require_allowed("plan_key", self.plan_key, LAYER_5_PLAN_KEYS)
+        _require_allowed("report_depth", self.report_depth, LAYER_5_REPORT_DEPTHS)
+        if (
+            self.monthly_timeline_report_limit is not None
+            and self.monthly_timeline_report_limit < 0
+        ):
+            raise ValueError("monthly timeline report limit cannot be negative")
+        if self.free_coach_card_limit_weekly < 0:
+            raise ValueError("free coach card weekly limit cannot be negative")
+        if self.selected_moment_vod_credits_monthly < 0:
+            raise ValueError("selected-moment VOD credits cannot be negative")
+        if self.open_coach_chat_enabled:
+            raise ValueError("open coach chat waits for later reviewed-evidence chat layers")
+        if self.native_capture_enabled:
+            raise ValueError("native capture waits for Layer 8 entry criteria")
+        if self.full_game_vod_enabled:
+            raise ValueError("full-game VOD waits for later full-VOD layers")
+        if self.role_expansion_enabled:
+            raise ValueError("role expansion waits for Layer 7")
+        if self.plan_key == "free_coach_memo" and (
+            self.monthly_timeline_report_limit != 1
+            or self.free_coach_card_limit_weekly != 1
+            or self.mistake_memory_enabled
+            or self.selected_moment_vod_credits_monthly != 0
+        ):
+            raise ValueError("Free Coach Memo must stay a real one-card, one-habit memo")
+        if self.plan_key == "core_habit_coach":
+            if not self.current_habit_enabled or not self.mistake_memory_enabled:
+                raise ValueError("Core Habit Coach must center habit continuity")
+            if self.selected_moment_vod_credits_monthly != 0:
+                raise ValueError("Core includes no default VOD credits")
+            if not self.selected_moment_vod_addon_allowed:
+                raise ValueError("Core users may buy selected-moment VOD credits as add-ons")
+        if self.plan_key == "vod_review_pass":
+            if self.selected_moment_vod_credits_monthly != 1:
+                raise ValueError("VOD Review Pass covers one selected-moment review")
+            if self.report_depth != "selected_moment_vod_review":
+                raise ValueError("VOD Review Pass must use selected-moment review depth")
+        if self.plan_key == "pro_review_credits":
+            if self.selected_moment_vod_credits_monthly < 1:
+                raise ValueError(
+                    "Pro Review Credits must include recurring selected-moment credits"
+                )
+            if self.report_depth != "selected_moment_vod_review":
+                raise ValueError("Pro Review Credits expose only existing selected-moment scope")
+
+
+@dataclass(frozen=True, slots=True)
+class Layer5ReviewCreditLedgerEntry:
+    id: str
+    tenant_id: str
+    user_id: str
+    event_type: ReviewCreditEventType
+    reason_code: ReviewCreditReasonCode
+    review_scope: ReviewScope
+    quantity_delta: int
+    related_report_id: str | None = None
+    related_vod_analysis_job_id: str | None = None
+    related_replay_render_job_id: str | None = None
+    partial_result_accepted: bool | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        _require_non_empty("id", self.id)
+        _require_non_empty("tenant_id", self.tenant_id)
+        _require_non_empty("user_id", self.user_id)
+        _require_allowed("event_type", self.event_type, REVIEW_CREDIT_EVENT_TYPES)
+        _require_allowed("reason_code", self.reason_code, REVIEW_CREDIT_REASON_CODES)
+        _require_allowed("review_scope", self.review_scope, REVIEW_SCOPES)
+        if self.review_scope not in VOD_CREDIT_SCOPES:
+            raise ValueError("paid credits apply only to selected-moment VOD review scope")
+        if self.quantity_delta == 0:
+            raise ValueError("credit ledger quantity delta cannot be zero")
+        if (
+            self.event_type
+            in {"credit_granted", "credit_released", "credit_refunded", "credit_restored"}
+            and self.quantity_delta <= 0
+        ):
+            raise ValueError("grant, release, refund, and restore entries add credits")
+        if self.event_type in {"credit_held", "credit_consumed"} and self.quantity_delta >= 0:
+            raise ValueError("hold and consume entries subtract credits")
+        if self.event_type == "credit_consumed" and self.reason_code != "usable_review_published":
+            raise ValueError("credits are consumed only after a usable review is published")
+        if self.reason_code in {
+            "technical_failure",
+            "quality_gate_failed",
+            "no_usable_review",
+            "partial_result_declined",
+        } and self.event_type not in {"credit_released", "credit_refunded", "credit_restored"}:
+            raise ValueError("failure and declined partial outcomes must restore or release credit")
+        if (
+            self.partial_result_accepted is not None
+            and not self.partial_result_accepted
+            and self.event_type == "credit_consumed"
+        ):
+            raise ValueError("declined partial results cannot consume credit")
+
+
+@dataclass(frozen=True, slots=True)
+class Layer5StripeBillingContract:
+    plan_key: Layer5PlanKey
+    stripe_customer_reference: str
+    stripe_subscription_reference: str | None
+    idempotency_key: str
+    price_lookup_key: str
+    event_type: StripeBillingEventType
+    webhook_payload_redacted: bool = True
+    server_side_only: bool = True
+    service_role_key_exposed: bool = False
+
+    def __post_init__(self) -> None:
+        _require_allowed("plan_key", self.plan_key, LAYER_5_PLAN_KEYS)
+        _require_non_empty("stripe_customer_reference", self.stripe_customer_reference)
+        _require_non_empty("idempotency_key", self.idempotency_key)
+        _require_non_empty("price_lookup_key", self.price_lookup_key)
+        _require_allowed("event_type", self.event_type, STRIPE_BILLING_EVENT_TYPES)
+        if self.plan_key == "free_coach_memo":
+            raise ValueError("Free Coach Memo has no Stripe subscription contract")
+        if (
+            self.event_type.startswith("subscription_")
+            and self.stripe_subscription_reference is None
+        ):
+            raise ValueError("subscription events require a Stripe subscription reference")
+        if not self.webhook_payload_redacted:
+            raise ValueError("Stripe webhook payloads must be redacted before durable storage")
+        if not self.server_side_only or self.service_role_key_exposed:
+            raise ValueError("billing secrets and service keys stay server-side only")
+
+
+@dataclass(frozen=True, slots=True)
+class Layer5BillingDisclosure:
+    plan_key: Layer5PlanKey
+    visible_after_useful_habit: bool
+    price_disclosed: bool
+    renewal_disclosed: bool
+    tier_limits_disclosed: bool
+    vod_credit_policy_disclosed: bool
+    cancellation_disclosed: bool
+    refund_policy_disclosed: bool
+    free_tier_available: bool
+    privacy_rights_available_to_all_tiers: frozenset[str]
+    riot_disclaimer_visible: bool
+    vod_consent_required: bool
+    chat_consent_required: bool
+    copy_text: str
+
+    def __post_init__(self) -> None:
+        _require_allowed("plan_key", self.plan_key, LAYER_5_PLAN_KEYS)
+        _require_non_empty("copy_text", self.copy_text)
+        if not self.visible_after_useful_habit:
+            raise ValueError("upgrade prompts must appear after a useful Coach Card and habit")
+        required_flags = (
+            self.price_disclosed,
+            self.renewal_disclosed,
+            self.tier_limits_disclosed,
+            self.vod_credit_policy_disclosed,
+            self.cancellation_disclosed,
+            self.refund_policy_disclosed,
+            self.free_tier_available,
+            self.riot_disclaimer_visible,
+            self.vod_consent_required,
+            self.chat_consent_required,
+        )
+        if not all(required_flags):
+            raise ValueError("billing disclosure is missing a required L5 user-facing term")
+        if not NON_PAYWALLED_PRIVACY_RIGHTS.issubset(self.privacy_rights_available_to_all_tiers):
+            raise ValueError(
+                "privacy, deletion, export, cancellation, and revocation are never paid"
+            )
+        _reject_layer_5_forbidden_copy(self.copy_text)
+
+
+@dataclass(frozen=True, slots=True)
+class Layer5CoherenceGate:
+    native_capture_enabled: bool = False
+    full_game_vod_enabled: bool = False
+    full_replay_automation_enabled: bool = False
+    full_history_chat_enabled: bool = False
+    role_expansion_enabled: bool = False
+    broad_dashboard_enabled: bool = False
+    paid_privacy_controls_only: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            self.native_capture_enabled
+            or self.full_game_vod_enabled
+            or self.full_replay_automation_enabled
+            or self.full_history_chat_enabled
+            or self.role_expansion_enabled
+            or self.broad_dashboard_enabled
+        ):
+            raise ValueError(
+                "L5 cannot expose future native, full-game, chat, role, or dashboard paths"
+            )
+        if self.paid_privacy_controls_only:
+            raise ValueError("privacy controls cannot be gated behind payment")
+
+
 def create_report_entitlement_snapshot(
     *,
     id: str,
@@ -593,6 +906,130 @@ def layer_3_5_public_packaging_gate() -> Layer35PublicPackagingGate:
     return Layer35PublicPackagingGate()
 
 
+def layer_5_plan_limits() -> tuple[Layer5PlanLimit, ...]:
+    return (
+        Layer5PlanLimit(
+            plan_key="free_coach_memo",
+            report_depth="free_coach_memo",
+            monthly_timeline_report_limit=1,
+            free_coach_card_limit_weekly=1,
+            current_habit_enabled=True,
+            mistake_memory_enabled=False,
+            selected_moment_vod_credits_monthly=0,
+            selected_moment_vod_addon_allowed=False,
+        ),
+        Layer5PlanLimit(
+            plan_key="core_habit_coach",
+            report_depth="core_habit_coach",
+            monthly_timeline_report_limit=None,
+            free_coach_card_limit_weekly=0,
+            current_habit_enabled=True,
+            mistake_memory_enabled=True,
+            selected_moment_vod_credits_monthly=0,
+            selected_moment_vod_addon_allowed=True,
+        ),
+        Layer5PlanLimit(
+            plan_key="vod_review_pass",
+            report_depth="selected_moment_vod_review",
+            monthly_timeline_report_limit=0,
+            free_coach_card_limit_weekly=0,
+            current_habit_enabled=True,
+            mistake_memory_enabled=False,
+            selected_moment_vod_credits_monthly=1,
+            selected_moment_vod_addon_allowed=False,
+        ),
+        Layer5PlanLimit(
+            plan_key="pro_review_credits",
+            report_depth="selected_moment_vod_review",
+            monthly_timeline_report_limit=None,
+            free_coach_card_limit_weekly=0,
+            current_habit_enabled=True,
+            mistake_memory_enabled=True,
+            selected_moment_vod_credits_monthly=4,
+            selected_moment_vod_addon_allowed=True,
+        ),
+    )
+
+
+def layer_5_selected_moment_credit_scope() -> frozenset[str]:
+    return VOD_CREDIT_SCOPES
+
+
+def create_layer_5_credit_ledger_entry(
+    *,
+    id: str,
+    tenant_id: str,
+    user_id: str,
+    event_type: ReviewCreditEventType,
+    reason_code: ReviewCreditReasonCode,
+    quantity_delta: int,
+    related_report_id: str | None = None,
+    related_vod_analysis_job_id: str | None = None,
+    related_replay_render_job_id: str | None = None,
+    partial_result_accepted: bool | None = None,
+    review_scope: ReviewScope = "selected_moment_vod",
+) -> Layer5ReviewCreditLedgerEntry:
+    return Layer5ReviewCreditLedgerEntry(
+        id=id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        event_type=event_type,
+        reason_code=reason_code,
+        review_scope=review_scope,
+        quantity_delta=quantity_delta,
+        related_report_id=related_report_id,
+        related_vod_analysis_job_id=related_vod_analysis_job_id,
+        related_replay_render_job_id=related_replay_render_job_id,
+        partial_result_accepted=partial_result_accepted,
+    )
+
+
+def layer_5_billing_disclosure(plan_key: Layer5PlanKey) -> Layer5BillingDisclosure:
+    return Layer5BillingDisclosure(
+        plan_key=plan_key,
+        visible_after_useful_habit=True,
+        price_disclosed=True,
+        renewal_disclosed=True,
+        tier_limits_disclosed=True,
+        vod_credit_policy_disclosed=True,
+        cancellation_disclosed=True,
+        refund_policy_disclosed=True,
+        free_tier_available=True,
+        privacy_rights_available_to_all_tiers=NON_PAYWALLED_PRIVACY_RIGHTS,
+        riot_disclaimer_visible=True,
+        vod_consent_required=True,
+        chat_consent_required=True,
+        copy_text=(
+            "VOD review uses credits because video analysis is processed per selected-moment "
+            "review. Failed technical jobs, failed quality gates, no-usable-review outcomes, "
+            "and declined partial results restore the credit."
+        ),
+    )
+
+
+def layer_5_stripe_contract(
+    *,
+    plan_key: Layer5PlanKey,
+    stripe_customer_reference: str,
+    idempotency_key: str,
+    price_lookup_key: str,
+    event_type: StripeBillingEventType,
+    stripe_subscription_reference: str | None = None,
+) -> Layer5StripeBillingContract:
+    return Layer5StripeBillingContract(
+        plan_key=plan_key,
+        stripe_customer_reference=stripe_customer_reference,
+        stripe_subscription_reference=stripe_subscription_reference,
+        idempotency_key=idempotency_key,
+        price_lookup_key=price_lookup_key,
+        event_type=event_type,
+    )
+
+
+def layer_5_coherence_gate() -> Layer5CoherenceGate:
+    return Layer5CoherenceGate()
+
+
 def record_usage_event(
     *,
     id: str,
@@ -630,3 +1067,10 @@ def _reject_layer_3_5_forbidden_copy(copy: str) -> None:
     for forbidden_phrase in FORBIDDEN_LAYER_3_5_COPY:
         if forbidden_phrase in normalized_copy:
             raise ValueError(f"Layer 3.5 copy cannot include {forbidden_phrase!r}")
+
+
+def _reject_layer_5_forbidden_copy(copy: str) -> None:
+    normalized_copy = copy.casefold()
+    for forbidden_phrase in ("unlimited vod", "full-game", "native capture", "open coach chat"):
+        if forbidden_phrase in normalized_copy:
+            raise ValueError(f"Layer 5 copy cannot include {forbidden_phrase!r}")
