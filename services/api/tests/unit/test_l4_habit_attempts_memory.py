@@ -11,14 +11,21 @@ from app.memory_policy import (
     MEMORY_CONTEXT_SURFACES,
     FindingFeedbackValue,
     MemoryEligibleFindingOccurrence,
+    MistakeMemoryEvidenceRecord,
+    PatternLifecycleState,
     PromotionCandidate,
+    SupportLabel,
     adc_beta_pattern_definition,
+    apply_mistake_memory_control,
     build_cited_pattern_memory_context,
     create_next_three_habit_attempts,
     create_practice_habit_assignment,
+    export_mistake_memory_evidence,
     initial_adc_beta_patterns,
+    inspect_mistake_memory_evidence,
     normalize_adc_beta_pattern_key,
     promotion_candidate_from_memory_eligible_findings,
+    propagate_source_deletion_to_mistake_memory,
     qualifies_for_promotion,
     record_habit_attempt,
     record_user_finding_feedback,
@@ -94,6 +101,44 @@ def _subject_row(
         retention_expires_at="2026-05-07T00:00:00+00:00"
         if verification_level == RiotVerificationLevel.MANUAL_PREVIEW.value
         else None,
+    )
+
+
+def _memory_record(
+    *,
+    occurrence_id: str = "occurrence-reset-1",
+    tenant_id: str = "tenant-1",
+    user_id: str = "user-1",
+    pattern_id: str = "pattern-reset",
+    finding_id: str = "finding-reset-1",
+    claim_id: str = "claim-reset-1",
+    evidence_item_id: str = "evidence-reset-1",
+    riot_match_id: str = "NA1_9001",
+    source_report_id: str = "report-reset-1",
+    lifecycle_state: str = "active_pattern",
+    support_label: str = "timeline_supported",
+    retrieval_enabled: bool = True,
+    memory_eligible: bool = True,
+    model_context_enabled: bool = True,
+    source_deleted_at: datetime | None = None,
+) -> MistakeMemoryEvidenceRecord:
+    return MistakeMemoryEvidenceRecord(
+        occurrence_id=occurrence_id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        pattern_id=pattern_id,
+        pattern_key="adc_bad_reset_before_fight",
+        lifecycle_state=cast(PatternLifecycleState, lifecycle_state),
+        finding_id=finding_id,
+        claim_id=claim_id,
+        evidence_item_id=evidence_item_id,
+        riot_match_id=riot_match_id,
+        support_label=cast(SupportLabel, support_label),
+        retrieval_enabled=retrieval_enabled,
+        memory_eligible=memory_eligible,
+        model_context_enabled=model_context_enabled,
+        source_report_id=source_report_id,
+        source_deleted_at=source_deleted_at,
     )
 
 
@@ -991,6 +1036,135 @@ def test_memory_context_is_cited_pattern_evidence_not_uncited_model_memory__T_L4
             lifecycle_state="source_removed",
             summary="Deleted source memory must not be retrieved.",
         )
+
+
+def test_memory_evidence_controls_inspect_export_and_delete__T_L4_SEC_013():
+    controlled_at = datetime(2026, 5, 6, tzinfo=UTC)
+    active_record = _memory_record()
+    cross_user_record = _memory_record(
+        occurrence_id="occurrence-other-user",
+        user_id="user-2",
+        finding_id="finding-other-user",
+        claim_id="claim-other-user",
+        evidence_item_id="evidence-other-user",
+        riot_match_id="NA1_9002",
+    )
+
+    inspected_records = inspect_mistake_memory_evidence(
+        (cross_user_record, active_record),
+        tenant_id="tenant-1",
+        user_id="user-1",
+    )
+    active_only_records = inspect_mistake_memory_evidence(
+        (cross_user_record, active_record),
+        tenant_id="tenant-1",
+        user_id="user-1",
+        include_disabled=False,
+    )
+
+    assert inspected_records == (active_record,)
+    assert active_only_records == (active_record,)
+
+    archived_records = apply_mistake_memory_control(
+        (cross_user_record, active_record),
+        tenant_id="tenant-1",
+        user_id="user-1",
+        action="archive",
+        controlled_at=controlled_at,
+        pattern_id="pattern-reset",
+    )
+    reset_records = apply_mistake_memory_control(
+        (cross_user_record, active_record),
+        tenant_id="tenant-1",
+        user_id="user-1",
+        action="reset",
+        controlled_at=controlled_at,
+    )
+
+    assert len(archived_records) == 1
+    archived_record = archived_records[0]
+    assert archived_record.lifecycle_state == "archived"
+    assert archived_record.archived_at == controlled_at
+    assert not archived_record.retrieval_enabled
+    assert not archived_record.memory_eligible
+    assert not archived_record.model_context_enabled
+    assert len(reset_records) == 1
+    assert reset_records[0].reset_at == controlled_at
+    assert reset_records[0].lifecycle_state == "archived"
+
+    deleted_records = propagate_source_deletion_to_mistake_memory(
+        (cross_user_record, active_record),
+        tenant_id="tenant-1",
+        user_id="user-1",
+        deleted_at=controlled_at,
+        evidence_item_ids=("evidence-reset-1",),
+    )
+    assert len(deleted_records) == 1
+    deleted_record = deleted_records[0]
+    assert deleted_record.lifecycle_state == "source_removed"
+    assert deleted_record.source_deleted_at == controlled_at
+    assert not deleted_record.retrieval_enabled
+    assert not deleted_record.memory_eligible
+    assert not deleted_record.model_context_enabled
+
+    with pytest.raises(ValueError, match="requires finding, evidence, or report refs"):
+        propagate_source_deletion_to_mistake_memory(
+            (active_record,),
+            tenant_id="tenant-1",
+            user_id="user-1",
+            deleted_at=controlled_at,
+        )
+
+    with pytest.raises(ValueError, match="at least one eligible cited occurrence"):
+        build_cited_pattern_memory_context(
+            (
+                MemoryEligibleFindingOccurrence(
+                    finding_id=deleted_record.finding_id,
+                    claim_id=deleted_record.claim_id,
+                    evidence_item_id=deleted_record.evidence_item_id,
+                    riot_match_id=deleted_record.riot_match_id,
+                    support_label=deleted_record.support_label,
+                    memory_eligible=deleted_record.memory_eligible,
+                    source_deleted_at=deleted_record.source_deleted_at,
+                ),
+            ),
+            tenant_id="tenant-1",
+            user_id="user-1",
+            pattern_id=deleted_record.pattern_id,
+            pattern_key=deleted_record.pattern_key,
+            lifecycle_state="active_pattern",
+            summary="Deleted source memory must not enter retrieval context.",
+        )
+
+    habit = _habit()
+    attempts = create_next_three_habit_attempts(habit)
+    feedback = record_user_finding_feedback(
+        id="feedback-reset-1",
+        tenant_id="tenant-1",
+        user_id="user-1",
+        finding_id=active_record.finding_id,
+        feedback_value="useful",
+    )
+    export_package = export_mistake_memory_evidence(
+        tenant_id="tenant-1",
+        user_id="user-1",
+        evidence_records=(cross_user_record, active_record, deleted_record),
+        practice_habits=(habit,),
+        habit_attempts=attempts,
+        finding_feedback=(feedback,),
+        generated_at=controlled_at,
+    )
+    export_payload = export_package.as_dict()
+
+    assert export_package.post_game_only
+    assert export_package.includes_disabled_memory
+    assert tuple(record.occurrence_id for record in export_package.evidence_records) == (
+        active_record.occurrence_id,
+        deleted_record.occurrence_id,
+    )
+    assert export_payload["practice_habit_ids"] == (habit.id,)
+    assert export_payload["habit_attempt_ids"] == tuple(attempt.id for attempt in attempts)
+    assert export_payload["finding_feedback_ids"] == (feedback.id,)
 
 
 def test_verified_account_link_gate_for_saved_profiles__T_L4_UT_139():

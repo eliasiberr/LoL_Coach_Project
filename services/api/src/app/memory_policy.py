@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from types import MappingProxyType
@@ -43,6 +43,7 @@ PatternLifecycleState = Literal[
 ]
 PatternPolarity = Literal["mistake", "positive_strength"]
 MemoryContextSurface = Literal["future_report", "controlled_reviewed_moment_chat"]
+MistakeMemoryControlAction = Literal["archive", "reset"]
 AdcBetaPatternKey = Literal[
     "adc_death_before_objective",
     "adc_unsafe_fight_entry",
@@ -384,6 +385,122 @@ class CitedPatternMemoryContext:
             raise ValueError("memory context must name at least one cited retrieval surface")
         for surface in self.surfaces:
             _require_allowed("surface", surface, MEMORY_CONTEXT_SURFACES)
+
+
+@dataclass(frozen=True, slots=True)
+class MistakeMemoryEvidenceRecord:
+    occurrence_id: str
+    tenant_id: str
+    user_id: str
+    pattern_id: str
+    pattern_key: AdcBetaPatternKey
+    lifecycle_state: PatternLifecycleState
+    finding_id: str
+    claim_id: str
+    evidence_item_id: str
+    riot_match_id: str
+    support_label: SupportLabel
+    retrieval_enabled: bool = True
+    memory_eligible: bool = True
+    model_context_enabled: bool = True
+    source_report_id: str | None = None
+    source_deleted_at: datetime | None = None
+    archived_at: datetime | None = None
+    reset_at: datetime | None = None
+    schema_version: str = L4_MISTAKE_PATTERN_OCCURRENCE_SCHEMA_VERSION
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("occurrence_id", self.occurrence_id),
+            ("tenant_id", self.tenant_id),
+            ("user_id", self.user_id),
+            ("pattern_id", self.pattern_id),
+            ("finding_id", self.finding_id),
+            ("claim_id", self.claim_id),
+            ("evidence_item_id", self.evidence_item_id),
+            ("riot_match_id", self.riot_match_id),
+        ):
+            _require_non_empty(field_name, value)
+        if self.source_report_id is not None:
+            _require_non_empty("source_report_id", self.source_report_id)
+        _require_allowed("pattern_key", self.pattern_key, ADC_BETA_PATTERN_KEYS)
+        _require_allowed("lifecycle_state", self.lifecycle_state, PATTERN_LIFECYCLE_STATES)
+        _require_allowed("support_label", self.support_label, tuple(OCCURRENCE_BASE_WEIGHTS))
+        if self.source_deleted_at is not None and (
+            self.retrieval_enabled or self.memory_eligible or self.model_context_enabled
+        ):
+            raise ValueError("deleted-source memory must disable retrieval and model context")
+        if self.lifecycle_state == "source_removed" and self.source_deleted_at is None:
+            raise ValueError("source_removed memory must preserve the source deletion timestamp")
+        if self.lifecycle_state in {"archived", "source_removed"} and (
+            self.retrieval_enabled or self.memory_eligible or self.model_context_enabled
+        ):
+            raise ValueError("archived or source-removed memory cannot remain retrievable")
+
+    def as_export_row(self) -> dict[str, object]:
+        return {
+            "occurrence_id": self.occurrence_id,
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+            "pattern_id": self.pattern_id,
+            "pattern_key": self.pattern_key,
+            "lifecycle_state": self.lifecycle_state,
+            "finding_id": self.finding_id,
+            "claim_id": self.claim_id,
+            "evidence_item_id": self.evidence_item_id,
+            "riot_match_id": self.riot_match_id,
+            "support_label": self.support_label,
+            "retrieval_enabled": self.retrieval_enabled,
+            "memory_eligible": self.memory_eligible,
+            "model_context_enabled": self.model_context_enabled,
+            "source_report_id": self.source_report_id,
+            "source_deleted_at": self.source_deleted_at.isoformat()
+            if self.source_deleted_at is not None
+            else None,
+            "archived_at": self.archived_at.isoformat() if self.archived_at is not None else None,
+            "reset_at": self.reset_at.isoformat() if self.reset_at is not None else None,
+            "schema_version": self.schema_version,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MistakeMemoryExportPackage:
+    tenant_id: str
+    user_id: str
+    evidence_records: tuple[MistakeMemoryEvidenceRecord, ...]
+    practice_habits: tuple[PracticeHabitAssignment, ...]
+    habit_attempts: tuple[HabitAttempt, ...]
+    finding_feedback: tuple[UserFindingFeedback, ...]
+    generated_at: datetime
+    schema_version: str = L4_MEMORY_POLICY_VERSION
+    post_game_only: bool = True
+    includes_disabled_memory: bool = True
+
+    def __post_init__(self) -> None:
+        _require_non_empty("tenant_id", self.tenant_id)
+        _require_non_empty("user_id", self.user_id)
+        for record in self.evidence_records:
+            _assert_memory_scope(record, tenant_id=self.tenant_id, user_id=self.user_id)
+        for habit in self.practice_habits:
+            _assert_habit_scope(habit, tenant_id=self.tenant_id, user_id=self.user_id)
+        for attempt in self.habit_attempts:
+            _assert_attempt_scope(attempt, tenant_id=self.tenant_id, user_id=self.user_id)
+        for feedback in self.finding_feedback:
+            _assert_feedback_scope(feedback, tenant_id=self.tenant_id, user_id=self.user_id)
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+            "schema_version": self.schema_version,
+            "post_game_only": self.post_game_only,
+            "includes_disabled_memory": self.includes_disabled_memory,
+            "generated_at": self.generated_at.isoformat(),
+            "evidence_records": tuple(record.as_export_row() for record in self.evidence_records),
+            "practice_habit_ids": tuple(habit.id for habit in self.practice_habits),
+            "habit_attempt_ids": tuple(attempt.id for attempt in self.habit_attempts),
+            "finding_feedback_ids": tuple(feedback.id for feedback in self.finding_feedback),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -930,6 +1047,165 @@ def build_cited_pattern_memory_context(
     return tuple(cited_context)
 
 
+def inspect_mistake_memory_evidence(
+    records: tuple[MistakeMemoryEvidenceRecord, ...],
+    *,
+    tenant_id: str,
+    user_id: str,
+    include_disabled: bool = True,
+) -> tuple[MistakeMemoryEvidenceRecord, ...]:
+    _require_non_empty("tenant_id", tenant_id)
+    _require_non_empty("user_id", user_id)
+    inspected_records = tuple(
+        record
+        for record in records
+        if record.tenant_id == tenant_id
+        and record.user_id == user_id
+        and (
+            include_disabled
+            or (
+                record.retrieval_enabled
+                and record.memory_eligible
+                and record.model_context_enabled
+                and record.source_deleted_at is None
+                and record.lifecycle_state not in {"archived", "source_removed"}
+            )
+        )
+    )
+    return tuple(
+        sorted(
+            inspected_records,
+            key=lambda record: (
+                record.pattern_id,
+                record.riot_match_id,
+                record.finding_id,
+                record.evidence_item_id,
+            ),
+        )
+    )
+
+
+def apply_mistake_memory_control(
+    records: tuple[MistakeMemoryEvidenceRecord, ...],
+    *,
+    tenant_id: str,
+    user_id: str,
+    action: MistakeMemoryControlAction,
+    controlled_at: datetime,
+    pattern_id: str | None = None,
+) -> tuple[MistakeMemoryEvidenceRecord, ...]:
+    _require_non_empty("tenant_id", tenant_id)
+    _require_non_empty("user_id", user_id)
+    _require_allowed("action", action, ("archive", "reset"))
+    if pattern_id is not None:
+        _require_non_empty("pattern_id", pattern_id)
+
+    affected: list[MistakeMemoryEvidenceRecord] = []
+    for record in records:
+        if record.tenant_id != tenant_id or record.user_id != user_id:
+            continue
+        if pattern_id is not None and record.pattern_id != pattern_id:
+            continue
+        affected.append(
+            replace(
+                record,
+                lifecycle_state="archived",
+                retrieval_enabled=False,
+                memory_eligible=False,
+                model_context_enabled=False,
+                archived_at=controlled_at if action == "archive" else record.archived_at,
+                reset_at=controlled_at if action == "reset" else record.reset_at,
+            )
+        )
+    return tuple(affected)
+
+
+def export_mistake_memory_evidence(
+    *,
+    tenant_id: str,
+    user_id: str,
+    evidence_records: tuple[MistakeMemoryEvidenceRecord, ...],
+    practice_habits: tuple[PracticeHabitAssignment, ...] = (),
+    habit_attempts: tuple[HabitAttempt, ...] = (),
+    finding_feedback: tuple[UserFindingFeedback, ...] = (),
+    generated_at: datetime,
+) -> MistakeMemoryExportPackage:
+    scoped_evidence_records = inspect_mistake_memory_evidence(
+        evidence_records,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        include_disabled=True,
+    )
+    scoped_practice_habits = tuple(
+        habit
+        for habit in practice_habits
+        if habit.tenant_id == tenant_id and habit.user_id == user_id
+    )
+    scoped_habit_attempts = tuple(
+        attempt
+        for attempt in habit_attempts
+        if attempt.tenant_id == tenant_id and attempt.user_id == user_id
+    )
+    scoped_finding_feedback = tuple(
+        feedback
+        for feedback in finding_feedback
+        if feedback.tenant_id == tenant_id and feedback.user_id == user_id
+    )
+    return MistakeMemoryExportPackage(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        evidence_records=scoped_evidence_records,
+        practice_habits=scoped_practice_habits,
+        habit_attempts=scoped_habit_attempts,
+        finding_feedback=scoped_finding_feedback,
+        generated_at=generated_at,
+    )
+
+
+def propagate_source_deletion_to_mistake_memory(
+    records: tuple[MistakeMemoryEvidenceRecord, ...],
+    *,
+    tenant_id: str,
+    user_id: str,
+    deleted_at: datetime,
+    finding_ids: tuple[str, ...] = (),
+    evidence_item_ids: tuple[str, ...] = (),
+    source_report_ids: tuple[str, ...] = (),
+) -> tuple[MistakeMemoryEvidenceRecord, ...]:
+    _require_non_empty("tenant_id", tenant_id)
+    _require_non_empty("user_id", user_id)
+    if not finding_ids and not evidence_item_ids and not source_report_ids:
+        raise ValueError("source deletion propagation requires finding, evidence, or report refs")
+
+    finding_id_set = set(finding_ids)
+    evidence_item_id_set = set(evidence_item_ids)
+    source_report_id_set = set(source_report_ids)
+    affected: list[MistakeMemoryEvidenceRecord] = []
+    for record in records:
+        if record.tenant_id != tenant_id or record.user_id != user_id:
+            continue
+        if not (
+            record.finding_id in finding_id_set
+            or record.evidence_item_id in evidence_item_id_set
+            or (
+                record.source_report_id is not None
+                and record.source_report_id in source_report_id_set
+            )
+        ):
+            continue
+        affected.append(
+            replace(
+                record,
+                lifecycle_state="source_removed",
+                retrieval_enabled=False,
+                memory_eligible=False,
+                model_context_enabled=False,
+                source_deleted_at=deleted_at,
+            )
+        )
+    return tuple(affected)
+
+
 def summarize_attempt_window(attempts: tuple[HabitAttempt, ...]) -> str:
     if len(attempts) != 3:
         raise ValueError("Layer 4 progress summaries require exactly three attempts")
@@ -1019,6 +1295,46 @@ def _practice_habit_for_attempts(
         if habit.id == practice_habit_id:
             return habit
     raise ValueError("habit attempt window must reference a primary report habit")
+
+
+def _assert_memory_scope(
+    record: MistakeMemoryEvidenceRecord,
+    *,
+    tenant_id: str,
+    user_id: str,
+) -> None:
+    if record.tenant_id != tenant_id or record.user_id != user_id:
+        raise ValueError("mistake memory export cannot cross tenant or user boundaries")
+
+
+def _assert_habit_scope(
+    habit: PracticeHabitAssignment,
+    *,
+    tenant_id: str,
+    user_id: str,
+) -> None:
+    if habit.tenant_id != tenant_id or habit.user_id != user_id:
+        raise ValueError("practice habit export cannot cross tenant or user boundaries")
+
+
+def _assert_attempt_scope(
+    attempt: HabitAttempt,
+    *,
+    tenant_id: str,
+    user_id: str,
+) -> None:
+    if attempt.tenant_id != tenant_id or attempt.user_id != user_id:
+        raise ValueError("habit attempt export cannot cross tenant or user boundaries")
+
+
+def _assert_feedback_scope(
+    feedback: UserFindingFeedback,
+    *,
+    tenant_id: str,
+    user_id: str,
+) -> None:
+    if feedback.tenant_id != tenant_id or feedback.user_id != user_id:
+        raise ValueError("finding feedback export cannot cross tenant or user boundaries")
 
 
 def _require_non_empty(field_name: str, value: str) -> None:
