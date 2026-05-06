@@ -3,7 +3,12 @@ import { expect, test } from "@playwright/test";
 const forbiddenLayer4Surfaces = [
   '[data-ui="billing-placeholder"]',
   '[data-ui="coach-chat-thread"]',
+  '[data-ui="cross-role-aggregation"]',
+  '[data-ui="drill-plan"]',
+  '[data-ui="full-strength-pattern-promotion"]',
   '[data-ui="progress-dashboard"]',
+  '[data-ui="trend-chart"]',
+  '[data-ui="weekly-note"]',
   '[data-ui="native-capture"]',
   '[data-ui="full-game-vod-review"]'
 ];
@@ -82,4 +87,23 @@ test("T-L4-UT-128 habit attempt slots expose only the canonical Layer 4 statuses
   await expect(page.locator('[data-ui="habit-attempt-ledger"]')).toContainText(
     "Timeline suggests the cue appeared"
   );
+});
+
+test("T-L4-UT-137 Layer 4 defers broad progress and planning surfaces", async ({
+  page
+}) => {
+  await page.goto("/current-habit");
+
+  await expect(page.locator('[data-ui="current-habit-page"]')).toHaveAttribute(
+    "data-primary-post-review-destination",
+    "current_habit"
+  );
+  await expect(page.locator('[data-ui="pattern-memory-card"]')).toHaveAttribute(
+    "data-broader-dashboard",
+    "absent"
+  );
+
+  for (const selector of forbiddenLayer4Surfaces) {
+    await expect(page.locator(selector)).toHaveCount(0);
+  }
 });
