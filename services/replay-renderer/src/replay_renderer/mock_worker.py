@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from replay_renderer.render_host import (
+    PatchRolloverCanaryGateDecision,
     RedactedDiagnosticLog,
     RenderAlignmentConfidenceMetric,
     RenderedOutputUploadPlan,
@@ -31,6 +32,7 @@ from replay_renderer.render_host import (
     build_rendered_output_upload_plan,
     build_selected_window_render_control_plan,
     default_render_host_capabilities,
+    evaluate_patch_rollover_canary_gate,
     preview_lease,
 )
 
@@ -119,6 +121,25 @@ def render_host_failure_mapping(
     failure_code: RenderFailureCode = RenderFailureCode.UNSUPPORTED_PATCH,
 ) -> RenderFailureReport:
     return build_render_failure_report(failure_code)
+
+
+@app.get("/render-host/patch-rollover-gate-preview")
+def render_host_patch_rollover_gate_preview(
+    current_patch_render_passed: bool = True,
+    patch_rollover_observed: bool = False,
+    old_patch_replay_failure_code: RenderFailureCode | None = None,
+    render_success_rate_gate_passed: bool = False,
+    cost_gate_passed: bool = False,
+    policy_gate_passed: bool = False,
+) -> PatchRolloverCanaryGateDecision:
+    return evaluate_patch_rollover_canary_gate(
+        current_patch_render_passed=current_patch_render_passed,
+        patch_rollover_observed=patch_rollover_observed,
+        old_patch_replay_failure_code=old_patch_replay_failure_code,
+        render_success_rate_gate_passed=render_success_rate_gate_passed,
+        cost_gate_passed=cost_gate_passed,
+        policy_gate_passed=policy_gate_passed,
+    )
 
 
 @app.get("/render-host/selected-window-control-preview")

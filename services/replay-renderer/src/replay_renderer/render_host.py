@@ -285,6 +285,26 @@ class RenderFailureReport(BaseModel):
     secrets_exposed: bool = False
 
 
+class PatchRolloverCanaryGateDecision(BaseModel):
+    gate_name: Literal["patch_rollover_render_canary"] = "patch_rollover_render_canary"
+    layer: Literal["L3B"] = "L3B"
+    current_patch_render_passed: bool
+    patch_rollover_observed: bool
+    old_patch_replay_failed_safely: bool
+    old_patch_replay_failure_code: RenderFailureCode | None
+    old_patch_replay_status: str | None
+    old_patch_review_unit_restored: bool
+    old_patch_fallback_options: tuple[FallbackOption, ...]
+    selected_window_public_beta_allowed: bool
+    public_vod_cta_scope: Literal["selected_window_visual_confirmation_only"] = (
+        "selected_window_visual_confirmation_only"
+    )
+    old_patch_archive_allowed: bool = False
+    full_game_rendering_allowed: bool = False
+    broad_vod_promises_allowed: bool = False
+    blocking_reasons: tuple[str, ...]
+
+
 RENDER_SUCCESS_STATES: tuple[str, ...] = ("completed",)
 RENDER_PARTIAL_STATES: tuple[str, ...] = ("completed_partial",)
 RENDER_FAILURE_STATES: tuple[str, ...] = (
@@ -606,6 +626,67 @@ def build_render_failure_report(failure_code: RenderFailureCode) -> RenderFailur
         next_actions=("retry_render", "continue_timeline_only", "upload_fallback_video"),
         retry_allowed=True,
         fallback_video_allowed=True,
+    )
+
+
+def evaluate_patch_rollover_canary_gate(
+    *,
+    current_patch_render_passed: bool,
+    patch_rollover_observed: bool,
+    old_patch_replay_failure_code: RenderFailureCode | None,
+    render_success_rate_gate_passed: bool,
+    cost_gate_passed: bool,
+    policy_gate_passed: bool,
+) -> PatchRolloverCanaryGateDecision:
+    old_patch_failure = (
+        build_render_failure_report(old_patch_replay_failure_code)
+        if old_patch_replay_failure_code is not None
+        else None
+    )
+    old_patch_failed_safely = (
+        old_patch_failure is not None
+        and old_patch_failure.failure_code == RenderFailureCode.UNSUPPORTED_PATCH
+        and old_patch_failure.render_job_status == "needs_supported_environment"
+        and old_patch_failure.review_unit_restored
+        and not old_patch_failure.review_unit_consumed
+        and not old_patch_failure.vod_evidence_available
+        and not old_patch_failure.evidence_writes_allowed
+        and not old_patch_failure.model_context_allowed
+        and FallbackOption.TIMELINE_ONLY_REVIEW in old_patch_failure.fallback_options
+        and FallbackOption.MANUAL_VIDEO_UPLOAD in old_patch_failure.fallback_options
+    )
+
+    blocking_reasons: list[str] = []
+    if not current_patch_render_passed:
+        blocking_reasons.append("current_patch_render_not_successful")
+    if not patch_rollover_observed:
+        blocking_reasons.append("patch_rollover_not_observed")
+    if not old_patch_failed_safely:
+        blocking_reasons.append("old_patch_replay_not_rejected_safely")
+    if not render_success_rate_gate_passed:
+        blocking_reasons.append("render_success_rate_gate_not_passed")
+    if not cost_gate_passed:
+        blocking_reasons.append("render_cost_gate_not_passed")
+    if not policy_gate_passed:
+        blocking_reasons.append("render_policy_gate_not_passed")
+
+    selected_window_public_beta_allowed = len(blocking_reasons) == 0
+    return PatchRolloverCanaryGateDecision(
+        current_patch_render_passed=current_patch_render_passed,
+        patch_rollover_observed=patch_rollover_observed,
+        old_patch_replay_failed_safely=old_patch_failed_safely,
+        old_patch_replay_failure_code=old_patch_replay_failure_code,
+        old_patch_replay_status=old_patch_failure.render_job_status
+        if old_patch_failure is not None
+        else None,
+        old_patch_review_unit_restored=old_patch_failure.review_unit_restored
+        if old_patch_failure is not None
+        else False,
+        old_patch_fallback_options=old_patch_failure.fallback_options
+        if old_patch_failure is not None
+        else (),
+        selected_window_public_beta_allowed=selected_window_public_beta_allowed,
+        blocking_reasons=tuple(blocking_reasons),
     )
 
 

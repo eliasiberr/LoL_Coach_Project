@@ -24,6 +24,7 @@ from replay_renderer.render_host import (
     build_rendered_output_upload_plan,
     build_selected_window_render_control_plan,
     default_render_host_capabilities,
+    evaluate_patch_rollover_canary_gate,
     preview_lease,
 )
 
@@ -341,6 +342,104 @@ def test_render_failure_mapping_endpoint_exposes_user_actions() -> None:
         raise AssertionError("low alignment should report a partial result")
     if alignment["vod_evidence_available"]:
         raise AssertionError("low alignment must not create VOD evidence")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_patch_rollover_canary_blocks_public_promises_until_safe__T_L3B_E2E_004() -> None:
+    unproven = evaluate_patch_rollover_canary_gate(
+        current_patch_render_passed=True,
+        patch_rollover_observed=False,
+        old_patch_replay_failure_code=None,
+        render_success_rate_gate_passed=True,
+        cost_gate_passed=True,
+        policy_gate_passed=True,
+    )
+
+    if unproven.selected_window_public_beta_allowed:
+        raise AssertionError("public selected-window VOD should wait for rollover proof")
+    if "patch_rollover_not_observed" not in unproven.blocking_reasons:
+        raise AssertionError("rollover proof must be an explicit blocker")
+    if "old_patch_replay_not_rejected_safely" not in unproven.blocking_reasons:
+        raise AssertionError("old-patch replay safety must be an explicit blocker")
+    if unproven.public_vod_cta_scope != "selected_window_visual_confirmation_only":
+        raise AssertionError("public VOD CTAs must remain selected-window scoped")
+    if unproven.old_patch_archive_allowed or unproven.full_game_rendering_allowed:
+        raise AssertionError("L3B canary must not promise old-patch archives or full-game render")
+    if unproven.broad_vod_promises_allowed:
+        raise AssertionError("broad VOD promises must remain blocked in L3B")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_patch_rollover_canary_allows_scoped_beta_after_safe_old_patch__T_L3B_E2E_004() -> None:
+    proven = evaluate_patch_rollover_canary_gate(
+        current_patch_render_passed=True,
+        patch_rollover_observed=True,
+        old_patch_replay_failure_code=RenderFailureCode.UNSUPPORTED_PATCH,
+        render_success_rate_gate_passed=True,
+        cost_gate_passed=True,
+        policy_gate_passed=True,
+    )
+
+    if not proven.selected_window_public_beta_allowed:
+        raise AssertionError("safe rollover behavior should allow scoped selected-window beta")
+    if proven.blocking_reasons:
+        raise AssertionError("all canary gates passing should clear blockers")
+    if not proven.old_patch_replay_failed_safely:
+        raise AssertionError("old-patch replay must fail through unsupported_patch")
+    if proven.old_patch_replay_status != "needs_supported_environment":
+        raise AssertionError("old-patch replay must pause for supported environment")
+    if not proven.old_patch_review_unit_restored:
+        raise AssertionError("old-patch replay failure must restore the review unit")
+    if proven.old_patch_fallback_options != (
+        FallbackOption.TIMELINE_ONLY_REVIEW,
+        FallbackOption.MANUAL_VIDEO_UPLOAD,
+    ):
+        raise AssertionError("old-patch replay must offer timeline/manual-video fallbacks")
+    if proven.old_patch_archive_allowed or proven.full_game_rendering_allowed:
+        raise AssertionError("patch rollover proof must not unlock old archives or full games")
+    if proven.broad_vod_promises_allowed:
+        raise AssertionError("scoped selected-window beta must not become broad VOD promise")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_patch_rollover_canary_endpoint_exposes_safe_old_patch_result__T_L3B_E2E_004() -> None:
+    client = TestClient(app)
+    decision = client.get(
+        "/render-host/patch-rollover-gate-preview",
+        params={
+            "current_patch_render_passed": True,
+            "patch_rollover_observed": True,
+            "old_patch_replay_failure_code": RenderFailureCode.UNSUPPORTED_PATCH.value,
+            "render_success_rate_gate_passed": True,
+            "cost_gate_passed": True,
+            "policy_gate_passed": True,
+        },
+    ).json()
+
+    if decision["gate_name"] != "patch_rollover_render_canary":
+        raise AssertionError("endpoint must expose the canonical rollover gate name")
+    if decision["layer"] != "L3B":
+        raise AssertionError("patch rollover gate must be scoped to L3B")
+    if decision["selected_window_public_beta_allowed"] is not True:
+        raise AssertionError("endpoint should allow scoped beta only when all gates pass")
+    if decision["old_patch_replay_failure_code"] != "unsupported_patch":
+        raise AssertionError("old replay after rollover must map to unsupported_patch")
+    if decision["old_patch_replay_status"] != "needs_supported_environment":
+        raise AssertionError("old replay after rollover must pause for a supported environment")
+    if decision["old_patch_review_unit_restored"] is not True:
+        raise AssertionError("old-patch render failure must restore the review unit")
+    if decision["old_patch_fallback_options"] != [
+        "timeline_only_review",
+        "manual_video_upload",
+    ]:
+        raise AssertionError("endpoint must expose safe old-patch fallback options")
+    if decision["public_vod_cta_scope"] != "selected_window_visual_confirmation_only":
+        raise AssertionError("endpoint must keep VOD CTA scope selected-window-only")
+    if decision["old_patch_archive_allowed"] or decision["full_game_rendering_allowed"]:
+        raise AssertionError("endpoint must not unlock old-patch archive or full-game rendering")
 
 
 @pytest.mark.layer_3b
