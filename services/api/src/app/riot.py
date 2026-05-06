@@ -64,11 +64,23 @@ class UserMatchSubjectScope(StrEnum):
 
 class ManualPreviewDurableFeatureSurface(StrEnum):
     MISTAKE_PATTERN_OCCURRENCE = "mistake_pattern_occurrences"
+    ACTIVE_HABIT = "active_habits"
     COACH_CHAT_THREAD = "coach_chat_threads"
+    PRIVATE_REVIEWED_HISTORY_CHAT = "private_reviewed_history_chat"
     SHARE_LINK = "share_links"
+    SHAREABLE_PROGRESS_PROFILE = "shareable_progress_profiles"
     PAID_ACCOUNT_HISTORY = "paid_account_history"
     ACCOUNT_OWNERSHIP_CLAIM = "account_ownership_claim"
     VOD_ACCOUNT_LINK = "vod_account_link"
+
+
+L4_MANUAL_PREVIEW_DURABLE_FEATURE_SURFACES: tuple[ManualPreviewDurableFeatureSurface, ...] = (
+    ManualPreviewDurableFeatureSurface.MISTAKE_PATTERN_OCCURRENCE,
+    ManualPreviewDurableFeatureSurface.ACTIVE_HABIT,
+    ManualPreviewDurableFeatureSurface.PRIVATE_REVIEWED_HISTORY_CHAT,
+    ManualPreviewDurableFeatureSurface.PAID_ACCOUNT_HISTORY,
+    ManualPreviewDurableFeatureSurface.SHAREABLE_PROGRESS_PROFILE,
+)
 
 
 class L1EvidenceScope(StrEnum):
@@ -1266,10 +1278,19 @@ def evaluate_manual_preview_durable_feature_gate(
         ManualPreviewDurableFeatureSurface.MISTAKE_PATTERN_OCCURRENCE: (
             user_match_subject.durable_features_allowed and user_match_subject.memory_allowed
         ),
+        ManualPreviewDurableFeatureSurface.ACTIVE_HABIT: (
+            user_match_subject.durable_features_allowed and user_match_subject.memory_allowed
+        ),
         ManualPreviewDurableFeatureSurface.COACH_CHAT_THREAD: (
             user_match_subject.durable_features_allowed and user_match_subject.private_chat_allowed
         ),
+        ManualPreviewDurableFeatureSurface.PRIVATE_REVIEWED_HISTORY_CHAT: (
+            user_match_subject.durable_features_allowed and user_match_subject.private_chat_allowed
+        ),
         ManualPreviewDurableFeatureSurface.SHARE_LINK: (
+            user_match_subject.durable_features_allowed and user_match_subject.share_profile_allowed
+        ),
+        ManualPreviewDurableFeatureSurface.SHAREABLE_PROGRESS_PROFILE: (
             user_match_subject.durable_features_allowed and user_match_subject.share_profile_allowed
         ),
         ManualPreviewDurableFeatureSurface.PAID_ACCOUNT_HISTORY: (
@@ -1303,6 +1324,19 @@ def evaluate_manual_preview_durable_feature_gate(
         reason_code="subject_durable_surface_allowed",
         reason="The verified user match subject carries the required durable-surface flags.",
         no_durable_row_written=False,
+    )
+
+
+def evaluate_l4_manual_preview_durable_feature_gates(
+    *,
+    user_match_subject: NormalizedUserMatchSubjectRow,
+) -> tuple[ManualPreviewDurableFeatureGateDecision, ...]:
+    return tuple(
+        evaluate_manual_preview_durable_feature_gate(
+            user_match_subject=user_match_subject,
+            requested_surface=requested_surface,
+        )
+        for requested_surface in L4_MANUAL_PREVIEW_DURABLE_FEATURE_SURFACES
     )
 
 
@@ -5955,6 +5989,9 @@ def l1_riot_readiness(settings: ApiSettings | None = None) -> dict[str, object]:
         "manual_preview_durable_feature_gate": {
             "blocked_surfaces": tuple(
                 surface.value for surface in ManualPreviewDurableFeatureSurface
+            ),
+            "l4_blocked_surfaces": tuple(
+                surface.value for surface in L4_MANUAL_PREVIEW_DURABLE_FEATURE_SURFACES
             ),
             "reason_code": "manual_preview_not_durable",
             "no_durable_row_written": True,

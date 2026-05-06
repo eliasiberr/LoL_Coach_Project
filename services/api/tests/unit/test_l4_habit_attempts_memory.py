@@ -28,6 +28,8 @@ from app.memory_policy import (
     validate_next_three_habit_attempt_window,
 )
 from app.riot import (
+    L4_MANUAL_PREVIEW_DURABLE_FEATURE_SURFACES,
+    ManualPreviewDurableFeatureSurface,
     NormalizedMatchParticipantRow,
     NormalizedMatchRow,
     NormalizedUserMatchSubjectRow,
@@ -35,6 +37,8 @@ from app.riot import (
     RiotVerificationLevel,
     UserMatchSubjectScope,
     build_user_match_subject_row,
+    evaluate_l4_manual_preview_durable_feature_gates,
+    evaluate_manual_preview_durable_feature_gate,
     evaluate_saved_profile_account_link_gate,
 )
 
@@ -593,6 +597,68 @@ def test_promotion_policy_blocks_weak_or_unverified_memory__T_L4_CC_009_and_UT_1
     assert qualifies_for_promotion(durable_focus, "current_focus_habit")
     assert qualifies_for_promotion(single_critical, "one_game_focus_habit")
     assert not qualifies_for_promotion(single_critical, "active_pattern")
+
+
+def test_manual_preview_findings_cannot_create_l4_durable_features__T_L4_CC_004():
+    manual_subject = _subject_row(
+        verification_level=RiotVerificationLevel.MANUAL_PREVIEW.value,
+        subject_scope=UserMatchSubjectScope.MANUAL_PREVIEW_TARGET.value,
+        ownership_verified=False,
+        durable_features_allowed=False,
+        riot_account_profile_id=None,
+        riot_account_link_id=None,
+    )
+    verified_subject = _subject_row(
+        verification_level=RiotVerificationLevel.RSO_VERIFIED.value,
+        subject_scope=UserMatchSubjectScope.VERIFIED_USER.value,
+        ownership_verified=True,
+        durable_features_allowed=True,
+        riot_account_profile_id="profile-1",
+        riot_account_link_id="link-1",
+    )
+
+    manual_decisions = evaluate_l4_manual_preview_durable_feature_gates(
+        user_match_subject=manual_subject,
+    )
+    manual_surfaces = {decision.requested_surface for decision in manual_decisions}
+    expected_surfaces = {surface.value for surface in L4_MANUAL_PREVIEW_DURABLE_FEATURE_SURFACES}
+
+    assert manual_surfaces == expected_surfaces
+    for decision in manual_decisions:
+        assert not decision.allowed
+        assert decision.reason_code == "manual_preview_not_durable"
+        assert decision.no_durable_row_written
+        assert decision.post_game_only
+        assert decision.future_surfaces_enabled == ()
+
+    for requested_surface in (
+        ManualPreviewDurableFeatureSurface.MISTAKE_PATTERN_OCCURRENCE,
+        ManualPreviewDurableFeatureSurface.ACTIVE_HABIT,
+        ManualPreviewDurableFeatureSurface.PRIVATE_REVIEWED_HISTORY_CHAT,
+        ManualPreviewDurableFeatureSurface.PAID_ACCOUNT_HISTORY,
+        ManualPreviewDurableFeatureSurface.SHAREABLE_PROGRESS_PROFILE,
+    ):
+        verified_decision = evaluate_manual_preview_durable_feature_gate(
+            user_match_subject=verified_subject,
+            requested_surface=requested_surface,
+        )
+        assert verified_decision.allowed
+        assert not verified_decision.no_durable_row_written
+
+    with pytest.raises(ValueError, match="unverified subjects"):
+        create_practice_habit_assignment(
+            id="habit-manual-preview-l4-gate",
+            tenant_id=manual_subject.tenant_id,
+            user_id=manual_subject.user_id,
+            source_finding_id="finding-manual-preview",
+            cue="Dragon is spawning and bot wave is already secured.",
+            action="Recall with support before walking back to the objective.",
+            success_metric="Enter the next dragon fight on the same reset timer as support.",
+            evidence_requirement="Judge from the next three ranked ADC matches.",
+            source_support_label="timeline_supported",
+            subject_verified=manual_subject.ownership_verified,
+            manual_preview_subject=True,
+        )
 
 
 def test_pattern_promotion_requires_evidence_thresholds__T_L4_UT_131():
