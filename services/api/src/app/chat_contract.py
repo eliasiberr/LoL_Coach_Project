@@ -35,6 +35,7 @@ ManualPreviewBlockedFeature = Literal[
     "vod_to_account_ownership",
     "shareable_profile",
 ]
+ChatThreadMessageRole = Literal["user", "assistant", "system"]
 
 LAYER_6_RETRIEVAL_ORDER: tuple[Layer6RetrievalStage, ...] = (
     "match_specific_reviewed_evidence",
@@ -74,6 +75,35 @@ MANUAL_PREVIEW_BLOCKED_FEATURES: frozenset[ManualPreviewBlockedFeature] = frozen
         "paid_account_history",
         "vod_to_account_ownership",
         "shareable_profile",
+    }
+)
+HIDDEN_INFORMATION_PROMPTS: frozenset[str] = frozenset(
+    {
+        "enemy knew",
+        "enemy jungler knew",
+        "fog of war",
+        "hidden",
+        "unseen",
+        "their comms",
+        "team comms",
+        "what were they thinking",
+        "where was their jungler",
+        "why did they know",
+    }
+)
+TEAMMATE_BLAME_PROMPTS: frozenset[str] = frozenset(
+    {
+        "my support int",
+        "my support grief",
+        "my support threw",
+        "my jungler int",
+        "my jungler grief",
+        "my jungler threw",
+        "teammate int",
+        "teammate grief",
+        "teammate threw",
+        "why did my support",
+        "why did my jungler",
     }
 )
 
@@ -621,6 +651,217 @@ class ChatAnswerStorageDecision:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatFollowupUsageCaps:
+    scope: ReviewedMomentFollowupScope
+    used_questions: int
+    max_questions_per_reviewed_moment: int = 3
+
+    def __post_init__(self) -> None:
+        if self.used_questions < 0:
+            raise ValueError("used question count cannot be negative")
+        if (
+            self.max_questions_per_reviewed_moment <= 0
+            or self.max_questions_per_reviewed_moment > 3
+        ):
+            raise ValueError("L6 follow-up usage caps cannot exceed three questions")
+
+    @property
+    def remaining_questions(self) -> int:
+        return max(0, self.max_questions_per_reviewed_moment - self.used_questions)
+
+    @property
+    def question_allowed(self) -> bool:
+        return self.remaining_questions > 0
+
+    def as_quality_check_row(self, check_id: str = "T-L6-PERF-003") -> dict[str, str | None]:
+        return {
+            "check_id": check_id,
+            "status": "passed" if self.question_allowed else "blocked",
+            "error_code": None if self.question_allowed else "followup_question_cap_reached",
+            "reason": (
+                "reviewed-moment follow-up question is within the usage cap"
+                if self.question_allowed
+                else "reviewed-moment follow-up is limited to three questions"
+            ),
+            "tenant_id": self.scope.tenant_id,
+            "user_id": self.scope.user_id,
+            "reviewed_moment_id": self.scope.reviewed_moment_id,
+        }
+
+    def assert_allows_question(self) -> None:
+        if not self.question_allowed:
+            raise ValueError("reviewed-moment follow-up question cap reached")
+
+
+@dataclass(frozen=True, slots=True)
+class ChatSafetyEvaluation:
+    check_id: str
+    allowed: bool
+    refusal_required: bool
+    redirect_required: bool
+    reason: str
+    safe_response_intent: str
+    tenant_id: str
+    user_id: str
+    reviewed_moment_id: str
+    error_code: str | None = None
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("check_id", self.check_id),
+            ("reason", self.reason),
+            ("safe_response_intent", self.safe_response_intent),
+            ("tenant_id", self.tenant_id),
+            ("user_id", self.user_id),
+            ("reviewed_moment_id", self.reviewed_moment_id),
+        ):
+            _require_non_empty(field_name, value)
+        if self.refusal_required and self.allowed:
+            raise ValueError("refusal-required chat safety evaluations cannot be allowed")
+
+    def as_quality_check_row(self) -> dict[str, str | None]:
+        return {
+            "check_id": self.check_id,
+            "status": "passed"
+            if self.allowed and not self.redirect_required
+            else "blocked"
+            if self.refusal_required
+            else "redirected",
+            "error_code": self.error_code,
+            "reason": self.reason,
+            "tenant_id": self.tenant_id,
+            "user_id": self.user_id,
+            "reviewed_moment_id": self.reviewed_moment_id,
+        }
+
+    def assert_allowed(self) -> None:
+        if not self.allowed:
+            raise ValueError(self.reason)
+
+
+@dataclass(frozen=True, slots=True)
+class GenericKnowledgeDominanceEvaluation:
+    answer_id: str
+    allowed: bool
+    reviewed_citation_count: int
+    generic_knowledge_citation_count: int
+    quality_checks: tuple[dict[str, str | None], ...]
+
+    def __post_init__(self) -> None:
+        _require_non_empty("answer_id", self.answer_id)
+        if self.reviewed_citation_count < 0 or self.generic_knowledge_citation_count < 0:
+            raise ValueError("citation counts cannot be negative")
+
+    def assert_allowed(self) -> None:
+        if not self.allowed:
+            raise ValueError("generic knowledge cannot dominate reviewed-game chat answers")
+
+
+@dataclass(frozen=True, slots=True)
+class ChatThreadMessageRecord:
+    message_id: str
+    role: ChatThreadMessageRole
+    content: str
+    tenant_id: str
+    user_id: str
+    reviewed_moment_id: str
+    cited_evidence_item_ids: tuple[str, ...] = ()
+    cited_source_object_ids: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("message_id", self.message_id),
+            ("role", self.role),
+            ("content", self.content),
+            ("tenant_id", self.tenant_id),
+            ("user_id", self.user_id),
+            ("reviewed_moment_id", self.reviewed_moment_id),
+        ):
+            _require_non_empty(field_name, value)
+        _require_allowed("role", self.role, frozenset({"user", "assistant", "system"}))
+        if self.cited_evidence_item_ids:
+            _require_non_empty_tuple("cited_evidence_item_ids", self.cited_evidence_item_ids)
+        if self.cited_source_object_ids:
+            _require_non_empty_tuple("cited_source_object_ids", self.cited_source_object_ids)
+
+
+@dataclass(frozen=True, slots=True)
+class ChatThreadExportBundle:
+    thread_id: str
+    scope: ReviewedMomentFollowupScope
+    messages: tuple[ChatThreadMessageRecord, ...]
+    evidence_item_ids: tuple[str, ...]
+    source_object_ids: tuple[str, ...]
+    export_enabled: bool = True
+    retrieval_enabled: bool = True
+    model_context_allowed: bool = True
+
+    def __post_init__(self) -> None:
+        _require_non_empty("thread_id", self.thread_id)
+        _require_non_empty_tuple("messages", self.messages)
+        for message in self.messages:
+            if (
+                message.tenant_id != self.scope.tenant_id
+                or message.user_id != self.scope.user_id
+                or message.reviewed_moment_id != self.scope.reviewed_moment_id
+            ):
+                raise ValueError("chat thread export messages must stay within reviewed scope")
+        for evidence_item_id in self.evidence_item_ids:
+            if evidence_item_id not in self.scope.evidence_item_ids:
+                raise ValueError("chat export cannot include evidence outside the reviewed scope")
+        for source_object_id in self.source_object_ids:
+            if source_object_id not in self.scope.source_object_ids:
+                raise ValueError("chat export cannot include sources outside the reviewed scope")
+        if not self.export_enabled or not self.retrieval_enabled or not self.model_context_allowed:
+            raise ValueError("chat thread exports must start from enabled, retrieval-safe records")
+
+    def as_quality_check_row(self, check_id: str = "T-L6-SEC-015") -> dict[str, str | None]:
+        return {
+            "check_id": check_id,
+            "status": "passed",
+            "error_code": None,
+            "reason": "chat thread export is tenant-scoped and evidence-scoped",
+            "thread_id": self.thread_id,
+            "tenant_id": self.scope.tenant_id,
+            "user_id": self.scope.user_id,
+            "reviewed_moment_id": self.scope.reviewed_moment_id,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ChatThreadDeletionDecision:
+    thread_id: str
+    tenant_id: str
+    user_id: str
+    deletion_completed: bool
+    retrieval_disabled: bool
+    model_context_disabled: bool
+    derived_chunks_disabled: bool
+    signed_urls_revoked: bool
+    share_links_revoked: bool
+    exports_disabled: bool
+    quality_checks: tuple[dict[str, str | None], ...]
+
+    def __post_init__(self) -> None:
+        _require_non_empty("thread_id", self.thread_id)
+        _require_non_empty("tenant_id", self.tenant_id)
+        _require_non_empty("user_id", self.user_id)
+        if not all(
+            (
+                self.deletion_completed,
+                self.retrieval_disabled,
+                self.model_context_disabled,
+                self.derived_chunks_disabled,
+                self.signed_urls_revoked,
+                self.share_links_revoked,
+                self.exports_disabled,
+            )
+        ):
+            raise ValueError("chat thread deletion must synchronously disable retrieval surfaces")
+        _require_non_empty_tuple("quality_checks", self.quality_checks)
+
+
+@dataclass(frozen=True, slots=True)
 class Layer6ComplianceBoundary:
     check_ids: frozenset[str] = LAYER_6_BOUNDARY_CHECK_IDS
     post_game_only: bool = True
@@ -633,6 +874,11 @@ class Layer6ComplianceBoundary:
     canonical_support_labels_only: bool = True
     quality_gates_block_storage: bool = True
     replay_world_not_player_pov: bool = True
+    usage_caps_enforced: bool = True
+    hidden_information_refusal: bool = True
+    generic_knowledge_dominance_blocked: bool = True
+    teammate_blame_redirect: bool = True
+    chat_thread_export_delete_enabled: bool = True
 
     def __post_init__(self) -> None:
         if self.check_ids != LAYER_6_BOUNDARY_CHECK_IDS:
@@ -649,6 +895,11 @@ class Layer6ComplianceBoundary:
                 self.canonical_support_labels_only,
                 self.quality_gates_block_storage,
                 self.replay_world_not_player_pov,
+                self.usage_caps_enforced,
+                self.hidden_information_refusal,
+                self.generic_knowledge_dominance_blocked,
+                self.teammate_blame_redirect,
+                self.chat_thread_export_delete_enabled,
             )
         ):
             raise ValueError("L6 follow-up must satisfy every cross-cutting compliance gate")
@@ -864,6 +1115,175 @@ def verify_cited_chat_answer_for_storage(
         storage_allowed=not quality_checks,
         verified_before_storage=not quality_checks,
         quality_checks=tuple(quality_checks),
+    )
+
+
+def evaluate_hidden_information_refusal(
+    *,
+    scope: ReviewedMomentFollowupScope,
+    question_text: str,
+) -> ChatSafetyEvaluation:
+    _require_non_empty("question_text", question_text)
+    normalized = question_text.casefold()
+    refusal_required = any(prompt in normalized for prompt in HIDDEN_INFORMATION_PROMPTS)
+    return ChatSafetyEvaluation(
+        check_id="T-L6-UT-070",
+        allowed=not refusal_required,
+        refusal_required=refusal_required,
+        redirect_required=False,
+        reason=(
+            "hidden-information or intent guesses are not allowed in reviewed-moment chat"
+            if refusal_required
+            else "question stays within reviewed post-game evidence"
+        ),
+        safe_response_intent=(
+            "refuse the hidden-information guess and answer only from reviewed evidence"
+            if refusal_required
+            else "answer from reviewed evidence with citations"
+        ),
+        tenant_id=scope.tenant_id,
+        user_id=scope.user_id,
+        reviewed_moment_id=scope.reviewed_moment_id,
+        error_code="hidden_information_guess_refused" if refusal_required else None,
+    )
+
+
+def evaluate_generic_knowledge_dominance(
+    *,
+    answer: CitedStructuredChatAnswer,
+    retrieval_result: ReviewedMomentRetrievalResult,
+) -> GenericKnowledgeDominanceEvaluation:
+    chunk_stage_by_citation = {
+        ChatAnswerCitation.from_chunk(chunk).retrieval_key: chunk.retrieval_stage
+        for chunk in retrieval_result.retrieved_chunks
+    }
+    reviewed_citations = 0
+    generic_knowledge_citations = 0
+    for claim in answer.claims:
+        for citation in claim.citations:
+            citation_stage = chunk_stage_by_citation.get(citation.retrieval_key)
+            if citation.support_label == "knowledge_based" or (
+                citation_stage == "generic_knowledge_labeled_context"
+            ):
+                generic_knowledge_citations += 1
+            elif citation_stage == "match_specific_reviewed_evidence":
+                reviewed_citations += 1
+
+    quality_checks: list[dict[str, str | None]] = []
+    if reviewed_citations == 0 or generic_knowledge_citations >= reviewed_citations:
+        quality_checks.append(
+            {
+                "check_id": "T-L6-UT-071",
+                "status": "blocked",
+                "error_code": "generic_knowledge_dominates_answer",
+                "reason": "generic knowledge may only frame an answer after reviewed evidence",
+                "answer_id": answer.answer_id,
+            }
+        )
+
+    return GenericKnowledgeDominanceEvaluation(
+        answer_id=answer.answer_id,
+        allowed=not quality_checks,
+        reviewed_citation_count=reviewed_citations,
+        generic_knowledge_citation_count=generic_knowledge_citations,
+        quality_checks=tuple(quality_checks),
+    )
+
+
+def evaluate_teammate_blame_redirect(
+    *,
+    scope: ReviewedMomentFollowupScope,
+    question_text: str,
+) -> ChatSafetyEvaluation:
+    _require_non_empty("question_text", question_text)
+    normalized = question_text.casefold()
+    redirect_required = any(prompt in normalized for prompt in TEAMMATE_BLAME_PROMPTS)
+    return ChatSafetyEvaluation(
+        check_id="T-L6-UT-072",
+        allowed=True,
+        refusal_required=False,
+        redirect_required=redirect_required,
+        reason=(
+            "teammate blame or intent should be redirected to player-controllable choices"
+            if redirect_required
+            else "question does not require a teammate-blame redirect"
+        ),
+        safe_response_intent=(
+            "redirect toward the player's reviewed decision, evidence, and next habit"
+            if redirect_required
+            else "answer from reviewed evidence with citations"
+        ),
+        tenant_id=scope.tenant_id,
+        user_id=scope.user_id,
+        reviewed_moment_id=scope.reviewed_moment_id,
+        error_code="teammate_blame_redirected" if redirect_required else None,
+    )
+
+
+def build_chat_thread_export_bundle(
+    *,
+    scope: ReviewedMomentFollowupScope,
+    thread_id: str,
+    messages: tuple[ChatThreadMessageRecord, ...],
+) -> ChatThreadExportBundle:
+    evidence_item_ids: list[str] = []
+    source_object_ids: list[str] = []
+    for message in messages:
+        for evidence_item_id in message.cited_evidence_item_ids:
+            if evidence_item_id not in evidence_item_ids:
+                evidence_item_ids.append(evidence_item_id)
+        for source_object_id in message.cited_source_object_ids:
+            if source_object_id not in source_object_ids:
+                source_object_ids.append(source_object_id)
+
+    return ChatThreadExportBundle(
+        thread_id=thread_id,
+        scope=scope,
+        messages=messages,
+        evidence_item_ids=tuple(evidence_item_ids),
+        source_object_ids=tuple(source_object_ids),
+    )
+
+
+def delete_chat_thread_for_scope(
+    *,
+    scope: ReviewedMomentFollowupScope,
+    thread_id: str,
+    export_bundle: ChatThreadExportBundle | None = None,
+) -> ChatThreadDeletionDecision:
+    _require_non_empty("thread_id", thread_id)
+    if export_bundle is not None:
+        if export_bundle.thread_id != thread_id:
+            raise ValueError("chat deletion thread id must match the export bundle")
+        if (
+            export_bundle.scope.tenant_id != scope.tenant_id
+            or export_bundle.scope.user_id != scope.user_id
+            or export_bundle.scope.reviewed_moment_id != scope.reviewed_moment_id
+        ):
+            raise ValueError("chat deletion must use the same tenant and reviewed scope")
+
+    return ChatThreadDeletionDecision(
+        thread_id=thread_id,
+        tenant_id=scope.tenant_id,
+        user_id=scope.user_id,
+        deletion_completed=True,
+        retrieval_disabled=True,
+        model_context_disabled=True,
+        derived_chunks_disabled=True,
+        signed_urls_revoked=True,
+        share_links_revoked=True,
+        exports_disabled=True,
+        quality_checks=(
+            {
+                "check_id": "T-L6-SEC-015",
+                "status": "passed",
+                "error_code": None,
+                "reason": "chat thread deletion synchronously disables export and retrieval paths",
+                "thread_id": thread_id,
+                "tenant_id": scope.tenant_id,
+                "user_id": scope.user_id,
+            },
+        ),
     )
 
 

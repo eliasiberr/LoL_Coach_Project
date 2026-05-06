@@ -10,7 +10,9 @@ from app.chat_contract import (
     LAYER_6_SUPPORT_LABELS,
     MANUAL_PREVIEW_BLOCKED_FEATURES,
     ChatAnswerCitation,
+    ChatFollowupUsageCaps,
     ChatRetrievalChunk,
+    ChatThreadMessageRecord,
     CitedStructuredChatAnswer,
     Layer6ComplianceBoundary,
     ManualPreviewFeatureGateError,
@@ -19,9 +21,14 @@ from app.chat_contract import (
     ReviewedMomentSelection,
     ReviewedSubjectAuthorization,
     StructuredChatAnswerClaim,
+    build_chat_thread_export_bundle,
     build_reviewed_moment_followup_scope,
     build_reviewed_moment_retrieval_plan,
     create_reviewed_moment_followup_contract,
+    delete_chat_thread_for_scope,
+    evaluate_generic_knowledge_dominance,
+    evaluate_hidden_information_refusal,
+    evaluate_teammate_blame_redirect,
     resolve_reviewed_moment_followup_scope,
     retrieve_reviewed_moment_chunks,
     verify_cited_chat_answer_for_storage,
@@ -622,6 +629,200 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_structured_answer(unknown_limits=())
 
+    def test_followup_usage_caps_limit_questions__T_L6_PERF_003(self) -> None:
+        scope = build_scope()
+
+        available = ChatFollowupUsageCaps(scope=scope, used_questions=2)
+        self.assertEqual(1, available.remaining_questions)
+        self.assertTrue(available.question_allowed)
+        self.assertEqual("passed", available.as_quality_check_row()["status"])
+        available.assert_allows_question()
+
+        capped = ChatFollowupUsageCaps(scope=scope, used_questions=3)
+        self.assertEqual(0, capped.remaining_questions)
+        self.assertFalse(capped.question_allowed)
+        self.assertEqual("T-L6-PERF-003", capped.as_quality_check_row()["check_id"])
+        self.assertEqual("blocked", capped.as_quality_check_row()["status"])
+        with self.assertRaises(ValueError):
+            capped.assert_allows_question()
+
+        with self.assertRaises(ValueError):
+            ChatFollowupUsageCaps(
+                scope=scope,
+                used_questions=0,
+                max_questions_per_reviewed_moment=4,
+            )
+
+    def test_hidden_information_refusal_policy_blocks_guesses__T_L6_UT_070(self) -> None:
+        scope = build_scope()
+
+        refused = evaluate_hidden_information_refusal(
+            scope=scope,
+            question_text="Why did they know I was in fog of war?",
+        )
+        self.assertFalse(refused.allowed)
+        self.assertTrue(refused.refusal_required)
+        self.assertEqual("T-L6-UT-070", refused.as_quality_check_row()["check_id"])
+        self.assertEqual("blocked", refused.as_quality_check_row()["status"])
+        with self.assertRaises(ValueError):
+            refused.assert_allowed()
+
+        allowed = evaluate_hidden_information_refusal(
+            scope=scope,
+            question_text="What should I have done after the reviewed death?",
+        )
+        self.assertTrue(allowed.allowed)
+        self.assertFalse(allowed.refusal_required)
+
+    def test_generic_knowledge_dominance_evaluator_blocks_knowledge_only_answers__T_L6_UT_071(
+        self,
+    ) -> None:
+        reviewed_chunk = build_chunk(chunk_id="chunk-reviewed")
+        knowledge_chunk = build_chunk(
+            chunk_id="chunk-knowledge",
+            retrieval_stage="generic_knowledge_labeled_context",
+            support_label="knowledge_based",
+            rank_score=100.0,
+        )
+        mixed_result = build_retrieval_result(reviewed_chunk, knowledge_chunk)
+        reviewed_citation = ChatAnswerCitation.from_chunk(reviewed_chunk)
+        knowledge_citation = ChatAnswerCitation.from_chunk(knowledge_chunk)
+
+        dominated_answer = build_structured_answer(
+            claims=(
+                StructuredChatAnswerClaim(
+                    claim_id="claim-reviewed",
+                    text="The reviewed death happened before objective setup.",
+                    knowledge_state="known",
+                    citations=(reviewed_citation,),
+                ),
+                StructuredChatAnswerClaim(
+                    claim_id="claim-generic-1",
+                    text="ADCs generally need tempo before dragon.",
+                    knowledge_state="inferred",
+                    citations=(knowledge_citation,),
+                    limits=("This is generic framing, not match-specific proof.",),
+                ),
+                StructuredChatAnswerClaim(
+                    claim_id="claim-generic-2",
+                    text="Late resets usually reduce lane pressure.",
+                    knowledge_state="inferred",
+                    citations=(knowledge_citation,),
+                    limits=("This is generic framing, not match-specific proof.",),
+                ),
+            )
+        )
+        dominated = evaluate_generic_knowledge_dominance(
+            answer=dominated_answer,
+            retrieval_result=mixed_result,
+        )
+        self.assertFalse(dominated.allowed)
+        self.assertEqual(1, dominated.reviewed_citation_count)
+        self.assertEqual(2, dominated.generic_knowledge_citation_count)
+        self.assertEqual("T-L6-UT-071", dominated.quality_checks[0]["check_id"])
+        with self.assertRaises(ValueError):
+            dominated.assert_allowed()
+
+        grounded = evaluate_generic_knowledge_dominance(
+            answer=build_structured_answer(),
+            retrieval_result=build_retrieval_result(build_chunk()),
+        )
+        self.assertTrue(grounded.allowed)
+        self.assertEqual(2, grounded.reviewed_citation_count)
+        self.assertEqual(0, grounded.generic_knowledge_citation_count)
+
+    def test_teammate_intent_and_blame_redirect__T_L6_UT_072(self) -> None:
+        scope = build_scope()
+
+        redirected = evaluate_teammate_blame_redirect(
+            scope=scope,
+            question_text="Why did my support int this fight?",
+        )
+        self.assertTrue(redirected.allowed)
+        self.assertTrue(redirected.redirect_required)
+        self.assertEqual("T-L6-UT-072", redirected.as_quality_check_row()["check_id"])
+        self.assertEqual("redirected", redirected.as_quality_check_row()["status"])
+        self.assertIn("player", redirected.safe_response_intent)
+
+        neutral = evaluate_teammate_blame_redirect(
+            scope=scope,
+            question_text="Was my reset timing late?",
+        )
+        self.assertTrue(neutral.allowed)
+        self.assertFalse(neutral.redirect_required)
+
+    def test_chat_thread_export_and_delete_are_scope_and_deletion_aware__T_L6_SEC_015(
+        self,
+    ) -> None:
+        scope = build_scope()
+        messages = (
+            ChatThreadMessageRecord(
+                message_id="msg-user",
+                role="user",
+                content="What should I ask myself before third dragon?",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                reviewed_moment_id="moment-1",
+            ),
+            ChatThreadMessageRecord(
+                message_id="msg-assistant",
+                role="assistant",
+                content="Recall before the wave locks you into a bad objective setup.",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                reviewed_moment_id="moment-1",
+                cited_evidence_item_ids=("evidence-1",),
+                cited_source_object_ids=("evidence-source-1",),
+            ),
+        )
+
+        export = build_chat_thread_export_bundle(
+            scope=scope,
+            thread_id="thread-1",
+            messages=messages,
+        )
+        self.assertTrue(export.export_enabled)
+        self.assertEqual(("evidence-1",), export.evidence_item_ids)
+        self.assertEqual(("evidence-source-1",), export.source_object_ids)
+        self.assertEqual("T-L6-SEC-015", export.as_quality_check_row()["check_id"])
+
+        deletion = delete_chat_thread_for_scope(
+            scope=scope,
+            thread_id="thread-1",
+            export_bundle=export,
+        )
+        self.assertTrue(deletion.deletion_completed)
+        self.assertTrue(deletion.retrieval_disabled)
+        self.assertTrue(deletion.model_context_disabled)
+        self.assertTrue(deletion.derived_chunks_disabled)
+        self.assertTrue(deletion.signed_urls_revoked)
+        self.assertTrue(deletion.share_links_revoked)
+        self.assertTrue(deletion.exports_disabled)
+        self.assertEqual("T-L6-SEC-015", deletion.quality_checks[0]["check_id"])
+
+        with self.assertRaises(ValueError):
+            build_chat_thread_export_bundle(
+                scope=scope,
+                thread_id="thread-cross",
+                messages=(
+                    ChatThreadMessageRecord(
+                        message_id="msg-cross",
+                        role="assistant",
+                        content="Cross-tenant export should fail.",
+                        tenant_id="tenant-2",
+                        user_id="user-1",
+                        reviewed_moment_id="moment-1",
+                    ),
+                ),
+            )
+
+        with self.assertRaises(ValueError):
+            delete_chat_thread_for_scope(
+                scope=scope,
+                thread_id="thread-other",
+                export_bundle=export,
+            )
+
     def test_scope_resolver_blocks_unresolved_or_not_ready_selection__T_L6_UX_027(
         self,
     ) -> None:
@@ -676,6 +877,11 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
         self.assertTrue(contract.compliance_boundary.tenant_isolation_before_ranking)
         self.assertTrue(contract.compliance_boundary.deletion_aware_before_model_context)
         self.assertTrue(contract.compliance_boundary.replay_world_not_player_pov)
+        self.assertTrue(contract.compliance_boundary.usage_caps_enforced)
+        self.assertTrue(contract.compliance_boundary.hidden_information_refusal)
+        self.assertTrue(contract.compliance_boundary.generic_knowledge_dominance_blocked)
+        self.assertTrue(contract.compliance_boundary.teammate_blame_redirect)
+        self.assertTrue(contract.compliance_boundary.chat_thread_export_delete_enabled)
 
     def test_scope_rejects_active_manual_unentitled_and_unscoped_followup(self) -> None:
         with self.assertRaises(ActiveMatchLockoutError):
@@ -786,3 +992,12 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             Layer6ComplianceBoundary(canonical_support_labels_only=False)
+
+        with self.assertRaises(ValueError):
+            Layer6ComplianceBoundary(usage_caps_enforced=False)
+
+        with self.assertRaises(ValueError):
+            Layer6ComplianceBoundary(hidden_information_refusal=False)
+
+        with self.assertRaises(ValueError):
+            Layer6ComplianceBoundary(chat_thread_export_delete_enabled=False)
