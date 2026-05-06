@@ -11,6 +11,7 @@ from app.memory_policy import (
     L4_COMPLIANCE_GATE_IDS,
     L4_VERTICAL_QA_GATE_IDS,
     MEMORY_CONTEXT_SURFACES,
+    OCCURRENCE_BASE_WEIGHTS,
     FindingFeedbackValue,
     MemoryEligibleFindingOccurrence,
     MistakeMemoryEvidenceRecord,
@@ -27,6 +28,7 @@ from app.memory_policy import (
     inspect_mistake_memory_evidence,
     l4_habit_attempt_qa_gate,
     normalize_adc_beta_pattern_key,
+    occurrence_weight,
     promotion_candidate_from_memory_eligible_findings,
     propagate_source_deletion_to_mistake_memory,
     qualifies_for_promotion,
@@ -967,6 +969,69 @@ def test_promotion_threshold_table_exact_states_and_caps__T_L4_UT_140():
         raise AssertionError("stat_inferred contribution above 0.50 must block active promotion")
     if qualifies_for_promotion(limited_cap_breach, "active_pattern"):
         raise AssertionError("limited_data contribution above 0.30 must block active promotion")
+
+
+def test_occurrence_weight_table_by_support_label__T_L4_UT_141():
+    rows: tuple[
+        tuple[str, SupportLabel, bool, FindingFeedbackValue | None, Decimal],
+        ...,
+    ] = (
+        ("vod", "vod_confirmed", False, None, Decimal("1.00")),
+        ("local", "local_log_supported", False, None, Decimal("0.90")),
+        ("timeline", "timeline_supported", False, None, Decimal("0.70")),
+        ("stat", "stat_inferred", False, None, Decimal("0.25")),
+        ("limited", "limited_data", False, None, Decimal("0.15")),
+        ("knowledge_only", "knowledge_based", False, None, Decimal("0.00")),
+        ("wrong", "vod_confirmed", False, "wrong", Decimal("0.00")),
+        ("needs_video_local", "local_log_supported", False, "needs_video", Decimal("0.25")),
+        ("limited_flag_timeline", "timeline_supported", True, None, Decimal("0.15")),
+        ("needs_video_stat", "stat_inferred", False, "needs_video", Decimal("0.25")),
+    )
+
+    weighted_occurrences = tuple(
+        MemoryEligibleFindingOccurrence(
+            finding_id=f"finding-{name}",
+            riot_match_id=f"NA1_7{index:03}",
+            support_label=support_label,
+            memory_eligible=True,
+            feedback_value=feedback_value,
+            limited_data=limited_data,
+        )
+        for index, (name, support_label, limited_data, feedback_value, _) in enumerate(
+            rows, start=1
+        )
+    )
+    candidate = promotion_candidate_from_memory_eligible_findings(weighted_occurrences)
+    expected_score = sum((expected for *_, expected in rows), Decimal("0"))
+
+    for _, support_label, limited_data, feedback_value, expected_weight in rows:
+        if (
+            occurrence_weight(
+                support_label,
+                limited_data=limited_data,
+                feedback_value=feedback_value,
+            )
+            != expected_weight
+        ):
+            raise AssertionError(f"{support_label} occurrence weight changed")
+    if candidate.weighted_score != expected_score:
+        raise AssertionError("same-pattern synthetic findings changed total weight")
+    if candidate.weighted_score != Decimal("3.65"):
+        raise AssertionError("T-L4-UT-141 expected score must stay hand-authored")
+    if candidate.eligible_occurrences != 8:
+        raise AssertionError("zero-weight knowledge-only and wrong rows must not promote")
+    if candidate.unique_matches != 8:
+        raise AssertionError("only positive-weight recent matches should count")
+    if candidate.timeline_or_better_occurrences != 5:
+        raise AssertionError("timeline-or-better count should use canonical support labels")
+    if candidate.stat_inferred_contribution != Decimal("0.50"):
+        raise AssertionError("stat_inferred contribution should match capped rows")
+    if candidate.limited_data_contribution != Decimal("0.30"):
+        raise AssertionError("limited_data contribution should match weak context cap")
+    if OCCURRENCE_BASE_WEIGHTS["knowledge_based"] != Decimal("0.00"):
+        raise AssertionError("knowledge-only evidence must not create match-specific weight")
+    with pytest.raises(ValueError, match="support_label must be one of"):
+        occurrence_weight(cast(SupportLabel, "confirmed_from_vod"))
 
 
 def test_source_deletion_scope_and_recency_recalculate_candidate__T_L4_SEC_012():

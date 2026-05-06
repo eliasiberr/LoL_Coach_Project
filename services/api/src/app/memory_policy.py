@@ -1289,6 +1289,7 @@ def occurrence_weight(
     limited_data: bool = False,
     feedback_value: FindingFeedbackValue | None = None,
 ) -> Decimal:
+    _require_allowed("support_label", support_label, tuple(OCCURRENCE_BASE_WEIGHTS))
     if feedback_value == "wrong":
         return WRONG_DISPUTE_WEIGHT
     if feedback_value == "needs_video":
