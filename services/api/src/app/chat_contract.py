@@ -26,6 +26,14 @@ Layer6SupportLabel = Literal[
     "knowledge_based",
     "limited_data",
 ]
+SubjectVerificationLevel = Literal["manual_preview", "rso_verified", "approved_verified"]
+ManualPreviewBlockedFeature = Literal[
+    "durable_memory",
+    "private_history_chat",
+    "paid_account_history",
+    "vod_to_account_ownership",
+    "shareable_profile",
+]
 
 LAYER_6_RETRIEVAL_ORDER: tuple[Layer6RetrievalStage, ...] = (
     "match_specific_reviewed_evidence",
@@ -57,6 +65,152 @@ LAYER_6_BOUNDARY_CHECK_IDS: frozenset[str] = frozenset(
     }
 )
 LAYER_6_CHAT_LATENCY_BUDGET_MS = 750
+MANUAL_PREVIEW_BLOCKED_FEATURES: frozenset[ManualPreviewBlockedFeature] = frozenset(
+    {
+        "durable_memory",
+        "private_history_chat",
+        "paid_account_history",
+        "vod_to_account_ownership",
+        "shareable_profile",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ManualPreviewFeatureViolation:
+    error_code: str
+    reason: str
+    blocked_feature: str
+    subject_id: str
+    verification_level: str
+
+    def as_quality_check_row(self, check_id: str = "T-L0-CC-010") -> dict[str, str | None]:
+        return {
+            "check_id": check_id,
+            "status": "blocked",
+            "error_code": self.error_code,
+            "reason": self.reason,
+            "blocked_feature": self.blocked_feature,
+            "subject_id": self.subject_id,
+            "verification_level": self.verification_level,
+        }
+
+
+class ManualPreviewFeatureGateError(ValueError):
+    def __init__(self, violation: ManualPreviewFeatureViolation) -> None:
+        super().__init__(violation.reason)
+        self.violation = violation
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewedSubjectAuthorization:
+    subject_id: str
+    verification_level: SubjectVerificationLevel
+    ownership_verified: bool
+    memory_allowed: bool
+    private_chat_allowed: bool
+    share_profile_allowed: bool
+    durable_features_allowed: bool
+
+    def __post_init__(self) -> None:
+        _require_non_empty("subject_id", self.subject_id)
+        if self.verification_level == "manual_preview":
+            if (
+                self.ownership_verified
+                or self.memory_allowed
+                or self.private_chat_allowed
+                or self.share_profile_allowed
+                or self.durable_features_allowed
+            ):
+                raise ManualPreviewFeatureGateError(
+                    ManualPreviewFeatureViolation(
+                        error_code="manual_preview_flags_must_remain_false",
+                        reason=(
+                            "manual-preview subjects cannot enable ownership, memory, "
+                            "private chat, share profile, or durable features"
+                        ),
+                        blocked_feature="manual_preview_authorization",
+                        subject_id=self.subject_id,
+                        verification_level=self.verification_level,
+                    )
+                )
+        elif not self.ownership_verified:
+            raise ManualPreviewFeatureGateError(
+                ManualPreviewFeatureViolation(
+                    error_code="ownership_verification_required",
+                    reason="private reviewed-history features require verified account ownership",
+                    blocked_feature="private_history_chat",
+                    subject_id=self.subject_id,
+                    verification_level=self.verification_level,
+                )
+            )
+
+    @property
+    def is_manual_preview(self) -> bool:
+        return self.verification_level == "manual_preview"
+
+    @classmethod
+    def manual_preview(cls, *, subject_id: str) -> ReviewedSubjectAuthorization:
+        return cls(
+            subject_id=subject_id,
+            verification_level="manual_preview",
+            ownership_verified=False,
+            memory_allowed=False,
+            private_chat_allowed=False,
+            share_profile_allowed=False,
+            durable_features_allowed=False,
+        )
+
+    @classmethod
+    def verified_account(cls, *, subject_id: str) -> ReviewedSubjectAuthorization:
+        return cls(
+            subject_id=subject_id,
+            verification_level="rso_verified",
+            ownership_verified=True,
+            memory_allowed=True,
+            private_chat_allowed=True,
+            share_profile_allowed=True,
+            durable_features_allowed=True,
+        )
+
+    def assert_private_chat_allowed(self) -> None:
+        if self.is_manual_preview or not self.private_chat_allowed or not self.ownership_verified:
+            raise self._blocked_error("private_history_chat")
+
+    def assert_durable_feature_allowed(
+        self,
+        feature: ManualPreviewBlockedFeature,
+    ) -> None:
+        _require_allowed("manual_preview_blocked_feature", feature, MANUAL_PREVIEW_BLOCKED_FEATURES)
+        if self.is_manual_preview or not self.durable_features_allowed:
+            raise self._blocked_error(feature)
+        if feature == "durable_memory" and not self.memory_allowed:
+            raise self._blocked_error(feature)
+        if feature == "shareable_profile" and not self.share_profile_allowed:
+            raise self._blocked_error(feature)
+        if feature == "private_history_chat" and not self.private_chat_allowed:
+            raise self._blocked_error(feature)
+
+    def _blocked_error(
+        self,
+        feature: str,
+    ) -> ManualPreviewFeatureGateError:
+        return ManualPreviewFeatureGateError(
+            ManualPreviewFeatureViolation(
+                error_code="manual_preview_feature_blocked"
+                if self.is_manual_preview
+                else "verified_subject_feature_disabled",
+                reason=(
+                    "manual-preview subjects cannot create durable memory, private chat, "
+                    "paid history, VOD ownership, or shareable profiles"
+                    if self.is_manual_preview
+                    else "verified subject authorization does not allow this private feature"
+                ),
+                blocked_feature=feature,
+                subject_id=self.subject_id,
+                verification_level=self.verification_level,
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +300,7 @@ class ReviewedMomentSelection:
     support_labels: tuple[Layer6SupportLabel, ...]
     report_completed: bool = True
     published_findings: bool = True
+    subject_authorization: ReviewedSubjectAuthorization | None = None
     subject_is_manual_preview: bool = False
     subscription_allows_followup: bool = True
 
@@ -173,6 +328,12 @@ class ReviewedMomentSelection:
             raise ValueError("reviewed-moment follow-up requires a completed report")
         if not self.published_findings:
             raise ValueError("reviewed-moment follow-up requires published findings")
+        if self.subject_authorization is not None:
+            self.subject_authorization.assert_private_chat_allowed()
+        if self.subject_is_manual_preview:
+            ReviewedSubjectAuthorization.manual_preview(
+                subject_id=f"{self.user_id}:{self.match_id}"
+            ).assert_private_chat_allowed()
 
     def allowed_evidence_set(self) -> dict[str, object]:
         return {
@@ -201,6 +362,7 @@ class ReviewedMomentFollowupScope:
     evidence_item_ids: tuple[str, ...]
     source_object_ids: tuple[str, ...]
     support_labels: tuple[Layer6SupportLabel, ...]
+    subject_authorization: ReviewedSubjectAuthorization | None = None
     subject_is_manual_preview: bool = False
     subscription_allows_followup: bool = True
 
@@ -228,8 +390,12 @@ class ReviewedMomentFollowupScope:
             self.source_session_state,
             operation="chat_retrieval",
         )
+        if self.subject_authorization is not None:
+            self.subject_authorization.assert_private_chat_allowed()
         if self.subject_is_manual_preview:
-            raise ValueError("manual-preview subjects cannot open private reviewed-history chat")
+            ReviewedSubjectAuthorization.manual_preview(
+                subject_id=f"{self.user_id}:{self.match_id}"
+            ).assert_private_chat_allowed()
         if not self.subscription_allows_followup:
             raise ValueError("controlled follow-up requires an eligible follow-up entitlement")
 
@@ -417,6 +583,7 @@ def build_reviewed_moment_followup_scope(
     evidence_item_ids: tuple[str, ...],
     source_object_ids: tuple[str, ...],
     support_labels: tuple[Layer6SupportLabel, ...],
+    subject_authorization: ReviewedSubjectAuthorization | None = None,
     subject_is_manual_preview: bool = False,
     subscription_allows_followup: bool = True,
 ) -> ReviewedMomentFollowupScope:
@@ -432,6 +599,7 @@ def build_reviewed_moment_followup_scope(
         evidence_item_ids=evidence_item_ids,
         source_object_ids=source_object_ids,
         support_labels=support_labels,
+        subject_authorization=subject_authorization,
         subject_is_manual_preview=subject_is_manual_preview,
         subscription_allows_followup=subscription_allows_followup,
     )
@@ -452,6 +620,7 @@ def resolve_reviewed_moment_followup_scope(
         evidence_item_ids=selection.evidence_item_ids,
         source_object_ids=selection.source_object_ids,
         support_labels=selection.support_labels,
+        subject_authorization=selection.subject_authorization,
         subject_is_manual_preview=selection.subject_is_manual_preview,
         subscription_allows_followup=selection.subscription_allows_followup,
     )

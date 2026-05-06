@@ -8,11 +8,14 @@ from app.chat_contract import (
     LAYER_6_BOUNDARY_CHECK_IDS,
     LAYER_6_RETRIEVAL_ORDER,
     LAYER_6_SUPPORT_LABELS,
+    MANUAL_PREVIEW_BLOCKED_FEATURES,
     ChatRetrievalChunk,
     Layer6ComplianceBoundary,
+    ManualPreviewFeatureGateError,
     ReviewedMomentFollowupAction,
     ReviewedMomentRetrievalPlan,
     ReviewedMomentSelection,
+    ReviewedSubjectAuthorization,
     build_reviewed_moment_followup_scope,
     build_reviewed_moment_retrieval_plan,
     create_reviewed_moment_followup_contract,
@@ -106,6 +109,80 @@ def build_chunk(**overrides: object):
 
 
 class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
+    def test_manual_preview_authorization_flags_stay_false__T_L0_CC_010(self) -> None:
+        manual_preview = ReviewedSubjectAuthorization.manual_preview(subject_id="subject-1")
+
+        self.assertFalse(manual_preview.ownership_verified)
+        self.assertFalse(manual_preview.memory_allowed)
+        self.assertFalse(manual_preview.private_chat_allowed)
+        self.assertFalse(manual_preview.share_profile_allowed)
+        self.assertFalse(manual_preview.durable_features_allowed)
+
+        with self.assertRaises(ManualPreviewFeatureGateError):
+            ReviewedSubjectAuthorization(
+                subject_id="subject-1",
+                verification_level="manual_preview",
+                ownership_verified=True,
+                memory_allowed=False,
+                private_chat_allowed=False,
+                share_profile_allowed=False,
+                durable_features_allowed=False,
+            )
+
+        verified = ReviewedSubjectAuthorization.verified_account(subject_id="subject-1")
+        self.assertTrue(verified.ownership_verified)
+        self.assertTrue(verified.private_chat_allowed)
+
+    def test_manual_preview_subject_cannot_open_private_chat_or_durable_features__T_L2_CC_009(
+        self,
+    ) -> None:
+        manual_preview = ReviewedSubjectAuthorization.manual_preview(subject_id="subject-1")
+
+        with self.assertRaises(ManualPreviewFeatureGateError) as private_chat_error:
+            manual_preview.assert_private_chat_allowed()
+        self.assertEqual(
+            "private_history_chat",
+            private_chat_error.exception.violation.blocked_feature,
+        )
+        self.assertEqual(
+            "blocked",
+            private_chat_error.exception.violation.as_quality_check_row(check_id="T-L0-CC-022")[
+                "status"
+            ],
+        )
+
+        for feature in MANUAL_PREVIEW_BLOCKED_FEATURES:
+            with self.assertRaises(ManualPreviewFeatureGateError):
+                manual_preview.assert_durable_feature_allowed(feature)
+
+    def test_manual_preview_scope_resolver_blocks_private_reviewed_history_chat__T_L4_IT_900(
+        self,
+    ) -> None:
+        with self.assertRaises(ManualPreviewFeatureGateError):
+            resolve_reviewed_moment_followup_scope(
+                build_selection(
+                    subject_authorization=ReviewedSubjectAuthorization.manual_preview(
+                        subject_id="subject-1"
+                    )
+                )
+            )
+
+        with self.assertRaises(ManualPreviewFeatureGateError):
+            build_scope(
+                subject_authorization=ReviewedSubjectAuthorization.manual_preview(
+                    subject_id="subject-1"
+                )
+            )
+
+        verified_scope = resolve_reviewed_moment_followup_scope(
+            build_selection(
+                subject_authorization=ReviewedSubjectAuthorization.verified_account(
+                    subject_id="subject-1"
+                )
+            )
+        )
+        self.assertEqual("moment-1", verified_scope.reviewed_moment_id)
+
     def test_ask_about_this_moment_action_requires_selected_reviewed_evidence__T_L6_UT_066(
         self,
     ) -> None:
