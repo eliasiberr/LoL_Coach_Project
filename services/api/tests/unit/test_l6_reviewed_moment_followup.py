@@ -9,18 +9,22 @@ from app.chat_contract import (
     LAYER_6_RETRIEVAL_ORDER,
     LAYER_6_SUPPORT_LABELS,
     MANUAL_PREVIEW_BLOCKED_FEATURES,
+    ChatAnswerCitation,
     ChatRetrievalChunk,
+    CitedStructuredChatAnswer,
     Layer6ComplianceBoundary,
     ManualPreviewFeatureGateError,
     ReviewedMomentFollowupAction,
     ReviewedMomentRetrievalPlan,
     ReviewedMomentSelection,
     ReviewedSubjectAuthorization,
+    StructuredChatAnswerClaim,
     build_reviewed_moment_followup_scope,
     build_reviewed_moment_retrieval_plan,
     create_reviewed_moment_followup_contract,
     resolve_reviewed_moment_followup_scope,
     retrieve_reviewed_moment_chunks,
+    verify_cited_chat_answer_for_storage,
 )
 from app.source_lifecycle import (
     SourceLifecycleError,
@@ -106,6 +110,48 @@ def build_chunk(**overrides: object):
     }
     values.update(overrides)
     return ChatRetrievalChunk(**values)
+
+
+def build_retrieval_result(*chunks: ChatRetrievalChunk):
+    plan = build_reviewed_moment_retrieval_plan(
+        scope=build_scope(support_labels=("timeline_supported", "limited_data", "knowledge_based")),
+        source_lifecycle_registry=build_registry(),
+    )
+    return retrieve_reviewed_moment_chunks(
+        plan=plan,
+        candidate_chunks=chunks or (build_chunk(),),
+    )
+
+
+def build_structured_answer(**overrides: object):
+    citation = ChatAnswerCitation.from_chunk(build_chunk())
+    values: dict[str, Any] = {
+        "answer_id": "answer-1",
+        "scope": build_scope(),
+        "direct_answer": "You died before third dragon because your reset was late.",
+        "claims": (
+            StructuredChatAnswerClaim(
+                claim_id="claim-known",
+                text="The reviewed moment is the death before third dragon.",
+                knowledge_state="known",
+                citations=(citation,),
+            ),
+            StructuredChatAnswerClaim(
+                claim_id="claim-inferred",
+                text="The safer alternative was to recall before the objective setup.",
+                knowledge_state="inferred",
+                citations=(citation,),
+                limits=("Timeline supports the timing, but not your camera attention.",),
+            ),
+        ),
+        "known_facts": ("Death occurred before the objective setup.",),
+        "inferred_interpretations": (
+            "The reset timing likely reduced your team's dragon setup window.",
+        ),
+        "unknown_limits": ("Camera awareness and comms are unknown from timeline evidence.",),
+    }
+    values.update(overrides)
+    return CitedStructuredChatAnswer(**values)
 
 
 class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
@@ -407,6 +453,174 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
                 candidate_chunks=(build_chunk(),),
                 latency_budget_ms=0,
             )
+
+    def test_citation_verifier_blocks_uncited_assistant_storage__T_L6_UT_068(self) -> None:
+        verified_result = build_retrieval_result(build_chunk())
+        verified_answer = build_structured_answer()
+
+        decision = verify_cited_chat_answer_for_storage(
+            answer=verified_answer,
+            retrieval_result=verified_result,
+        )
+
+        self.assertTrue(decision.storage_allowed)
+        self.assertTrue(decision.verified_before_storage)
+        self.assertEqual((), decision.quality_checks)
+
+        stale_citation = ChatAnswerCitation(
+            chunk_id="missing-chunk",
+            evidence_item_id="evidence-1",
+            finding_id="finding-1",
+            support_label="timeline_supported",
+        )
+        stale_answer = build_structured_answer(
+            claims=(
+                StructuredChatAnswerClaim(
+                    claim_id="claim-stale",
+                    text="This claim cites evidence that was not retrieved in scope.",
+                    knowledge_state="known",
+                    citations=(stale_citation,),
+                ),
+            )
+        )
+
+        blocked = verify_cited_chat_answer_for_storage(
+            answer=stale_answer,
+            retrieval_result=verified_result,
+        )
+
+        self.assertFalse(blocked.storage_allowed)
+        self.assertFalse(blocked.verified_before_storage)
+        self.assertEqual(
+            ("T-L6-UT-068",), tuple(check["check_id"] for check in blocked.quality_checks)
+        )
+        with self.assertRaises(ValueError):
+            blocked.assert_storage_allowed()
+
+    def test_cited_answer_schema_requires_retrieved_canonical_citations__T_L6_CT_007(
+        self,
+    ) -> None:
+        chunk = build_chunk(
+            chunk_id="chunk-limited",
+            evidence_item_id="evidence-1",
+            finding_id="finding-1",
+            support_label="limited_data",
+        )
+        citation = ChatAnswerCitation.from_chunk(chunk)
+
+        self.assertEqual("chunk-limited", citation.chunk_id)
+        self.assertEqual("evidence-1", citation.evidence_item_id)
+        self.assertEqual("finding-1", citation.finding_id)
+        self.assertEqual("limited_data", citation.support_label)
+
+        legacy_label: Any = "confirmed_from_vod"
+        with self.assertRaises(ValueError):
+            ChatAnswerCitation(
+                chunk_id="chunk-legacy",
+                evidence_item_id="evidence-1",
+                finding_id="finding-1",
+                support_label=legacy_label,
+            )
+
+        no_reviewed_evidence = build_retrieval_result(
+            build_chunk(
+                chunk_id="chunk-knowledge",
+                retrieval_stage="generic_knowledge_labeled_context",
+                support_label="knowledge_based",
+            )
+        )
+        decision = verify_cited_chat_answer_for_storage(
+            answer=build_structured_answer(
+                claims=(
+                    StructuredChatAnswerClaim(
+                        claim_id="claim-knowledge",
+                        text="Generic knowledge cannot be the only cited basis.",
+                        knowledge_state="known",
+                        citations=(
+                            ChatAnswerCitation.from_chunk(no_reviewed_evidence.retrieved_chunks[0]),
+                        ),
+                    ),
+                )
+            ),
+            retrieval_result=no_reviewed_evidence,
+        )
+
+        self.assertFalse(decision.storage_allowed)
+        self.assertEqual("T-L6-CT-007", decision.quality_checks[0]["check_id"])
+
+    def test_structured_answer_schema_requires_per_claim_citations__T_L6_CT_008(self) -> None:
+        answer = build_structured_answer()
+
+        self.assertEqual(2, answer.cited_claim_count)
+        self.assertEqual(("evidence-1",), answer.cited_evidence_item_ids)
+        for claim in answer.claims:
+            self.assertTrue(claim.citations)
+
+        with self.assertRaises(ValueError):
+            StructuredChatAnswerClaim(
+                claim_id="claim-uncited",
+                text="This claim has no citation.",
+                knowledge_state="known",
+                citations=(),
+            )
+
+        with self.assertRaises(ValueError):
+            CitedStructuredChatAnswer(
+                answer_id="answer-empty",
+                scope=build_scope(),
+                direct_answer=" ",
+                claims=answer.claims,
+                known_facts=answer.known_facts,
+                inferred_interpretations=answer.inferred_interpretations,
+                unknown_limits=answer.unknown_limits,
+            )
+
+    def test_known_vs_inferred_limits_are_explicit__T_L6_UT_069(self) -> None:
+        citation = ChatAnswerCitation.from_chunk(build_chunk())
+
+        known_claim = StructuredChatAnswerClaim(
+            claim_id="claim-known",
+            text="Dragon spawned after the reviewed death.",
+            knowledge_state="known",
+            citations=(citation,),
+        )
+        inferred_claim = StructuredChatAnswerClaim(
+            claim_id="claim-inferred",
+            text="The recall was probably too late for clean setup.",
+            knowledge_state="inferred",
+            citations=(citation,),
+            limits=("Timeline supports timing, not player intent.",),
+        )
+        unknown_claim = StructuredChatAnswerClaim(
+            claim_id="claim-unknown",
+            text="Camera awareness cannot be judged from timeline evidence.",
+            knowledge_state="unknown",
+            citations=(citation,),
+            limits=("No player-POV VOD was available.",),
+        )
+        answer = build_structured_answer(
+            claims=(known_claim, inferred_claim, unknown_claim),
+            known_facts=("Dragon spawned after the death.",),
+            inferred_interpretations=("The reset was likely mistimed.",),
+            unknown_limits=("Camera awareness and intent are unknown.",),
+        )
+
+        self.assertEqual(
+            ("known", "inferred", "unknown"),
+            tuple(claim.knowledge_state for claim in answer.claims),
+        )
+        self.assertEqual(("Camera awareness and intent are unknown.",), answer.unknown_limits)
+
+        with self.assertRaises(ValueError):
+            StructuredChatAnswerClaim(
+                claim_id="claim-inferred-without-limit",
+                text="This inferred claim is missing its limits.",
+                knowledge_state="inferred",
+                citations=(citation,),
+            )
+
+        with self.assertRaises(ValueError):
+            build_structured_answer(unknown_limits=())
 
     def test_scope_resolver_blocks_unresolved_or_not_ready_selection__T_L6_UX_027(
         self,

@@ -26,6 +26,7 @@ Layer6SupportLabel = Literal[
     "knowledge_based",
     "limited_data",
 ]
+Layer6KnowledgeState = Literal["known", "inferred", "unknown"]
 SubjectVerificationLevel = Literal["manual_preview", "rso_verified", "approved_verified"]
 ManualPreviewBlockedFeature = Literal[
     "durable_memory",
@@ -50,6 +51,7 @@ LAYER_6_SUPPORT_LABELS: frozenset[str] = frozenset(
         "limited_data",
     }
 )
+LAYER_6_KNOWLEDGE_STATES: frozenset[str] = frozenset({"known", "inferred", "unknown"})
 LAYER_6_BOUNDARY_CHECK_IDS: frozenset[str] = frozenset(
     {
         "T-L6-CC-014",
@@ -526,6 +528,99 @@ class ReviewedMomentRetrievalResult:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatAnswerCitation:
+    chunk_id: str
+    evidence_item_id: str
+    finding_id: str
+    support_label: Layer6SupportLabel
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("chunk_id", self.chunk_id),
+            ("evidence_item_id", self.evidence_item_id),
+            ("finding_id", self.finding_id),
+        ):
+            _require_non_empty(field_name, value)
+        _require_allowed("support_label", self.support_label, LAYER_6_SUPPORT_LABELS)
+
+    @classmethod
+    def from_chunk(cls, chunk: ChatRetrievalChunk) -> ChatAnswerCitation:
+        return cls(
+            chunk_id=chunk.chunk_id,
+            evidence_item_id=chunk.evidence_item_id,
+            finding_id=chunk.finding_id,
+            support_label=chunk.support_label,
+        )
+
+    @property
+    def retrieval_key(self) -> tuple[str, str, str, str]:
+        return (self.chunk_id, self.evidence_item_id, self.finding_id, self.support_label)
+
+
+@dataclass(frozen=True, slots=True)
+class StructuredChatAnswerClaim:
+    claim_id: str
+    text: str
+    knowledge_state: Layer6KnowledgeState
+    citations: tuple[ChatAnswerCitation, ...]
+    limits: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_non_empty("claim_id", self.claim_id)
+        _require_non_empty("text", self.text)
+        _require_allowed("knowledge_state", self.knowledge_state, LAYER_6_KNOWLEDGE_STATES)
+        _require_non_empty_tuple("citations", self.citations)
+        if self.limits:
+            _require_non_empty_tuple("limits", self.limits)
+        if self.knowledge_state in {"inferred", "unknown"} and not self.limits:
+            raise ValueError("inferred and unknown chat claims must state known-vs-inferred limits")
+
+
+@dataclass(frozen=True, slots=True)
+class CitedStructuredChatAnswer:
+    answer_id: str
+    scope: ReviewedMomentFollowupScope
+    direct_answer: str
+    claims: tuple[StructuredChatAnswerClaim, ...]
+    known_facts: tuple[str, ...]
+    inferred_interpretations: tuple[str, ...]
+    unknown_limits: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _require_non_empty("answer_id", self.answer_id)
+        _require_non_empty("direct_answer", self.direct_answer)
+        _require_non_empty_tuple("claims", self.claims)
+        _require_non_empty_tuple("known_facts", self.known_facts)
+        _require_non_empty_tuple("inferred_interpretations", self.inferred_interpretations)
+        _require_non_empty_tuple("unknown_limits", self.unknown_limits)
+
+    @property
+    def cited_claim_count(self) -> int:
+        return len(self.claims)
+
+    @property
+    def cited_evidence_item_ids(self) -> tuple[str, ...]:
+        evidence_ids: list[str] = []
+        for claim in self.claims:
+            for citation in claim.citations:
+                if citation.evidence_item_id not in evidence_ids:
+                    evidence_ids.append(citation.evidence_item_id)
+        return tuple(evidence_ids)
+
+
+@dataclass(frozen=True, slots=True)
+class ChatAnswerStorageDecision:
+    answer_id: str
+    storage_allowed: bool
+    verified_before_storage: bool
+    quality_checks: tuple[dict[str, str | None], ...]
+
+    def assert_storage_allowed(self) -> None:
+        if not self.storage_allowed:
+            raise ValueError("assistant message cannot be stored without verified citations")
+
+
+@dataclass(frozen=True, slots=True)
 class Layer6ComplianceBoundary:
     check_ids: frozenset[str] = LAYER_6_BOUNDARY_CHECK_IDS
     post_game_only: bool = True
@@ -723,6 +818,52 @@ def retrieve_reviewed_moment_chunks(
         quality_checks=tuple(quality_checks),
         filters_applied_before_ranking=True,
         latency_budget_ms=latency_budget_ms,
+    )
+
+
+def verify_cited_chat_answer_for_storage(
+    *,
+    answer: CitedStructuredChatAnswer,
+    retrieval_result: ReviewedMomentRetrievalResult,
+) -> ChatAnswerStorageDecision:
+    verified_citation_keys = {
+        ChatAnswerCitation.from_chunk(chunk).retrieval_key
+        for chunk in retrieval_result.retrieved_chunks
+    }
+    quality_checks: list[dict[str, str | None]] = []
+
+    for claim in answer.claims:
+        for citation in claim.citations:
+            if citation.retrieval_key not in verified_citation_keys:
+                quality_checks.append(
+                    {
+                        "check_id": "T-L6-UT-068",
+                        "status": "blocked",
+                        "error_code": "unverified_chat_citation",
+                        "reason": "assistant chat claims must cite retrieved reviewed evidence",
+                        "claim_id": claim.claim_id,
+                        "chunk_id": citation.chunk_id,
+                        "evidence_item_id": citation.evidence_item_id,
+                        "finding_id": citation.finding_id,
+                    }
+                )
+
+    if not retrieval_result.cites_reviewed_evidence:
+        quality_checks.append(
+            {
+                "check_id": "T-L6-CT-007",
+                "status": "blocked",
+                "error_code": "missing_reviewed_evidence_citation",
+                "reason": "cited chat answers must include reviewed evidence citations",
+                "answer_id": answer.answer_id,
+            }
+        )
+
+    return ChatAnswerStorageDecision(
+        answer_id=answer.answer_id,
+        storage_allowed=not quality_checks,
+        verified_before_storage=not quality_checks,
+        quality_checks=tuple(quality_checks),
     )
 
 
