@@ -8,11 +8,16 @@ from app.native_capture import (
     LAYER_8_READINESS_MANIFEST_VERSION,
     ActiveCaptureStatusSurface,
     DevicePairingTokenPolicy,
+    DeviceRegistrationPolicy,
+    Layer8CoreBoundaryReview,
     Layer8NativeCaptureError,
     Layer8ReadinessCriterion,
     LiveClientDataRecord,
+    LocalEventLogBatch,
     LocalLogPrivacyPolicy,
+    LocalLogReportEnrichment,
     MatchLinkSignal,
+    NativeCaptureLayerPolicy,
     NativeUploadPolicy,
     NativeUploadToken,
     assert_l8_post_game_operation,
@@ -23,8 +28,13 @@ from app.native_capture import (
     score_match_link,
     validate_active_capture_status_surface,
     validate_device_pairing_token_policy,
+    validate_device_registration_policy,
+    validate_layer_8_core_boundary_review,
     validate_layer_8_readiness_manifest,
+    validate_local_event_log_batch,
     validate_local_log_privacy_policy,
+    validate_local_log_report_enrichment,
+    validate_native_capture_layer_policy,
     validate_native_upload_token,
 )
 from app.tenant import TenantScope
@@ -343,6 +353,189 @@ class TestLayer8NativeCaptureEntryGate(unittest.TestCase):
         self.assertGreaterEqual(strong.confidence, 0.75)
         self.assertFalse(weak.matched)
         self.assertLess(weak.confidence, 0.75)
+
+    def test_native_capture_stays_optional_and_entry_justified__T_L8_UX_002(
+        self,
+    ) -> None:
+        allowed = NativeCaptureLayerPolicy(
+            web_replay_flow_supported_without_native=True,
+            entry_criteria_ready=True,
+            local_capture_justified=True,
+        )
+        forbidden = NativeCaptureLayerPolicy(
+            web_replay_flow_supported_without_native=False,
+            entry_criteria_ready=False,
+            local_capture_justified=False,
+            enables_later_layer_capabilities=True,
+        )
+
+        self.assertEqual((), validate_native_capture_layer_policy(allowed))
+        error_codes = {
+            error.error_code for error in validate_native_capture_layer_policy(forbidden)
+        }
+        self.assertIn("native_capture_required_for_web_replay_flow", error_codes)
+        self.assertIn("native_capture_not_justified_by_entry_criteria", error_codes)
+        self.assertIn("later_layer_capability_enabled_at_l8", error_codes)
+
+    def test_device_registration_requires_web_login_and_scoped_tokens__T_L8_PERF_006(
+        self,
+    ) -> None:
+        policy = DeviceRegistrationPolicy(
+            web_login_verified=True,
+            device_id="device-1",
+            pairing_policy=DevicePairingTokenPolicy(
+                device_id="device-1",
+                scopes=("device_pairing",),
+                revocable=True,
+                rotated_at_login=True,
+                ttl_seconds=3600,
+                signed_update_required=True,
+            ),
+            upload_token=NativeUploadToken(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                device_id="device-1",
+                ttl_seconds=300,
+                scopes=("local_log_upload",),
+            ),
+        )
+        self.assertEqual((), validate_device_registration_policy(policy))
+
+        invalid = DeviceRegistrationPolicy(
+            web_login_verified=False,
+            device_id="device-1",
+            pairing_policy=DevicePairingTokenPolicy(
+                device_id="other-device",
+                scopes=("device_pairing",),
+                revocable=True,
+                rotated_at_login=True,
+                ttl_seconds=3600,
+                signed_update_required=True,
+            ),
+            upload_token=NativeUploadToken(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                device_id="other-device",
+                ttl_seconds=300,
+                scopes=("local_log_upload",),
+            ),
+        )
+        error_codes = {error.error_code for error in validate_device_registration_policy(invalid)}
+        self.assertIn("device_registration_requires_web_login", error_codes)
+        self.assertIn("device_pairing_token_device_mismatch", error_codes)
+        self.assertIn("upload_token_device_mismatch", error_codes)
+
+    def test_local_event_log_and_enrichment_contract__T_L8_UT_016_to_018(
+        self,
+    ) -> None:
+        allowed_batch = LocalEventLogBatch(
+            source_session_state="capturing_in_game",
+            game_detected=True,
+            live_client_polling_enabled=True,
+            client_session_id="client-session-1",
+            batch_index=1,
+            checksum_sha256="a" * 64,
+            event_fields=(
+                "game_clock",
+                "active_player_stats",
+                "items",
+                "abilities",
+                "scores",
+                "events",
+            ),
+        )
+        self.assertEqual((), validate_local_event_log_batch(allowed_batch))
+
+        invalid_batch = LocalEventLogBatch(
+            source_session_state="published",
+            game_detected=False,
+            live_client_polling_enabled=False,
+            client_session_id="",
+            batch_index=1,
+            checksum_sha256="a" * 64,
+            event_fields=("game_clock", "chat_logs"),
+            includes_tactical_prompt=True,
+            contains_secret=True,
+        )
+        error_codes = {error.error_code for error in validate_local_event_log_batch(invalid_batch)}
+        self.assertIn("local_game_detection_missing", error_codes)
+        self.assertIn("live_client_polling_contract_missing", error_codes)
+        self.assertIn("local_event_log_field_not_allowed", error_codes)
+        self.assertIn("local_event_log_contains_live_prompt", error_codes)
+        self.assertIn("native_local_event_secret_exposure", error_codes)
+
+        enrichment = LocalLogReportEnrichment(
+            source_session_state="published",
+            support_label="local_log_supported",
+            uses_evidence_spine=True,
+            enqueue_report_revision=True,
+        )
+        self.assertEqual((), validate_local_log_report_enrichment(enrichment))
+
+        invalid_enrichment = LocalLogReportEnrichment(
+            source_session_state="capturing_in_game",
+            support_label="timeline_supported",
+            uses_evidence_spine=False,
+            enqueue_report_revision=False,
+            mutates_published_report=True,
+        )
+        error_codes = {
+            error.error_code for error in validate_local_log_report_enrichment(invalid_enrichment)
+        }
+        self.assertIn("not_yet_post_game", error_codes)
+        self.assertIn("local_log_enrichment_support_label_invalid", error_codes)
+        self.assertIn("local_log_enrichment_missing_evidence_spine", error_codes)
+        self.assertIn("local_log_enrichment_revision_policy_invalid", error_codes)
+
+    def test_l8_core_boundaries_emit_quality_rows__T_L8_CC_018_to_027(
+        self,
+    ) -> None:
+        passing = Layer8CoreBoundaryReview(
+            post_game_only=True,
+            secrets_server_side_only=True,
+            tenant_scoped=True,
+            deletion_aware=True,
+            manual_preview_durable_features_blocked=True,
+            active_match_service_lockout=True,
+            evidence_spine_required=True,
+            canonical_support_labels_only=True,
+            quality_gates_block_publication=True,
+            replay_world_vod_not_player_pov=True,
+        )
+        self.assertEqual((), validate_layer_8_core_boundary_review(passing))
+
+        failing = Layer8CoreBoundaryReview(
+            post_game_only=False,
+            secrets_server_side_only=False,
+            tenant_scoped=False,
+            deletion_aware=False,
+            manual_preview_durable_features_blocked=False,
+            active_match_service_lockout=False,
+            evidence_spine_required=False,
+            canonical_support_labels_only=False,
+            quality_gates_block_publication=False,
+            replay_world_vod_not_player_pov=False,
+        )
+        errors = validate_layer_8_core_boundary_review(failing)
+        self.assertEqual(10, len(errors))
+        self.assertEqual(
+            {
+                "T-L8-CC-018",
+                "T-L8-CC-019",
+                "T-L8-CC-020",
+                "T-L8-CC-021",
+                "T-L8-CC-022",
+                "T-L8-CC-023",
+                "T-L8-CC-024",
+                "T-L8-CC-025",
+                "T-L8-CC-026",
+                "T-L8-CC-027",
+            },
+            {error.check_id for error in errors},
+        )
+        self.assertTrue(
+            all(error.as_quality_check_row()["status"] == "blocked" for error in errors)
+        )
 
     def test_l8_vertical_contract_covers_entry_criteria_without_live_coaching__T_L8_E2E_001(
         self,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from hashlib import sha256
+from hmac import compare_digest
 from typing import Final, Literal
 
 from app.active_match_lockout import (
@@ -75,6 +76,32 @@ LAYER_8_ENTRY_CRITERIA_IDS: Final[tuple[str, ...]] = (
     "FR-§16-L8-024",
     "FR-§16-L8-025",
 )
+ALLOWED_LOCAL_EVENT_LOG_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "game_clock",
+        "active_player_stats",
+        "items",
+        "abilities",
+        "scores",
+        "events",
+    }
+)
+LAYER_8_CORE_BOUNDARY_CHECKS: Final[tuple[tuple[str, str, str], ...]] = (
+    ("post_game_only", "T-L8-CC-018", "Riot post-game-only boundary"),
+    ("secrets_server_side_only", "T-L8-CC-019", "Riot/server secrets stay server-side"),
+    ("tenant_scoped", "T-L8-CC-020", "tenant isolation"),
+    ("deletion_aware", "T-L8-CC-021", "source deletion awareness"),
+    (
+        "manual_preview_durable_features_blocked",
+        "T-L8-CC-022",
+        "manual-preview durable feature block",
+    ),
+    ("active_match_service_lockout", "T-L8-CC-023", "active-match service lockout"),
+    ("evidence_spine_required", "T-L8-CC-024", "evidence spine requirement"),
+    ("canonical_support_labels_only", "T-L8-CC-025", "canonical support labels"),
+    ("quality_gates_block_publication", "T-L8-CC-026", "blocking publication gates"),
+    ("replay_world_vod_not_player_pov", "T-L8-CC-027", "replay-world VOD boundary"),
+)
 
 LocalCaptureStateValue = Literal[
     "DISCONNECTED",
@@ -87,16 +114,27 @@ LocalCaptureStateValue = Literal[
 ]
 LocalUploadState = Literal["queued_locally", "accepted_post_game", "duplicate", "late_matched"]
 LocalStorageState = Literal["healthy", "low_space", "blocked", "unknown"]
+LocalLogSupportLabel = Literal["local_log_supported"]
 NativeCaptureBlockedResource = Literal[
     "layer_8_readiness",
+    "native_capture_boundary",
     "native_capture_ui",
     "local_log_upload",
     "local_log_storage",
+    "local_event_log",
+    "report_enrichment",
     "upload_token",
     "device_pairing_token",
+    "device_registration",
     "match_linking",
     "source_session",
     "secrets",
+    "tenant_scope",
+    "source_deletion",
+    "manual_preview_subject",
+    "evidence_spine",
+    "quality_gate",
+    "replay_world_vod",
 ]
 
 
@@ -258,6 +296,58 @@ class MatchLinkDecision:
     confidence: float
     matched: bool
     reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NativeCaptureLayerPolicy:
+    web_replay_flow_supported_without_native: bool
+    entry_criteria_ready: bool
+    local_capture_justified: bool
+    enables_later_layer_capabilities: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceRegistrationPolicy:
+    web_login_verified: bool
+    device_id: str
+    pairing_policy: DevicePairingTokenPolicy
+    upload_token: NativeUploadToken
+
+
+@dataclass(frozen=True, slots=True)
+class LocalEventLogBatch:
+    source_session_state: str
+    game_detected: bool
+    live_client_polling_enabled: bool
+    client_session_id: str
+    batch_index: int
+    checksum_sha256: str
+    event_fields: tuple[str, ...]
+    includes_tactical_prompt: bool = False
+    contains_secret: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class LocalLogReportEnrichment:
+    source_session_state: str
+    support_label: LocalLogSupportLabel | str
+    uses_evidence_spine: bool
+    enqueue_report_revision: bool
+    mutates_published_report: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Layer8CoreBoundaryReview:
+    post_game_only: bool
+    secrets_server_side_only: bool
+    tenant_scoped: bool
+    deletion_aware: bool
+    manual_preview_durable_features_blocked: bool
+    active_match_service_lockout: bool
+    evidence_spine_required: bool
+    canonical_support_labels_only: bool
+    quality_gates_block_publication: bool
+    replay_world_vod_not_player_pov: bool
 
 
 def build_layer_8_readiness_manifest(
@@ -602,3 +692,217 @@ def score_match_link(signals: MatchLinkSignal) -> MatchLinkDecision:
         matched=confidence >= MIN_MATCH_LINK_CONFIDENCE,
         reasons=reasons,
     )
+
+
+def validate_native_capture_layer_policy(
+    policy: NativeCaptureLayerPolicy,
+) -> tuple[Layer8GateViolation, ...]:
+    errors: list[Layer8GateViolation] = []
+    if not policy.web_replay_flow_supported_without_native:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-UX-002",
+                error_code="native_capture_required_for_web_replay_flow",
+                reason="Layer 8 native capture must stay optional for the web replay flow.",
+                blocked_resource="native_capture_boundary",
+            )
+        )
+    if not policy.entry_criteria_ready or not policy.local_capture_justified:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-PERF-005",
+                error_code="native_capture_not_justified_by_entry_criteria",
+                reason="Native capture can ship only after the Layer 8 entry criteria pass.",
+                blocked_resource="layer_8_readiness",
+            )
+        )
+    if policy.enables_later_layer_capabilities:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-E2E-001",
+                error_code="later_layer_capability_enabled_at_l8",
+                reason="Layer 8 must not activate Layer 9+ production capabilities.",
+                blocked_resource="native_capture_boundary",
+            )
+        )
+    return tuple(errors)
+
+
+def validate_device_registration_policy(
+    policy: DeviceRegistrationPolicy,
+) -> tuple[Layer8GateViolation, ...]:
+    errors: list[Layer8GateViolation] = []
+    if not policy.web_login_verified or not policy.device_id.strip():
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-PERF-006",
+                error_code="device_registration_requires_web_login",
+                reason="Native capture device registration requires web login and a device id.",
+                blocked_resource="device_registration",
+            )
+        )
+    errors.extend(validate_device_pairing_token_policy(policy.pairing_policy))
+    errors.extend(validate_native_upload_token(policy.upload_token))
+    if not compare_digest(policy.pairing_policy.device_id, policy.device_id):
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-PERF-006",
+                error_code="device_pairing_token_device_mismatch",
+                reason="Device pairing token must be scoped to the registered device.",
+                blocked_resource="device_pairing_token",
+            )
+        )
+    if not compare_digest(policy.upload_token.device_id, policy.device_id):
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-CC-012",
+                error_code="upload_token_device_mismatch",
+                reason="Native upload token must be scoped to the registered device.",
+                blocked_resource="upload_token",
+            )
+        )
+    return tuple(errors)
+
+
+def validate_local_event_log_batch(
+    batch: LocalEventLogBatch,
+) -> tuple[Layer8GateViolation, ...]:
+    errors: list[Layer8GateViolation] = []
+    if not batch.game_detected or not batch.client_session_id.strip():
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-UT-016",
+                error_code="local_game_detection_missing",
+                reason="Local logs require game detection and a client session id.",
+                blocked_resource="local_event_log",
+            )
+        )
+    if not batch.live_client_polling_enabled:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-CC-014",
+                error_code="live_client_polling_contract_missing",
+                reason="Layer 8 local event logs must declare Live Client Data polling.",
+                blocked_resource="local_event_log",
+            )
+        )
+    unknown_fields = tuple(
+        field for field in batch.event_fields if field not in ALLOWED_LOCAL_EVENT_LOG_FIELDS
+    )
+    if unknown_fields:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-UT-017",
+                error_code="local_event_log_field_not_allowed",
+                reason=(
+                    f"Local event log includes fields outside the Layer 8 format: {unknown_fields}."
+                ),
+                blocked_resource="local_event_log",
+            )
+        )
+    if batch.includes_tactical_prompt:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-UT-018",
+                error_code="local_event_log_contains_live_prompt",
+                reason="Local event logs cannot contain live tactical prompts or advice.",
+                blocked_resource="local_event_log",
+            )
+        )
+    if batch.contains_secret:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-CC-016",
+                error_code="native_local_event_secret_exposure",
+                reason="Local event logs and native bundles must not contain server secrets.",
+                blocked_resource="secrets",
+            )
+        )
+    try:
+        assert_post_game_source_session(batch.source_session_state, operation="local_event_upload")
+    except ActiveMatchLockoutError:
+        return tuple(errors)
+    return tuple(errors)
+
+
+def validate_local_log_report_enrichment(
+    enrichment: LocalLogReportEnrichment,
+) -> tuple[Layer8GateViolation, ...]:
+    errors: list[Layer8GateViolation] = []
+    try:
+        assert_post_game_source_session(
+            enrichment.source_session_state,
+            operation="local_log_report_enrichment",
+        )
+    except ActiveMatchLockoutError as exc:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-IT-007",
+                error_code=exc.violation.error_code,
+                reason=exc.violation.reason,
+                blocked_resource="report_enrichment",
+            )
+        )
+    if enrichment.support_label != "local_log_supported":
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-UT-018",
+                error_code="local_log_enrichment_support_label_invalid",
+                reason="Local-log enrichment must use local_log_supported evidence.",
+                blocked_resource="report_enrichment",
+            )
+        )
+    if not enrichment.uses_evidence_spine:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-UT-018",
+                error_code="local_log_enrichment_missing_evidence_spine",
+                reason="Local-log report enrichment must write through the evidence spine.",
+                blocked_resource="evidence_spine",
+            )
+        )
+    if enrichment.mutates_published_report or not enrichment.enqueue_report_revision:
+        errors.append(
+            Layer8GateViolation(
+                check_id="T-L8-IT-006",
+                error_code="local_log_enrichment_revision_policy_invalid",
+                reason="Local-log enrichment must enqueue a revision instead of mutating reports.",
+                blocked_resource="report_enrichment",
+            )
+        )
+    return tuple(errors)
+
+
+def validate_layer_8_core_boundary_review(
+    review: Layer8CoreBoundaryReview,
+) -> tuple[Layer8GateViolation, ...]:
+    errors: list[Layer8GateViolation] = []
+    for field_name, check_id, label in LAYER_8_CORE_BOUNDARY_CHECKS:
+        if not getattr(review, field_name):
+            errors.append(
+                Layer8GateViolation(
+                    check_id=check_id,
+                    error_code=f"{field_name}_missing",
+                    reason=f"Layer 8 boundary review failed: {label}.",
+                    blocked_resource=_blocked_resource_for_core_boundary(field_name),
+                )
+            )
+    return tuple(errors)
+
+
+def _blocked_resource_for_core_boundary(field_name: str) -> NativeCaptureBlockedResource:
+    if field_name == "secrets_server_side_only":
+        return "secrets"
+    if field_name == "tenant_scoped":
+        return "tenant_scope"
+    if field_name == "deletion_aware":
+        return "source_deletion"
+    if field_name == "manual_preview_durable_features_blocked":
+        return "manual_preview_subject"
+    if field_name == "evidence_spine_required":
+        return "evidence_spine"
+    if field_name == "quality_gates_block_publication":
+        return "quality_gate"
+    if field_name == "replay_world_vod_not_player_pov":
+        return "replay_world_vod"
+    return "source_session"
