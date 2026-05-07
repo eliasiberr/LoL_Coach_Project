@@ -52,6 +52,7 @@ markers = [
   "layer_8: Layer 8 native capture entry gates",
   "layer_9: Layer 9 full VOD review gates",
   "layer_10: Layer 10 full Ask-the-Coach chat gates",
+  "layer_11: Layer 11 auto-capture and full replay automation gates",
   "layer_isolation: migration boundary tests for layer-owned schema surfaces",
   "migration_boundary: tests that block future-layer production surface leakage",
   "real_render: tests requiring a real replay render host",
