@@ -1,0 +1,41 @@
+schema_version: l8.readiness.v1
+generated_by: T-L8-PERF-900
+ready_for_layer_8: true
+blocking_criteria: []
+criteria:
+  - criterion_id: FR-§16-L8-017
+    test_id: T-L8-IT-008
+    passed: true
+    evidence: services/api/tests and apps/web/tests cover match import surfaces
+  - criterion_id: FR-§16-L8-018
+    test_id: T-L8-UT-022
+    passed: true
+    evidence: services/api/tests and apps/web/tests cover evidence-backed Coach Cards
+  - criterion_id: FR-§16-L8-019
+    test_id: T-L8-UX-003
+    passed: true
+    evidence: Layer 3A/3B selected-window replay contracts exist for reviewed-moment VOD
+  - criterion_id: FR-§16-L8-020
+    test_id: T-L8-UX-004
+    passed: true
+    evidence: Elias scope override on 2026-05-07 promoted PF7-PF11 into current MVP work
+  - criterion_id: FR-§16-L8-021
+    test_id: T-L8-UT-023
+    passed: true
+    evidence: Layer 4 current habit and mistake-memory tests pass
+  - criterion_id: FR-§16-L8-022
+    test_id: T-L8-PERF-007
+    passed: true
+    evidence: local_log_supported evidence contracts and weighting exist
+  - criterion_id: FR-§16-L8-023
+    test_id: T-L8-IT-009
+    passed: true
+    evidence: services/api/src/app/native_capture.py defines and tests post-game state gates
+  - criterion_id: FR-§16-L8-024
+    test_id: T-L8-UT-024
+    passed: true
+    evidence: active-match lockout rejects coaching and retrieval for active sessions
+  - criterion_id: FR-§16-L8-025
+    test_id: T-L8-CC-017
+    passed: true
+    evidence: active capture UI contract allows only operational status and privacy controls
