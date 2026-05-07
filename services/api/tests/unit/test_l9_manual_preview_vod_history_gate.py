@@ -7,10 +7,14 @@ from app.chat_contract import (
     ReviewedSubjectAuthorization,
 )
 from app.full_vod_review import (
+    FULL_VOD_REQUIRED_TOPICS,
     FullVodExpansionPolicy,
     FullVodGateError,
+    FullVodNotebook,
+    FullVodReviewedMoment,
     assert_full_vod_history_feature_allowed,
     validate_full_vod_expansion_policy,
+    validate_full_vod_notebook,
 )
 
 pytestmark = [pytest.mark.layer_9, pytest.mark.cc]
@@ -118,3 +122,97 @@ class TestLayer9ManualPreviewVodHistoryGate(unittest.TestCase):
         with self.assertRaises(FullVodGateError):
             assert_full_vod_history_feature_allowed(manual_preview, "paid_account_history")
         assert_full_vod_history_feature_allowed(verified, "paid_account_history")
+
+    def test_full_vod_notebook_covers_strategy_and_role_review_topics__T_L9_IT_001(
+        self,
+    ) -> None:
+        notebook = FullVodNotebook(
+            topics=FULL_VOD_REQUIRED_TOPICS,
+            reviewed_moments=(valid_reviewed_moment(),),
+        )
+
+        self.assertEqual((), validate_full_vod_notebook(notebook))
+
+        incomplete = FullVodNotebook(
+            topics=FULL_VOD_REQUIRED_TOPICS[:3],
+            reviewed_moments=(),
+            later_layer_capabilities_enabled=True,
+        )
+        error_codes = {error.error_code for error in validate_full_vod_notebook(incomplete)}
+        self.assertIn("full_vod_notebook_missing_required_topics", error_codes)
+        self.assertIn("full_vod_notebook_requires_reviewed_moments", error_codes)
+        self.assertIn("later_layer_capability_enabled_at_l9", error_codes)
+
+    def test_full_vod_reviewed_moment_evidence_rules__T_L9_UX_002_to_006(
+        self,
+    ) -> None:
+        replay_world_player_pov_claim = FullVodNotebook(
+            topics=FULL_VOD_REQUIRED_TOPICS,
+            reviewed_moments=(
+                valid_reviewed_moment(
+                    claim_requires_player_pov=True,
+                    evidence_scope="replay_world_vod",
+                ),
+            ),
+        )
+        errors = validate_full_vod_notebook(replay_world_player_pov_claim)
+        self.assertIn("replay_world_vod_not_player_pov", {error.error_code for error in errors})
+
+        hidden_context_without_visible_cues = FullVodNotebook(
+            topics=FULL_VOD_REQUIRED_TOPICS,
+            reviewed_moments=(
+                valid_reviewed_moment(
+                    evidence_scope="replay_world_vod",
+                    uses_spectator_hidden_context=True,
+                    visible_cues_checked=False,
+                ),
+            ),
+        )
+        errors = validate_full_vod_notebook(hidden_context_without_visible_cues)
+        self.assertIn(
+            "hidden_context_without_visible_cue_check",
+            {error.error_code for error in errors},
+        )
+
+        timeline_vod_claim = FullVodNotebook(
+            topics=FULL_VOD_REQUIRED_TOPICS,
+            reviewed_moments=(
+                valid_reviewed_moment(
+                    support_label="vod_confirmed",
+                    evidence_scope="timeline",
+                ),
+            ),
+        )
+        errors = validate_full_vod_notebook(timeline_vod_claim)
+        self.assertIn(
+            "support_label_stronger_than_evidence_scope",
+            {error.error_code for error in errors},
+        )
+
+
+def valid_reviewed_moment(
+    *,
+    support_label: str = "vod_confirmed",
+    evidence_scope: str = "replay_world_vod",
+    claim_requires_player_pov: bool = False,
+    uses_spectator_hidden_context: bool = False,
+    visible_cues_checked: bool = True,
+) -> FullVodReviewedMoment:
+    return FullVodReviewedMoment(
+        timestamp_seconds=1240,
+        what_happened="The player contested river after bot wave crashed.",
+        why_it_mattered="The fight decided dragon setup and side-lane tempo.",
+        better_play="Reset first, then contest with item and wave timing.",
+        evidence_refs=("evidence-1",),
+        confidence=0.82,
+        positive_alternative="The player kited backward before committing.",
+        practice_habit="Check wave state before walking into river.",
+        known_facts=("dragon spawned at 1200",),
+        inferred_interpretations=("tempo was worse after the late reset",),
+        unknowns=("team comms are unavailable",),
+        support_label=support_label,
+        evidence_scope=evidence_scope,
+        claim_requires_player_pov=claim_requires_player_pov,
+        uses_spectator_hidden_context=uses_spectator_hidden_context,
+        visible_cues_checked=visible_cues_checked,
+    )
