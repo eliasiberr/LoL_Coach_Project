@@ -1,0 +1,107 @@
+feature: reviewed-moment-habit-beta
+feature_name: Reviewed Moment + Habit Beta
+created: 2026-05-03
+project_path: /Users/elias/Desktop/LoL_Coach_Project
+source_doc: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md
+source_type: foundational_plan_existing_spec
+pattern: B - Layer/Plan Implementation
+entry_point: batch-1-validate-spec
+handoff_dir: /Users/elias/Desktop/LoL_Coach_Project/reviewed-moment-habit-beta-pipeline
+
+scope_summary: >
+  Convert PLAN.md into an executable 3-SOT pipeline for the web-first Reviewed
+  Moment + Habit Beta: Layers 0-5, starting with web/Riot/timeline Coach Card
+  and Current Habit, then selected-window VOD/replay rendering, first habit
+  attempts, and monetized credits. Native capture, full-game VOD, full-history
+  chat, role expansion, and auto-capture remain sequenced to their later plan
+  layers and must not leak into Layers 0-5.
+
+paths:
+  spec: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/reviewed-moment-habit-beta-spec.md
+  architecture: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/reviewed-moment-habit-beta-architecture.md
+  tdd: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/reviewed-moment-habit-beta-tdd.md
+  bootstrap: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/reviewed-moment-habit-beta-bootstrap.md
+  strategy: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/reviewed-moment-habit-beta-strategy.md
+  kickoff: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/reviewed-moment-habit-beta-kickoff.md
+  push: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/reviewed-moment-habit-beta-push.md
+  status: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/status/reviewed-moment-habit-beta.yaml
+
+beads:
+  bead_prefix: lol-beta
+  bead_cli: br
+  beads_directory_detected: false
+  bv_available: /opt/homebrew/bin/bv
+
+tech_stack:
+  language: mixed
+  web: Next.js App Router, React, TypeScript, Tailwind CSS, shadcn-style or local UI primitives
+  web_package_manager: pnpm
+  backend: Python FastAPI, SQLAlchemy 2.x, Alembic, Pydantic
+  backend_package_manager: uv
+  workers: Python workers, Redis-backed queues, durable Postgres job state
+  data: Supabase Postgres target, Redis, S3-compatible object storage
+  ai: OpenAI Responses API directly with Structured Outputs
+  replay: server-side selected-window .rofl render workers, portable hosting
+  current_repo_state: greenfield docs only; no app code, package manifests, pyproject, git repo, or .beads directory detected
+
+validation_commands_expected_after_scaffold:
+  web:
+    install: pnpm install
+    lint: pnpm lint
+    typecheck: pnpm typecheck
+    test: pnpm test
+    build: pnpm build
+  python:
+    lint: ruff check .
+    format_check: ruff format --check .
+    typecheck: pyright
+    test: pytest
+  bug_scan: ubs <changed-files>
+
+key_files_studied:
+  - path: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md
+    lines: 6210
+    role: Complete product, architecture, data, UX, services, layers, checklist, quality bar, and immediate next step.
+  - path: /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md
+    lines: 899
+    role: Agent rules, no-deletion policy, stack constraints, Riot compliance boundary, Beads, bv, UBS, and code-search workflow.
+  - path: /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/product-wedge-and-roadmap-report.md
+    lines: 1046
+    role: Quality reference for beta definition, layer sequencing, Current Habit, Coach Card first-screen, and packaging.
+  - path: /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/evidence_spine_compliance_review_report.md
+    lines: 1195
+    role: Quality reference for evidence spine, claim schema, source lifecycle, deletion, manual Riot ID, and compliance.
+  - path: /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/coaching_engine_quality_review_report.md
+    lines: 1389
+    role: Quality reference for claim-quality machine, generation/evaluation gates, prioritization, positive feedback, memory, and chat.
+  - path: /Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/replay_rendering_ops_review_report.md
+    lines: 1032
+    role: Quality reference for Layer 3A/3B replay/VOD contract, worker states, failures, leases, alignment, and credits.
+
+handoffs:
+  - 01-validate-spec.md
+  - 02-optimize-spec.md
+  - 03-create-tdd.md
+  - 04-optimize-tdd.md
+  - 05-create-strategy.md
+  - 06-optimize-strategy.md
+  - 07-create-beads.md
+  - 08-optimize-beads.md
+  - 09-audit-beads.md
+  - 10-generate-kickoff.md
+  - 11-push.md
+  - 12-completion-audit.md
+  - 13-fix-beads-kickoff.md
+  - 14-fix-beads-push.md
+  - 15-archive.md
+  - EXECUTION-GUIDE.md
+
+mandatory_boundaries:
+  - PLAN.md remains authoritative unless the user explicitly supersedes it.
+  - All work happens on main once git exists.
+  - No file deletion without explicit written user permission.
+  - Do not scaffold native/local capture before Layer 8 entry criteria.
+  - Do not require users to manually convert .rofl, record replay footage, trim clips, or manage codecs.
+  - Manual Riot ID lookup is unverified and cannot create durable ownership-dependent memory, chat, paid history, VOD ownership, or shareable profiles.
+  - Major coaching claims require durable evidence refs, source labels, confidence, and known/inferred/unknown limits.
+  - Replay-rendered world VOD is not player POV and cannot support camera/cursor/intent claims.
