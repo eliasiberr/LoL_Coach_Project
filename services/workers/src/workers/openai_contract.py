@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from hmac import compare_digest
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -44,6 +44,15 @@ class OpenAIContractError(ValueError):
         super().__init__(reason)
         self.error_code = error_code
         self.reason = reason
+
+
+class ResponsesCreateClient(Protocol):
+    def create(self, **request: Any) -> Any: ...
+
+
+class OpenAIClient(Protocol):
+    @property
+    def responses(self) -> ResponsesCreateClient: ...
 
 
 def _canonical_json(payload: Mapping[str, Any] | Sequence[Any]) -> str:
@@ -215,6 +224,16 @@ class ModelAttemptArtifactEnvelope(BaseModel):
         }
 
 
+class OpenAIProviderResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    response_id: str
+    status: str
+    structured_output: dict[str, Any]
+    attempt_artifact: ModelAttemptArtifactEnvelope
+    raw_response_metadata: dict[str, Any]
+
+
 class OpenAIResponsesEnvelope(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -310,6 +329,15 @@ class OpenAIResponsesEnvelope(BaseModel):
             cost_metadata=cost_metadata,
             quality_gate_result_ids=self.quality_gate_result_ids,
         )
+
+
+class AiProvider(Protocol):
+    def create_response(
+        self,
+        envelope: OpenAIResponsesEnvelope,
+        *,
+        raw_attempt_artifact_ref: str | None = None,
+    ) -> OpenAIProviderResponse: ...
 
 
 class OpenAICassette(BaseModel):
@@ -432,6 +460,186 @@ def resolve_cassette_mode(*, rewrite_cassettes: bool = False) -> CassetteMode:
             "record mode is an explicit maintainer action and requires --rewrite-cassettes",
         )
     return raw_mode  # type: ignore[return-value]
+
+
+def _get_response_field(payload: object, field_name: str) -> object | None:
+    if isinstance(payload, Mapping):
+        mapping_payload = cast(Mapping[str, object], payload)
+        return mapping_payload.get(field_name)
+    return getattr(payload, field_name, None)
+
+
+def _coerce_int(value: object | None) -> int:
+    if isinstance(value, int):
+        return max(value, 0)
+    if isinstance(value, float):
+        return max(int(value), 0)
+    return 0
+
+
+def _response_text_from_output(response: object) -> str | None:
+    output_text = _get_response_field(response, "output_text")
+    if isinstance(output_text, str) and output_text.strip():
+        return output_text
+
+    output = _get_response_field(response, "output")
+    if not isinstance(output, Sequence) or isinstance(output, str | bytes):
+        return None
+
+    for item in cast(Sequence[object], output):
+        content = _get_response_field(item, "content")
+        if not isinstance(content, Sequence) or isinstance(content, str | bytes):
+            continue
+        for content_item in cast(Sequence[object], content):
+            text = _get_response_field(content_item, "text")
+            if isinstance(text, str) and text.strip():
+                return text
+    return None
+
+
+def _structured_output_from_response(response: object) -> dict[str, Any]:
+    output_parsed = _get_response_field(response, "output_parsed")
+    if isinstance(output_parsed, Mapping):
+        return dict(cast(Mapping[str, object], output_parsed))
+
+    response_text = _response_text_from_output(response)
+    if response_text is None:
+        raise OpenAIContractError(
+            "openai_response_missing_structured_output",
+            "OpenAI Responses result did not include structured output text",
+        )
+    try:
+        parsed = json.loads(response_text)
+    except json.JSONDecodeError as exc:
+        raise OpenAIContractError(
+            "openai_response_invalid_structured_output",
+            "OpenAI Responses structured output was not valid JSON",
+        ) from exc
+    if not isinstance(parsed, Mapping):
+        raise OpenAIContractError(
+            "openai_response_invalid_structured_output",
+            "OpenAI Responses structured output must be a JSON object",
+        )
+    return dict(cast(Mapping[str, object], parsed))
+
+
+def _cost_metadata_from_response(response: object) -> OpenAICostMetadata:
+    usage = _get_response_field(response, "usage")
+    input_tokens = _coerce_int(_get_response_field(usage, "input_tokens"))
+    output_tokens = _coerce_int(_get_response_field(usage, "output_tokens"))
+    total_tokens = _coerce_int(_get_response_field(usage, "total_tokens"))
+    if total_tokens < 1:
+        total_tokens = input_tokens + output_tokens
+    return OpenAICostMetadata(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        estimated_cost_usd="unknown",
+    )
+
+
+def _response_metadata(response: object) -> dict[str, Any]:
+    return {
+        "response_id": str(_get_response_field(response, "id") or ""),
+        "status": str(_get_response_field(response, "status") or "unknown"),
+        "model": str(_get_response_field(response, "model") or ""),
+    }
+
+
+def _raw_attempt_ref_from_response(
+    *,
+    envelope: OpenAIResponsesEnvelope,
+    response_metadata: Mapping[str, Any],
+) -> str:
+    response_id = str(response_metadata.get("response_id") or "").strip()
+    if response_id:
+        return f"openai://responses/{_safe_key_part(response_id)}"
+    return f"openai://responses/input-digest/{envelope.input_digest}"
+
+
+class OpenAIResponsesProvider:
+    def __init__(self, *, client: OpenAIClient | None = None, api_key: str | None = None) -> None:
+        self._client = client if client is not None else self._build_default_client(api_key=api_key)
+
+    @staticmethod
+    def _build_default_client(*, api_key: str | None = None) -> OpenAIClient:
+        resolved_api_key = api_key or os.environ.get("OPENAI_API_KEY")
+        if not resolved_api_key:
+            raise OpenAIContractError(
+                "openai_api_key_missing",
+                "OPENAI_API_KEY is required for real OpenAI Responses execution",
+            )
+        try:
+            from openai import OpenAI
+        except ImportError as exc:
+            raise OpenAIContractError(
+                "openai_sdk_missing",
+                "The openai Python package is required for real Responses execution",
+            ) from exc
+        return cast(OpenAIClient, OpenAI(api_key=resolved_api_key))
+
+    def create_response(
+        self,
+        envelope: OpenAIResponsesEnvelope,
+        *,
+        raw_attempt_artifact_ref: str | None = None,
+    ) -> OpenAIProviderResponse:
+        request = envelope.as_responses_api_request()
+        response = self._client.responses.create(**request)
+        structured_output = _structured_output_from_response(response)
+        assert_openai_payload_redacted({"structured_output": structured_output})
+        metadata = _response_metadata(response)
+        attempt_artifact = envelope.build_attempt_artifact(
+            structured_output=structured_output,
+            cost_metadata=_cost_metadata_from_response(response),
+            raw_attempt_artifact_ref=raw_attempt_artifact_ref
+            or _raw_attempt_ref_from_response(envelope=envelope, response_metadata=metadata),
+        )
+        return OpenAIProviderResponse(
+            response_id=metadata["response_id"],
+            status=metadata["status"],
+            structured_output=structured_output,
+            attempt_artifact=attempt_artifact,
+            raw_response_metadata=metadata,
+        )
+
+
+class OpenAICassetteReplayProvider:
+    def __init__(self, *, cassette_dir: Path, rewrite_cassettes: bool = False) -> None:
+        self._cassette_dir = cassette_dir
+        self._rewrite_cassettes = rewrite_cassettes
+
+    def create_response(
+        self,
+        envelope: OpenAIResponsesEnvelope,
+        *,
+        raw_attempt_artifact_ref: str | None = None,
+    ) -> OpenAIProviderResponse:
+        cassette = replay_openai_cassette(
+            self._cassette_dir,
+            envelope,
+            rewrite_cassettes=self._rewrite_cassettes,
+        )
+        attempt_artifact = cassette.build_attempt_artifact(envelope)
+        if raw_attempt_artifact_ref is not None:
+            attempt_artifact = envelope.build_attempt_artifact(
+                structured_output=cassette.structured_output,
+                cost_metadata=cassette.cost_metadata,
+                raw_attempt_artifact_ref=raw_attempt_artifact_ref,
+            )
+        return OpenAIProviderResponse(
+            response_id=f"cassette:{envelope.input_digest}",
+            status="completed",
+            structured_output=cassette.structured_output,
+            attempt_artifact=attempt_artifact,
+            raw_response_metadata={
+                "response_id": f"cassette:{envelope.input_digest}",
+                "status": "completed",
+                "model": cassette.model_version,
+                "latency_ms": cassette.latency_ms,
+                "source": "cassette_replay",
+            },
+        )
 
 
 def replay_openai_cassette(
