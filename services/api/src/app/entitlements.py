@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Literal, cast
+
+from app.active_match_lockout import assert_post_game_source_session
 
 PlanKey = Literal[
     "free_coach_memo",
@@ -134,6 +137,11 @@ ReviewCreditReasonCode = Literal[
     "no_usable_review",
     "partial_result_declined",
 ]
+ReviewCreditEvidenceSource = Literal[
+    "not_applicable",
+    "replay_world_vod",
+    "uploaded_player_pov_vod",
+]
 StripeBillingEventType = Literal[
     "checkout_session_created",
     "subscription_started",
@@ -227,6 +235,9 @@ REVIEW_CREDIT_REASON_CODES: frozenset[str] = frozenset(
         "partial_result_declined",
     }
 )
+REVIEW_CREDIT_EVIDENCE_SOURCES: frozenset[str] = frozenset(
+    {"not_applicable", "replay_world_vod", "uploaded_player_pov_vod"}
+)
 STRIPE_BILLING_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "checkout_session_created",
@@ -249,6 +260,8 @@ LAYER_5_RIOT_DISCLAIMER_SURFACE_KEYS: frozenset[str] = frozenset(
 LAYER_5_CONSENT_SURFACE_KEYS: frozenset[str] = frozenset(
     {"selected_moment_vod_processing", "reviewed_evidence_chat"}
 )
+LAYER_5_CREDIT_POST_GAME_OPERATION = "selected_moment_vod_credit_ledger"
+LAYER_5_USAGE_POST_GAME_OPERATION = "layer_5_usage_metering"
 NON_PAYWALLED_PRIVACY_RIGHTS: frozenset[str] = frozenset(
     {
         "privacy_controls",
@@ -941,6 +954,11 @@ class Layer5ReviewCreditLedgerEntry:
     related_vod_analysis_job_id: str | None = None
     related_replay_render_job_id: str | None = None
     partial_result_accepted: bool | None = None
+    idempotency_key: str | None = None
+    source_session_state: str = "post_game_eligible"
+    source_deleted: bool = False
+    evidence_source: ReviewCreditEvidenceSource = "not_applicable"
+    player_pov_claimed_from_replay: bool = False
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def __post_init__(self) -> None:
@@ -950,10 +968,33 @@ class Layer5ReviewCreditLedgerEntry:
         _require_allowed("event_type", self.event_type, REVIEW_CREDIT_EVENT_TYPES)
         _require_allowed("reason_code", self.reason_code, REVIEW_CREDIT_REASON_CODES)
         _require_allowed("review_scope", self.review_scope, REVIEW_SCOPES)
+        _require_allowed("evidence_source", self.evidence_source, REVIEW_CREDIT_EVIDENCE_SOURCES)
+        assert_post_game_source_session(
+            self.source_session_state,
+            operation=LAYER_5_CREDIT_POST_GAME_OPERATION,
+        )
+        if self.idempotency_key is not None:
+            _require_non_empty("idempotency_key", self.idempotency_key)
         if self.review_scope not in VOD_CREDIT_SCOPES:
             raise ValueError("paid credits apply only to selected-moment VOD review scope")
+        if self.related_report_id is not None:
+            _require_non_empty("related_report_id", self.related_report_id)
+        if self.related_vod_analysis_job_id is not None:
+            _require_non_empty("related_vod_analysis_job_id", self.related_vod_analysis_job_id)
+        if self.related_replay_render_job_id is not None:
+            _require_non_empty("related_replay_render_job_id", self.related_replay_render_job_id)
         if self.quantity_delta == 0:
             raise ValueError("credit ledger quantity delta cannot be zero")
+        if (
+            self.reason_code in {"monthly_pro_grant", "one_off_vod_review_pass"}
+            and self.event_type != "credit_granted"
+        ):
+            raise ValueError("credit grants must use credit_granted ledger entries")
+        if (
+            self.reason_code == "selected_moment_review_started"
+            and self.event_type != "credit_held"
+        ):
+            raise ValueError("selected-moment review starts must hold credit")
         if (
             self.event_type
             in {"credit_granted", "credit_released", "credit_refunded", "credit_restored"}
@@ -964,6 +1005,14 @@ class Layer5ReviewCreditLedgerEntry:
             raise ValueError("hold and consume entries subtract credits")
         if self.event_type == "credit_consumed" and self.reason_code != "usable_review_published":
             raise ValueError("credits are consumed only after a usable review is published")
+        if self.event_type == "credit_consumed":
+            if self.related_report_id is None or (
+                self.related_vod_analysis_job_id is None
+                and self.related_replay_render_job_id is None
+            ):
+                raise ValueError("credit consumption needs report and render/analysis links")
+            if self.evidence_source == "not_applicable":
+                raise ValueError("credit consumption must name the selected-moment evidence source")
         if self.reason_code in {
             "technical_failure",
             "quality_gate_failed",
@@ -977,6 +1026,25 @@ class Layer5ReviewCreditLedgerEntry:
             and self.event_type == "credit_consumed"
         ):
             raise ValueError("declined partial results cannot consume credit")
+        if (
+            self.reason_code == "partial_result_declined"
+            and self.partial_result_accepted is not False
+        ):
+            raise ValueError("declined partial results must record partial_result_accepted=False")
+        if self.source_deleted and self.event_type not in {
+            "credit_released",
+            "credit_refunded",
+            "credit_restored",
+        }:
+            raise ValueError("deleted sources can only release, refund, or restore credits")
+        if self.evidence_source == "replay_world_vod" and self.player_pov_claimed_from_replay:
+            raise ValueError("replay-world VOD cannot support player-POV credit claims")
+
+    @property
+    def tenant_scoped_idempotency_key(self) -> str | None:
+        if self.idempotency_key is None:
+            return None
+        return f"{self.tenant_id}:{self.user_id}:{self.idempotency_key}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -998,6 +1066,10 @@ class Layer5UsageMeterEvent:
     server_side_only: bool = True
     raw_provider_payload_redacted: bool = True
     service_role_key_exposed: bool = False
+    source_session_state: str = "post_game_eligible"
+    source_deleted: bool = False
+    evidence_source: ReviewCreditEvidenceSource = "not_applicable"
+    player_pov_claimed_from_replay: bool = False
     metadata: MappingProxyType[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -1008,11 +1080,20 @@ class Layer5UsageMeterEvent:
         _require_allowed("plan_key", self.plan_key, LAYER_5_PLAN_KEYS)
         _require_allowed("event_type", self.event_type, LAYER_5_USAGE_METER_EVENT_TYPES)
         _require_allowed("review_scope", self.review_scope, REVIEW_SCOPES)
+        _require_allowed("evidence_source", self.evidence_source, REVIEW_CREDIT_EVIDENCE_SOURCES)
         _require_non_empty("idempotency_key", self.idempotency_key)
+        assert_post_game_source_session(
+            self.source_session_state,
+            operation=LAYER_5_USAGE_POST_GAME_OPERATION,
+        )
         if self.quantity <= 0:
             raise ValueError("metered usage quantity must be positive")
         if not self.post_game_only or self.active_match_session:
             raise ValueError("L5 usage metering is post-game only")
+        if self.source_deleted:
+            raise ValueError("deleted sources cannot be metered for paid usage")
+        if self.evidence_source == "replay_world_vod" and self.player_pov_claimed_from_replay:
+            raise ValueError("replay-world VOD cannot be metered as player POV evidence")
         if (
             not self.server_side_only
             or not self.raw_provider_payload_redacted
@@ -1025,6 +1106,7 @@ class Layer5UsageMeterEvent:
             _require_non_empty("related_vod_analysis_job_id", self.related_vod_analysis_job_id)
         if self.related_replay_render_job_id is not None:
             _require_non_empty("related_replay_render_job_id", self.related_replay_render_job_id)
+        _reject_future_review_scope_metadata(self.metadata)
 
         if self.event_type == "timeline_report_metered":
             if self.review_scope != "timeline_coach_card":
@@ -1043,6 +1125,8 @@ class Layer5UsageMeterEvent:
                 and self.related_replay_render_job_id is None
             ):
                 raise ValueError("selected-moment VOD usage needs report and render/analysis links")
+            if self.evidence_source == "not_applicable":
+                raise ValueError("selected-moment VOD usage must name its evidence source")
         if self.event_type == "stripe_subscription_metered":
             if self.plan_key == "free_coach_memo":
                 raise ValueError("Free Coach Memo has no Stripe subscription metering")
@@ -1113,6 +1197,10 @@ def create_layer_5_usage_meter_event(
     related_vod_analysis_job_id: str | None = None,
     related_replay_render_job_id: str | None = None,
     stripe_customer_reference: str | None = None,
+    source_session_state: str = "post_game_eligible",
+    source_deleted: bool = False,
+    evidence_source: ReviewCreditEvidenceSource = "not_applicable",
+    player_pov_claimed_from_replay: bool = False,
     metadata: dict[str, Any] | None = None,
 ) -> Layer5UsageMeterEvent:
     return Layer5UsageMeterEvent(
@@ -1128,6 +1216,10 @@ def create_layer_5_usage_meter_event(
         related_vod_analysis_job_id=related_vod_analysis_job_id,
         related_replay_render_job_id=related_replay_render_job_id,
         stripe_customer_reference=stripe_customer_reference,
+        source_session_state=source_session_state,
+        source_deleted=source_deleted,
+        evidence_source=evidence_source,
+        player_pov_claimed_from_replay=player_pov_claimed_from_replay,
         metadata=MappingProxyType(dict(metadata or {})),
     )
 
@@ -1725,6 +1817,11 @@ def create_layer_5_credit_ledger_entry(
     related_vod_analysis_job_id: str | None = None,
     related_replay_render_job_id: str | None = None,
     partial_result_accepted: bool | None = None,
+    idempotency_key: str | None = None,
+    source_session_state: str = "post_game_eligible",
+    source_deleted: bool = False,
+    evidence_source: ReviewCreditEvidenceSource = "not_applicable",
+    player_pov_claimed_from_replay: bool = False,
     review_scope: ReviewScope = "selected_moment_vod",
 ) -> Layer5ReviewCreditLedgerEntry:
     return Layer5ReviewCreditLedgerEntry(
@@ -1739,7 +1836,86 @@ def create_layer_5_credit_ledger_entry(
         related_vod_analysis_job_id=related_vod_analysis_job_id,
         related_replay_render_job_id=related_replay_render_job_id,
         partial_result_accepted=partial_result_accepted,
+        idempotency_key=idempotency_key,
+        source_session_state=source_session_state,
+        source_deleted=source_deleted,
+        evidence_source=evidence_source,
+        player_pov_claimed_from_replay=player_pov_claimed_from_replay,
     )
+
+
+def create_layer_5_credit_ledger_transition(
+    *,
+    existing_entries: Iterable[Layer5ReviewCreditLedgerEntry],
+    id: str,
+    tenant_id: str,
+    user_id: str,
+    idempotency_key: str,
+    event_type: ReviewCreditEventType,
+    reason_code: ReviewCreditReasonCode,
+    quantity_delta: int,
+    related_report_id: str | None = None,
+    related_vod_analysis_job_id: str | None = None,
+    related_replay_render_job_id: str | None = None,
+    partial_result_accepted: bool | None = None,
+    source_session_state: str = "post_game_eligible",
+    source_deleted: bool = False,
+    evidence_source: ReviewCreditEvidenceSource = "not_applicable",
+    player_pov_claimed_from_replay: bool = False,
+    review_scope: ReviewScope = "selected_moment_vod",
+) -> Layer5ReviewCreditLedgerEntry:
+    candidate = create_layer_5_credit_ledger_entry(
+        id=id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        event_type=event_type,
+        reason_code=reason_code,
+        quantity_delta=quantity_delta,
+        related_report_id=related_report_id,
+        related_vod_analysis_job_id=related_vod_analysis_job_id,
+        related_replay_render_job_id=related_replay_render_job_id,
+        partial_result_accepted=partial_result_accepted,
+        idempotency_key=idempotency_key,
+        source_session_state=source_session_state,
+        source_deleted=source_deleted,
+        evidence_source=evidence_source,
+        player_pov_claimed_from_replay=player_pov_claimed_from_replay,
+        review_scope=review_scope,
+    )
+    candidate_key = candidate.tenant_scoped_idempotency_key
+    for existing_entry in existing_entries:
+        if existing_entry.tenant_scoped_idempotency_key != candidate_key:
+            continue
+        if (
+            existing_entry.event_type,
+            existing_entry.reason_code,
+            existing_entry.review_scope,
+            existing_entry.quantity_delta,
+            existing_entry.related_report_id,
+            existing_entry.related_vod_analysis_job_id,
+            existing_entry.related_replay_render_job_id,
+            existing_entry.partial_result_accepted,
+            existing_entry.source_session_state,
+            existing_entry.source_deleted,
+            existing_entry.evidence_source,
+            existing_entry.player_pov_claimed_from_replay,
+        ) != (
+            candidate.event_type,
+            candidate.reason_code,
+            candidate.review_scope,
+            candidate.quantity_delta,
+            candidate.related_report_id,
+            candidate.related_vod_analysis_job_id,
+            candidate.related_replay_render_job_id,
+            candidate.partial_result_accepted,
+            candidate.source_session_state,
+            candidate.source_deleted,
+            candidate.evidence_source,
+            candidate.player_pov_claimed_from_replay,
+        ):
+            raise ValueError("idempotent credit ledger transition payload mismatch")
+        return existing_entry
+    return candidate
 
 
 def layer_5_billing_disclosure(plan_key: Layer5PlanKey) -> Layer5BillingDisclosure:
@@ -1943,6 +2119,31 @@ def _require_allowed(field_name: str, value: str, allowed: frozenset[str]) -> No
     if value not in allowed:
         allowed_values = ", ".join(sorted(allowed))
         raise ValueError(f"{field_name} must be one of {allowed_values}")
+
+
+def _find_forbidden_future_review_scope(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value if value in FUTURE_REVIEW_SCOPES else None
+    if isinstance(value, Mapping):
+        mapping_value = cast(Mapping[Any, Any], value)
+        for nested_value in mapping_value.values():
+            forbidden = _find_forbidden_future_review_scope(nested_value)
+            if forbidden is not None:
+                return forbidden
+        return None
+    if isinstance(value, Iterable) and not isinstance(value, bytes):
+        iterable_value = cast(Iterable[Any], value)
+        for nested_value in iterable_value:
+            forbidden = _find_forbidden_future_review_scope(nested_value)
+            if forbidden is not None:
+                return forbidden
+    return None
+
+
+def _reject_future_review_scope_metadata(metadata: Mapping[str, Any]) -> None:
+    forbidden = _find_forbidden_future_review_scope(metadata)
+    if forbidden is not None:
+        raise ValueError(f"Layer 5 usage cannot meter future review scope: {forbidden}")
 
 
 def _reject_layer_3_5_forbidden_copy(copy: str) -> None:

@@ -21,6 +21,7 @@ from app.entitlements import (
     Layer5UpgradePrompt,
     Layer5VodChatConsentSurface,
     create_layer_5_credit_ledger_entry,
+    create_layer_5_credit_ledger_transition,
     create_layer_5_usage_meter_event,
     layer_5_billing_disclosure,
     layer_5_coherence_gate,
@@ -233,6 +234,7 @@ class TestLayer5BillingCredits(unittest.TestCase):
             quantity_delta=-1,
             related_report_id="report-1",
             related_vod_analysis_job_id="vod-job-1",
+            evidence_source="replay_world_vod",
         )
 
         self.assertEqual("selected_moment_vod", consumed.review_scope)
@@ -269,7 +271,134 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 reason_code="usable_review_published",
                 quantity_delta=-1,
                 partial_result_accepted=False,
+                related_report_id="report-1",
+                related_vod_analysis_job_id="vod-job-1",
+                evidence_source="replay_world_vod",
             )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_credit_ledger_entry(
+                id="ledger-5",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                event_type="credit_consumed",
+                reason_code="usable_review_published",
+                quantity_delta=-1,
+                related_report_id="report-1",
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_credit_ledger_entry(
+                id="ledger-6",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                event_type="credit_consumed",
+                reason_code="usable_review_published",
+                quantity_delta=-1,
+                related_report_id="report-1",
+                related_replay_render_job_id="render-job-1",
+                evidence_source="replay_world_vod",
+                player_pov_claimed_from_replay=True,
+            )
+
+    def test_credit_ledger_transitions_are_idempotent_tenant_scoped_and_post_game(
+        self,
+    ) -> None:
+        first_entry = create_layer_5_credit_ledger_transition(
+            existing_entries=(),
+            id="hold-1",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            idempotency_key="source-1:vod-job-1:hold",
+            event_type="credit_held",
+            reason_code="selected_moment_review_started",
+            quantity_delta=-1,
+            related_vod_analysis_job_id="vod-job-1",
+        )
+        retry = create_layer_5_credit_ledger_transition(
+            existing_entries=(first_entry,),
+            id="hold-retry",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            idempotency_key="source-1:vod-job-1:hold",
+            event_type="credit_held",
+            reason_code="selected_moment_review_started",
+            quantity_delta=-1,
+            related_vod_analysis_job_id="vod-job-1",
+        )
+        other_tenant = create_layer_5_credit_ledger_transition(
+            existing_entries=(first_entry,),
+            id="hold-tenant-2",
+            tenant_id="tenant-2",
+            user_id="user-1",
+            idempotency_key="source-1:vod-job-1:hold",
+            event_type="credit_held",
+            reason_code="selected_moment_review_started",
+            quantity_delta=-1,
+            related_vod_analysis_job_id="vod-job-1",
+        )
+
+        self.assertIs(first_entry, retry)
+        self.assertEqual("tenant-2", other_tenant.tenant_id)
+        self.assertNotEqual(
+            first_entry.tenant_scoped_idempotency_key,
+            other_tenant.tenant_scoped_idempotency_key,
+        )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_credit_ledger_transition(
+                existing_entries=(first_entry,),
+                id="hold-mismatch",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                idempotency_key="source-1:vod-job-1:hold",
+                event_type="credit_held",
+                reason_code="selected_moment_review_started",
+                quantity_delta=-2,
+                related_vod_analysis_job_id="vod-job-1",
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_credit_ledger_transition(
+                existing_entries=(),
+                id="active-hold",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                idempotency_key="active",
+                event_type="credit_held",
+                reason_code="selected_moment_review_started",
+                quantity_delta=-1,
+                source_session_state="active",
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_credit_ledger_transition(
+                existing_entries=(),
+                id="deleted-consume",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                idempotency_key="deleted",
+                event_type="credit_consumed",
+                reason_code="usable_review_published",
+                quantity_delta=-1,
+                related_report_id="report-1",
+                related_vod_analysis_job_id="vod-job-1",
+                source_deleted=True,
+                evidence_source="uploaded_player_pov_vod",
+            )
+
+        restored_deleted_source = create_layer_5_credit_ledger_transition(
+            existing_entries=(),
+            id="deleted-restore",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            idempotency_key="deleted-restore",
+            event_type="credit_restored",
+            reason_code="quality_gate_failed",
+            quantity_delta=1,
+            source_deleted=True,
+        )
+        self.assertEqual("credit_restored", restored_deleted_source.event_type)
 
     def test_credit_restoration_rules_cover_failed_and_declined_review_outcomes(self) -> None:
         rules = {rule.outcome: rule for rule in layer_5_credit_restoration_rules()}
@@ -301,6 +430,9 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 event_type=rule.event_type,
                 reason_code=rule.outcome,
                 quantity_delta=rule.quantity_delta,
+                partial_result_accepted=False
+                if rule.outcome == "partial_result_declined"
+                else None,
             )
             self.assertEqual(rule.outcome, ledger_entry.reason_code)
             self.assertGreater(ledger_entry.quantity_delta, 0)
@@ -355,6 +487,7 @@ class TestLayer5BillingCredits(unittest.TestCase):
             idempotency_key="tenant-1:user-1:vod-job-1",
             related_report_id="report-2",
             related_vod_analysis_job_id="vod-job-1",
+            evidence_source="uploaded_player_pov_vod",
         )
 
         self.assertEqual("selected_moment_vod", selected_moment_usage.review_scope)
@@ -384,6 +517,7 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 idempotency_key="wrong-plan",
                 related_report_id="report-3",
                 related_vod_analysis_job_id="vod-job-2",
+                evidence_source="replay_world_vod",
             )
 
         with self.assertRaises(ValueError):
@@ -396,6 +530,70 @@ class TestLayer5BillingCredits(unittest.TestCase):
                 review_scope="selected_moment_vod",
                 quantity=1,
                 idempotency_key="missing-links",
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_usage_meter_event(
+                id="usage-6",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                plan_key="pro_review_credits",
+                event_type="selected_moment_vod_metered",
+                review_scope="selected_moment_vod",
+                quantity=1,
+                idempotency_key="active-source",
+                related_report_id="report-4",
+                related_vod_analysis_job_id="vod-job-3",
+                source_session_state="active",
+                evidence_source="uploaded_player_pov_vod",
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_usage_meter_event(
+                id="usage-7",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                plan_key="pro_review_credits",
+                event_type="selected_moment_vod_metered",
+                review_scope="selected_moment_vod",
+                quantity=1,
+                idempotency_key="deleted-source",
+                related_report_id="report-5",
+                related_vod_analysis_job_id="vod-job-4",
+                source_deleted=True,
+                evidence_source="uploaded_player_pov_vod",
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_usage_meter_event(
+                id="usage-8",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                plan_key="pro_review_credits",
+                event_type="selected_moment_vod_metered",
+                review_scope="selected_moment_vod",
+                quantity=1,
+                idempotency_key="future-scope",
+                related_report_id="report-6",
+                related_vod_analysis_job_id="vod-job-5",
+                evidence_source="uploaded_player_pov_vod",
+                metadata={"review_scope": "full_game_vod"},
+            )
+
+        with self.assertRaises(ValueError):
+            create_layer_5_usage_meter_event(
+                id="usage-9",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                plan_key="pro_review_credits",
+                event_type="selected_moment_vod_metered",
+                review_scope="selected_moment_vod",
+                quantity=1,
+                idempotency_key="replay-pov",
+                related_report_id="report-7",
+                related_replay_render_job_id="render-job-1",
+                evidence_source="replay_world_vod",
+                player_pov_claimed_from_replay=True,
             )
 
     def test_stripe_contracts_are_server_side_redacted_and_not_for_free_plan(self) -> None:
