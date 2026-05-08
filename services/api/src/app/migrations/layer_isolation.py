@@ -196,16 +196,17 @@ def assert_layer_isolation(
 def verify_layer_isolation(
     *,
     through: str = "L5",
-    observed_schema_objects_by_layer: Mapping[str, Iterable[str]] | None = None,
+    observed_schema_objects_by_layer: Mapping[str, Iterable[str]],
 ) -> tuple[LayerIsolationResult, ...]:
     results: list[LayerIsolationResult] = []
     for layer in layers_through(through):
-        observed = (
-            observed_schema_objects_by_layer[layer]
-            if observed_schema_objects_by_layer is not None
-            and layer in observed_schema_objects_by_layer
-            else expected_schema_objects_through(layer)
-        )
+        try:
+            observed = observed_schema_objects_by_layer[layer]
+        except KeyError as exc:
+            raise ValueError(
+                f"missing observed schema objects for {layer}; layer isolation cannot compare "
+                "the migration plan to itself"
+            ) from exc
         results.append(assert_layer_isolation(observed, layer))
     return tuple(results)
 
