@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
@@ -850,6 +851,9 @@ def test_promotion_policy_blocks_weak_or_unverified_memory__T_L4_CC_009_and_UT_1
         limited_data_contribution=Decimal("0.30"),
         has_observable_success_metric=True,
         last_seen_ranked_game_index=1,
+        lane_state_clear=True,
+        objective_timing_clear=True,
+        resource_allocation_clear=True,
     )
     single_critical = PromotionCandidate(
         weighted_score=Decimal("1.00"),
@@ -979,6 +983,122 @@ def test_pattern_promotion_requires_evidence_thresholds__T_L4_UT_131():
     assert qualifies_for_promotion(active_candidate, "current_focus_habit")
 
 
+def test_timeline_only_memory_promotion_requires_clarity_fields__T_L4_IT_004():
+    clear_timeline_candidate = PromotionCandidate(
+        weighted_score=Decimal("2.20"),
+        unique_matches=3,
+        eligible_occurrences=3,
+        timeline_or_better_occurrences=3,
+        last_seen_ranked_game_index=1,
+        lane_state_clear=True,
+        objective_timing_clear=True,
+        resource_allocation_clear=True,
+    )
+
+    assert qualifies_for_promotion(clear_timeline_candidate, "active_pattern")
+    assert qualifies_for_promotion(clear_timeline_candidate, "current_focus_habit")
+
+    for clarity_field in (
+        "lane_state_clear",
+        "objective_timing_clear",
+        "resource_allocation_clear",
+    ):
+        unclear_candidate = replace(clear_timeline_candidate, **{clarity_field: False})
+        assert not qualifies_for_promotion(unclear_candidate, "active_pattern")
+        assert not qualifies_for_promotion(unclear_candidate, "current_focus_habit")
+
+    vod_supported_candidate = replace(
+        clear_timeline_candidate,
+        has_vod_or_local_log_support=True,
+        lane_state_clear=False,
+        objective_timing_clear=False,
+        resource_allocation_clear=False,
+    )
+    assert qualifies_for_promotion(vod_supported_candidate, "active_pattern")
+    assert qualifies_for_promotion(vod_supported_candidate, "current_focus_habit")
+
+    local_log_supported_candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-local-log",
+                riot_match_id="NA1_4101",
+                support_label="local_log_supported",
+                memory_eligible=True,
+                ranked_game_index=1,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-timeline-unclear-1",
+                riot_match_id="NA1_4102",
+                support_label="timeline_supported",
+                memory_eligible=True,
+                ranked_game_index=2,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-timeline-unclear-2",
+                riot_match_id="NA1_4103",
+                support_label="timeline_supported",
+                memory_eligible=True,
+                ranked_game_index=3,
+            ),
+        )
+    )
+    assert local_log_supported_candidate.has_vod_or_local_log_support
+    assert not local_log_supported_candidate.lane_state_clear
+    assert qualifies_for_promotion(local_log_supported_candidate, "active_pattern")
+    assert qualifies_for_promotion(local_log_supported_candidate, "current_focus_habit")
+
+    clear_timeline_from_findings = promotion_candidate_from_memory_eligible_findings(
+        (
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-clear-timeline-1",
+                riot_match_id="NA1_4201",
+                support_label="timeline_supported",
+                memory_eligible=True,
+                ranked_game_index=1,
+                lane_state_clear=True,
+                objective_timing_clear=True,
+                resource_allocation_clear=True,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-clear-timeline-2",
+                riot_match_id="NA1_4202",
+                support_label="timeline_supported",
+                memory_eligible=True,
+                ranked_game_index=2,
+                lane_state_clear=True,
+                objective_timing_clear=True,
+                resource_allocation_clear=True,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-clear-timeline-3",
+                riot_match_id="NA1_4203",
+                support_label="timeline_supported",
+                memory_eligible=True,
+                ranked_game_index=3,
+                lane_state_clear=True,
+                objective_timing_clear=True,
+                resource_allocation_clear=True,
+            ),
+            MemoryEligibleFindingOccurrence(
+                finding_id="finding-clear-timeline-4",
+                riot_match_id="NA1_4204",
+                support_label="timeline_supported",
+                memory_eligible=True,
+                ranked_game_index=4,
+                lane_state_clear=True,
+                objective_timing_clear=True,
+                resource_allocation_clear=True,
+            ),
+        )
+    )
+    assert clear_timeline_from_findings.timeline_or_better_occurrences == 4
+    assert clear_timeline_from_findings.lane_state_clear
+    assert clear_timeline_from_findings.objective_timing_clear
+    assert clear_timeline_from_findings.resource_allocation_clear
+    assert qualifies_for_promotion(clear_timeline_from_findings, "active_pattern")
+    assert qualifies_for_promotion(clear_timeline_from_findings, "current_focus_habit")
+
+
 def test_pattern_promotion_uses_only_memory_eligible_findings__T_L4_UT_132():
     candidate = promotion_candidate_from_memory_eligible_findings(
         (
@@ -1059,6 +1179,9 @@ def test_promotion_threshold_table_exact_states_and_caps__T_L4_UT_140():
         stat_inferred_contribution=Decimal("0.50"),
         limited_data_contribution=Decimal("0.30"),
         last_seen_ranked_game_index=6,
+        lane_state_clear=True,
+        objective_timing_clear=True,
+        resource_allocation_clear=True,
     )
     current_focus_candidate = PromotionCandidate(
         weighted_score=Decimal("2.20"),
@@ -1069,6 +1192,9 @@ def test_promotion_threshold_table_exact_states_and_caps__T_L4_UT_140():
         limited_data_contribution=Decimal("0.30"),
         is_highest_priority_cluster=True,
         last_seen_ranked_game_index=5,
+        lane_state_clear=True,
+        objective_timing_clear=True,
+        resource_allocation_clear=True,
     )
     lower_priority_candidate = PromotionCandidate(
         weighted_score=Decimal("3.00"),

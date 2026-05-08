@@ -92,6 +92,8 @@ WRONG_DISPUTE_WEIGHT = Decimal("0.00")
 TIMELINE_OR_BETTER_SUPPORT_LABELS = frozenset(
     {"vod_confirmed", "timeline_supported", "local_log_supported"}
 )
+STRONG_MEMORY_SUPPORT_LABELS = frozenset({"vod_confirmed", "local_log_supported"})
+TIMELINE_CLARITY_REQUIRED_PROMOTION_STATES = frozenset({"active_pattern", "current_focus_habit"})
 HABIT_ATTEMPT_STATUSES: tuple[HabitAttemptStatus, ...] = (
     "not_observed",
     "succeeded",
@@ -335,6 +337,10 @@ class PromotionCandidate:
     is_highest_priority_cluster: bool = True
     last_seen_ranked_game_index: int | None = None
     has_evidence_backed_repeatable_cue: bool = True
+    has_vod_or_local_log_support: bool = False
+    lane_state_clear: bool = False
+    objective_timing_clear: bool = False
+    resource_allocation_clear: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,6 +359,9 @@ class MemoryEligibleFindingOccurrence:
     ranked_game_index: int = 1
     same_role_or_champion_family: bool = True
     evidence_backed_repeatable_cue: bool = True
+    lane_state_clear: bool = False
+    objective_timing_clear: bool = False
+    resource_allocation_clear: bool = False
 
     def __post_init__(self) -> None:
         _require_non_empty("finding_id", self.finding_id)
@@ -972,7 +981,22 @@ def qualifies_for_promotion(candidate: PromotionCandidate, state: PromotionState
         and not candidate.has_evidence_backed_repeatable_cue
     ):
         return False
+    if not _has_required_timeline_clarity(candidate, state):
+        return False
     return not (threshold.blocks_unresolved_wrong_dispute and candidate.unresolved_wrong_dispute)
+
+
+def _has_required_timeline_clarity(candidate: PromotionCandidate, state: PromotionState) -> bool:
+    if state not in TIMELINE_CLARITY_REQUIRED_PROMOTION_STATES:
+        return True
+    if candidate.has_vod_or_local_log_support:
+        return True
+    return (
+        candidate.timeline_or_better_occurrences >= 2
+        and candidate.lane_state_clear
+        and candidate.objective_timing_clear
+        and candidate.resource_allocation_clear
+    )
 
 
 def promotion_candidate_from_memory_eligible_findings(
@@ -1046,6 +1070,25 @@ def promotion_candidate_from_memory_eligible_findings(
         ),
         has_evidence_backed_repeatable_cue=all(
             occurrence.evidence_backed_repeatable_cue for occurrence, _ in counted_occurrences
+        ),
+        has_vod_or_local_log_support=any(
+            occurrence.support_label in STRONG_MEMORY_SUPPORT_LABELS
+            for occurrence, _ in counted_occurrences
+        ),
+        lane_state_clear=all(
+            occurrence.lane_state_clear
+            for occurrence, _ in counted_occurrences
+            if occurrence.support_label == "timeline_supported"
+        ),
+        objective_timing_clear=all(
+            occurrence.objective_timing_clear
+            for occurrence, _ in counted_occurrences
+            if occurrence.support_label == "timeline_supported"
+        ),
+        resource_allocation_clear=all(
+            occurrence.resource_allocation_clear
+            for occurrence, _ in counted_occurrences
+            if occurrence.support_label == "timeline_supported"
         ),
     )
 
