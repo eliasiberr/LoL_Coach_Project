@@ -4,14 +4,18 @@ import {
   type CoachingClaim,
   type CoachingFinding,
   type EvidenceItem,
+  type PublicationQualityGateStage,
   type QualityCheck,
   type RawSourceSnapshot,
   type ReportEnvelope,
+  PublicationQualityGateChainIntegrityError,
+  assertPublicationQualityGateChainIntegrity,
   coachCardQualityGateTestIdRegistry,
   coachingSchemaJsonSchemas,
   citationShapeContracts,
   evidenceSourceTypes,
   evidenceScopeHasPlayerPov,
+  expectedPublicationQualityGateManifest,
   futureLayerSchemaStubs,
   futureLayerSchemaStubKinds,
   isEvidenceBackedMajorFinding,
@@ -778,6 +782,7 @@ describe("T-L0-UT-151 first Coach Card quality gate skeleton", () => {
       "T-L2-UT-274",
       "T-CC-IT-012",
       "T-CC-CT-900",
+      "T-L2-SEC-016",
       ...publicationQualityGateStages.map((stage) => stage.test_id),
       "T-L2-UT-311",
       "T-L2-SEC-019",
@@ -1011,6 +1016,85 @@ describe("T-L2-CC-032..046 deterministic publication validator chain", () => {
     ]);
   });
 
+  it("T-L2-SEC-016/T-L2-CC-047 locks the spec-versioned publication gate manifest", () => {
+    assertPublicationQualityGateChainIntegrity();
+
+    expect(expectedPublicationQualityGateManifest.manifest_version).toBe(
+      "PLAN-FR-9.8-066-to-080.v1"
+    );
+    expect(expectedPublicationQualityGateManifest.stage_count).toBe(15);
+    expect(expectedPublicationQualityGateManifest.stages.map((stage) => stage.fr_id)).toEqual([
+      "FR-9.8-066",
+      "FR-9.8-067",
+      "FR-9.8-068",
+      "FR-9.8-069",
+      "FR-9.8-070",
+      "FR-9.8-071",
+      "FR-9.8-072",
+      "FR-9.8-073",
+      "FR-9.8-074",
+      "FR-9.8-075",
+      "FR-9.8-076",
+      "FR-9.8-077",
+      "FR-9.8-078",
+      "FR-9.8-079",
+      "FR-9.8-080"
+    ]);
+    expect(
+      publicationQualityGateStages.map(
+        ({ gate_id, test_id, blocked_resource, default_recovery_action }) => ({
+          gate_id,
+          test_id,
+          blocked_resource,
+          default_recovery_action
+        })
+      )
+    ).toEqual(
+      expectedPublicationQualityGateManifest.stages.map(
+        ({ gate_id, test_id, blocked_resource, default_recovery_action }) => ({
+          gate_id,
+          test_id,
+          blocked_resource,
+          default_recovery_action
+        })
+      )
+    );
+  });
+
+  it("throws before publication when the gate chain is skipped, duplicated, reordered, unknown, or silently changed", () => {
+    const skippedStages = publicationQualityGateStages.slice(1) as PublicationQualityGateStage[];
+    const duplicatedStages = [
+      publicationQualityGateStages[0],
+      publicationQualityGateStages[0],
+      ...publicationQualityGateStages.slice(2)
+    ] as PublicationQualityGateStage[];
+    const reorderedStages = [...publicationQualityGateStages] as PublicationQualityGateStage[];
+    const unknownStages = [...publicationQualityGateStages] as PublicationQualityGateStage[];
+    const silentNoOpStages = [...publicationQualityGateStages] as PublicationQualityGateStage[];
+
+    [reorderedStages[0], reorderedStages[1]] = [reorderedStages[1]!, reorderedStages[0]!];
+    unknownStages[0] = {
+      ...unknownStages[0]!,
+      gate_id: "unknown_gate"
+    } as unknown as PublicationQualityGateStage;
+    silentNoOpStages[0] = {
+      ...silentNoOpStages[0]!,
+      blocked_resource: ""
+    } as unknown as PublicationQualityGateStage;
+
+    for (const stages of [
+      skippedStages,
+      duplicatedStages,
+      reorderedStages,
+      unknownStages,
+      silentNoOpStages
+    ]) {
+      expect(() => runPublicationQualityGateChain(report(), {}, { stages })).toThrow(
+        PublicationQualityGateChainIntegrityError
+      );
+    }
+  });
+
   it("records exactly one blocking check for each isolated gate violation", () => {
     for (const stage of publicationQualityGateStages) {
       const result = runPublicationQualityGateChain(report(), {
@@ -1151,6 +1235,7 @@ describe("T-L2-CC-032..046 deterministic publication validator chain", () => {
       expect(registeredIds.has(stage.test_id)).toBe(true);
     }
     expect(registeredIds.has("T-L2-UT-311")).toBe(true);
+    expect(registeredIds.has("T-L2-SEC-016")).toBe(true);
     expect(registeredIds.has("T-L2-SEC-019")).toBe(true);
     expect(registeredIds.has("T-L2-CC-047")).toBe(true);
     expect(registeredIds.has("T-L2-IT-900")).toBe(true);

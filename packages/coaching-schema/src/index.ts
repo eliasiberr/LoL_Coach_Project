@@ -468,6 +468,12 @@ export const coachCardQualityGateTestIdRegistry = [
     replacement_id: null
   },
   {
+    test_id: "T-L2-SEC-016",
+    title: "Publication source eligibility blocks inactive or deleted sources",
+    status: "active",
+    replacement_id: null
+  },
+  {
     test_id: "T-L2-CC-032",
     title: "Quality gate class: source_eligibility",
     status: "active",
@@ -589,6 +595,118 @@ export const coachCardQualityGateTestIdRegistry = [
   }
 ] as const;
 
+export const expectedPublicationQualityGateManifest = {
+  manifest_version: "PLAN-FR-9.8-066-to-080.v1",
+  stage_count: 15,
+  stages: [
+    {
+      fr_id: "FR-9.8-066",
+      gate_id: "source_eligibility",
+      test_id: "T-L2-CC-032",
+      blocked_resource: "source_sessions",
+      default_recovery_action: "block"
+    },
+    {
+      fr_id: "FR-9.8-067",
+      gate_id: "evidence_normalization",
+      test_id: "T-L2-CC-033",
+      blocked_resource: "evidence_items",
+      default_recovery_action: "retry"
+    },
+    {
+      fr_id: "FR-9.8-068",
+      gate_id: "candidate_claim_generation",
+      test_id: "T-L2-CC-034",
+      blocked_resource: "coaching_claims",
+      default_recovery_action: "retry"
+    },
+    {
+      fr_id: "FR-9.8-069",
+      gate_id: "model_structured_output",
+      test_id: "T-L2-CC-035",
+      blocked_resource: "player_match_reports",
+      default_recovery_action: "retry"
+    },
+    {
+      fr_id: "FR-9.8-070",
+      gate_id: "claim_evidence_compatibility",
+      test_id: "T-L2-CC-036",
+      blocked_resource: "claim_evidence_refs",
+      default_recovery_action: "downgrade"
+    },
+    {
+      fr_id: "FR-9.8-071",
+      gate_id: "timestamp_alignment",
+      test_id: "T-L2-CC-037",
+      blocked_resource: "evidence_items",
+      default_recovery_action: "downgrade"
+    },
+    {
+      fr_id: "FR-9.8-072",
+      gate_id: "role_rank_fit",
+      test_id: "T-L2-CC-038",
+      blocked_resource: "coaching_claims",
+      default_recovery_action: "retry"
+    },
+    {
+      fr_id: "FR-9.8-073",
+      gate_id: "actionability",
+      test_id: "T-L2-CC-039",
+      blocked_resource: "player_match_reports",
+      default_recovery_action: "retry"
+    },
+    {
+      fr_id: "FR-9.8-074",
+      gate_id: "positive_evidence",
+      test_id: "T-L2-CC-040",
+      blocked_resource: "coaching_findings",
+      default_recovery_action: "downgrade"
+    },
+    {
+      fr_id: "FR-9.8-075",
+      gate_id: "prioritization",
+      test_id: "T-L2-CC-041",
+      blocked_resource: "player_match_reports",
+      default_recovery_action: "retry"
+    },
+    {
+      fr_id: "FR-9.8-076",
+      gate_id: "final_prose",
+      test_id: "T-L2-CC-042",
+      blocked_resource: "player_match_reports",
+      default_recovery_action: "retry"
+    },
+    {
+      fr_id: "FR-9.8-077",
+      gate_id: "publication",
+      test_id: "T-L2-CC-043",
+      blocked_resource: "player_match_reports",
+      default_recovery_action: "block"
+    },
+    {
+      fr_id: "FR-9.8-078",
+      gate_id: "memory_eligibility",
+      test_id: "T-L2-CC-044",
+      blocked_resource: "mistake_pattern_occurrences",
+      default_recovery_action: "retract"
+    },
+    {
+      fr_id: "FR-9.8-079",
+      gate_id: "chat_retrieval",
+      test_id: "T-L2-CC-045",
+      blocked_resource: "coach_chat_messages",
+      default_recovery_action: "block"
+    },
+    {
+      fr_id: "FR-9.8-080",
+      gate_id: "chat_answer",
+      test_id: "T-L2-CC-046",
+      blocked_resource: "coach_chat_messages",
+      default_recovery_action: "block"
+    }
+  ]
+} as const;
+
 export const publicationQualityGateStages = [
   {
     gate_id: "source_eligibility",
@@ -687,6 +805,13 @@ export type PublicationQualityGateId = PublicationQualityGateStage["gate_id"];
 export type PublicationQualityGateRecoveryAction =
   PublicationQualityGateStage["default_recovery_action"];
 
+export class PublicationQualityGateChainIntegrityError extends Error {
+  constructor(reason: string) {
+    super(`Publication quality gate chain integrity violation: ${reason}`);
+    this.name = "PublicationQualityGateChainIntegrityError";
+  }
+}
+
 export interface PublicationQualityGateProbe {
   status: QualityCheckStatus;
   error_code: string | null;
@@ -718,6 +843,87 @@ export interface PublicationQualityGateChainResult {
   chat_allowed: boolean;
   decisions: PublicationQualityGateDecision[];
   blocking_checks: QualityCheck[];
+}
+
+export interface PublicationQualityGateChainOptions {
+  stages?: readonly PublicationQualityGateStage[];
+}
+
+export function assertPublicationQualityGateChainIntegrity(
+  stages: readonly PublicationQualityGateStage[] = publicationQualityGateStages
+): void {
+  const expectedStages = expectedPublicationQualityGateManifest.stages;
+  const activeRegistryIds = new Set(
+    coachCardQualityGateTestIdRegistry
+      .filter((entry) => entry.status === "active")
+      .map((entry) => entry.test_id)
+  );
+  const seenGateIds = new Set<string>();
+  const seenTestIds = new Set<string>();
+
+  if (stages.length !== expectedPublicationQualityGateManifest.stage_count) {
+    throw new PublicationQualityGateChainIntegrityError(
+      `expected ${expectedPublicationQualityGateManifest.stage_count} stages from ${expectedPublicationQualityGateManifest.manifest_version}, received ${stages.length}`
+    );
+  }
+
+  for (let index = 0; index < expectedStages.length; index += 1) {
+    const expectedStage = expectedStages[index];
+    const stage = stages[index];
+
+    if (expectedStage === undefined) {
+      throw new PublicationQualityGateChainIntegrityError(
+        `missing manifest stage at index ${index}`
+      );
+    }
+
+    if (stage === undefined) {
+      throw new PublicationQualityGateChainIntegrityError(
+        `missing stage ${expectedStage.gate_id} at index ${index}`
+      );
+    }
+
+    if (seenGateIds.has(stage.gate_id)) {
+      throw new PublicationQualityGateChainIntegrityError(
+        `duplicated gate_id ${stage.gate_id} at index ${index}`
+      );
+    }
+    seenGateIds.add(stage.gate_id);
+
+    if (seenTestIds.has(stage.test_id)) {
+      throw new PublicationQualityGateChainIntegrityError(
+        `duplicated test_id ${stage.test_id} at index ${index}`
+      );
+    }
+    seenTestIds.add(stage.test_id);
+
+    for (const field of [
+      "gate_id",
+      "test_id",
+      "blocked_resource",
+      "default_recovery_action"
+    ] as const) {
+      if (stage[field] !== expectedStage[field]) {
+        throw new PublicationQualityGateChainIntegrityError(
+          `stage ${index} expected ${field}=${expectedStage[field]} for ${expectedStage.fr_id}, received ${stage[field]}`
+        );
+      }
+    }
+
+    if (!activeRegistryIds.has(expectedStage.test_id)) {
+      throw new PublicationQualityGateChainIntegrityError(
+        `expected active TDD owner ${expectedStage.test_id} for ${expectedStage.gate_id}`
+      );
+    }
+  }
+
+  for (const requiredCompanionId of ["T-L2-SEC-016", "T-L2-CC-047"] as const) {
+    if (!activeRegistryIds.has(requiredCompanionId)) {
+      throw new PublicationQualityGateChainIntegrityError(
+        `expected active companion TDD owner ${requiredCompanionId}`
+      );
+    }
+  }
 }
 
 export interface RawSourceSnapshot {
@@ -1490,13 +1696,18 @@ export function validateFirstCoachCardQualityGate(
 
 export function runPublicationQualityGateChain(
   report: ReportEnvelope,
-  probes: PublicationQualityGateProbeMap = {}
+  probes: PublicationQualityGateProbeMap = {},
+  options: PublicationQualityGateChainOptions = {}
 ): PublicationQualityGateChainResult {
+  const stages = options.stages ?? publicationQualityGateStages;
+  assertPublicationQualityGateChainIntegrity(stages);
+
   const firstCoachCardResult = validateFirstCoachCardQualityGate(report);
   const decisions: PublicationQualityGateDecision[] = [];
 
-  for (const stage of publicationQualityGateStages) {
-    const probe = probes[stage.gate_id] ?? defaultPublicationQualityGateProbe(stage, firstCoachCardResult);
+  for (const stage of stages) {
+    const probe =
+      probes[stage.gate_id] ?? defaultPublicationQualityGateProbe(stage, firstCoachCardResult);
     const check = createPublicationQualityGateCheck(report, stage, probe);
     const blocksPublication = check.status === "blocked" || check.blocking;
     const recoveryAction = probe.recovery_action ?? stage.default_recovery_action;
