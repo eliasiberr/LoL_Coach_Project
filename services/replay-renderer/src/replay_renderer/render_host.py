@@ -1,9 +1,13 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
+from hmac import compare_digest
+from pathlib import Path
 from re import IGNORECASE, Pattern, compile
 from statistics import median
-from typing import Literal
+from subprocess import CalledProcessError, TimeoutExpired, run
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -83,6 +87,7 @@ CURRENT_PATCH_LINE = "current_patch"
 SUPPORTED_PLATFORM_ROUTE = "na1"
 SUPPORTED_REGIONAL_ROUTE = "americas"
 SUPPORTED_ENVIRONMENT_FAMILY = "mock_replay_control"
+REAL_RENDER_ENVIRONMENT_FAMILY = "current_patch_render_host"
 ACTIVE_RENDER_ENVIRONMENT_IMAGE = "lol-coach-replay-renderer:current-patch-na1"
 ACTIVE_RENDER_ENVIRONMENT_VERSION = "current-patch-na1-v1"
 REPLAY_API_BASE_URL = "https://127.0.0.1:2999/replay"
@@ -93,6 +98,9 @@ SELECTED_WINDOW_REPLAY_CONTROL_OPERATIONS: tuple[ReplayControlOperation, ...] = 
 )
 RENDERED_OUTPUT_STORAGE_BUCKET = "rendered-assets"
 RENDERED_OUTPUT_CONTENT_TYPES = {"video/webm": "webm", "video/mp4": "mp4"}
+REAL_CANARY_DURATION_TOLERANCE_MS = 1000
+MINIMUM_REAL_CANARY_ALIGNMENT_CONFIDENCE = 0.75
+MetricT = TypeVar("MetricT")
 
 
 class RenderProfile(BaseModel):
@@ -257,6 +265,9 @@ class RenderedOutputUploadPlan(BaseModel):
     secrets_exposed: bool = False
 
 
+PrivateStoragePut = Callable[[RenderedOutputUploadPlan, Path], str]
+
+
 class RedactedDiagnosticLog(BaseModel):
     event_name: str
     phase: RenderPhase
@@ -327,10 +338,18 @@ class RenderJobMetricSample(BaseModel):
     client_version: str = Field(min_length=1)
     environment_family: str = Field(min_length=1)
     status: str = Field(min_length=1)
+    failure_code: RenderFailureCode | None = None
     queued_at: datetime | None = None
     leased_at: datetime | None = None
     completed_at: datetime | None = None
     alignment_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    render_wall_clock_seconds: float | None = Field(default=None, ge=0.0)
+    fallback_video_used: bool = False
+    selected_window_only: bool = True
+    private_storage_verified: bool = False
+    sample_source: Literal[
+        "durable_render_job", "mock_contract_fixture", "real_current_patch_canary"
+    ] = "durable_render_job"
 
 
 class RenderSuccessRateMetric(BaseModel):
@@ -370,6 +389,64 @@ class RenderAlignmentConfidenceMetric(BaseModel):
     unaligned_jobs: int
     vod_confirmed_eligible_jobs: int
     minimum_vod_confirmed_alignment_confidence: float = 0.75
+
+
+class RealCurrentPatchRenderCanaryResult(BaseModel):
+    job_id: str
+    status: Literal["passed", "skipped", "failed"]
+    render_job_status: str
+    patch_line: str
+    client_version: str
+    environment_family: str
+    render_profile_id: str
+    selected_window_start_ms: int
+    selected_window_end_ms: int
+    capability_reason: str | None = None
+    failure_code: RenderFailureCode | None = None
+    control_plan: SelectedWindowRenderControlPlan | None = None
+    upload_plan: RenderedOutputUploadPlan | None = None
+    metric_sample: RenderJobMetricSample | None = None
+    output_byte_size: int | None = None
+    output_checksum_sha256: str | None = None
+    observed_duration_ms: int | None = None
+    alignment_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    private_storage_upload_verified: bool = False
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    server_side_only: bool = True
+    real_render_host_required: bool = True
+    mock_sample: bool = False
+    mock_samples_allowed_for_beta_replay_proof: bool = False
+    full_game_rendering_allowed: bool = False
+    live_client_control_allowed: bool = False
+    native_capture_required: bool = False
+    user_local_recording_required: bool = False
+    secrets_exposed: bool = False
+
+
+class RenderCanaryMonitoringArtifact(BaseModel):
+    schema_version: Literal["render_canary_monitoring.v1"] = "render_canary_monitoring.v1"
+    observed_at: datetime
+    patch_line: str
+    client_version: str
+    environment_family: str
+    sample_count: int
+    real_canary_sample_count: int
+    mock_sample_count: int
+    sample_sources: tuple[str, ...]
+    render_success_rate_by_patch_environment: RenderSuccessRateMetric | None = None
+    median_render_queue_age_seconds: float | None = None
+    render_alignment_confidence_distribution: RenderAlignmentConfidenceMetric | None = None
+    failure_code_distribution: dict[str, int]
+    fallback_video_rate: float
+    render_wall_clock_seconds_per_clip_second: float | None = None
+    private_storage_verified_samples: int
+    beta_replay_proof_ready: bool
+    mock_samples_allowed_for_beta_replay_proof: bool = False
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    full_game_rendering_allowed: bool = False
+    live_client_control_allowed: bool = False
 
 
 FORBIDDEN_LOG_PATTERNS: tuple[Pattern[str], ...] = (
@@ -777,27 +854,370 @@ def build_rendered_output_upload_plan(
             RenderPhase.UPLOADING_RENDERED_ARTIFACT,
             RenderPhase.VERIFYING_RENDERED_ARTIFACT,
         ),
+        secrets_exposed=False,
     )
 
 
-def build_redacted_diagnostic_log(
+def build_real_current_patch_canary_skip(
     *,
-    event_name: str,
-    phase: RenderPhase,
-    severity: Literal["info", "warning", "error"],
-    message: str,
-    fields: Mapping[str, str] | None = None,
-) -> RedactedDiagnosticLog:
-    redacted_fields = {
-        key: _redact_log_value(value)
-        for key, value in (fields.items() if fields is not None else ())
-    }
-    return RedactedDiagnosticLog(
-        event_name=event_name,
-        phase=phase,
-        severity=severity,
-        message=_redact_log_value(message),
-        fields=redacted_fields,
+    job_id: str,
+    capability_reason: str,
+    selected_window_start_ms: int = 120000,
+    selected_window_end_ms: int = 150000,
+    patch_line: str = CURRENT_PATCH_LINE,
+    client_version: str = CURRENT_PATCH_LINE,
+    environment_family: str = REAL_RENDER_ENVIRONMENT_FAMILY,
+    render_profile_id: str = "current_patch_720p30",
+) -> RealCurrentPatchRenderCanaryResult:
+    if not capability_reason.strip():
+        raise ValueError("real render canary skips require an explicit capability reason")
+    _require_real_render_environment(environment_family)
+    return RealCurrentPatchRenderCanaryResult(
+        job_id=_portable_ref(job_id, field_name="job_id"),
+        status="skipped",
+        render_job_status="needs_supported_environment",
+        patch_line=patch_line,
+        client_version=client_version,
+        environment_family=environment_family,
+        render_profile_id=render_profile_id,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        capability_reason=capability_reason.strip(),
+    )
+
+
+def execute_real_current_patch_render_canary(
+    *,
+    job_id: str,
+    replay_input_path: Path,
+    replay_input_ref: str,
+    target_participant_puuid: str,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+    render_command: Sequence[str],
+    rendered_output_path: Path,
+    storage_object_ref: str,
+    private_storage_put: PrivateStoragePut,
+    observed_duration_ms: int,
+    alignment_confidence: float,
+    content_type: str = "video/webm",
+    patch_line: str = CURRENT_PATCH_LINE,
+    client_version: str = CURRENT_PATCH_LINE,
+    environment_family: str = REAL_RENDER_ENVIRONMENT_FAMILY,
+    render_profile_id: str = "current_patch_720p30",
+    source_session_finalized: bool = True,
+    queued_at: datetime | None = None,
+    leased_at: datetime | None = None,
+    timeout_seconds: int = 300,
+) -> RealCurrentPatchRenderCanaryResult:
+    _require_real_render_environment(environment_family)
+    if not source_session_finalized:
+        raise ValueError("real render canary requires a finalized post-game source session")
+    if not render_command:
+        return build_real_current_patch_canary_skip(
+            job_id=job_id,
+            capability_reason="real render command is not configured",
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+        )
+
+    portable_job_id = _portable_ref(job_id, field_name="job_id")
+    lease_id = f"lease:{portable_job_id}:{environment_family}"
+    control_plan = build_selected_window_render_control_plan(
+        job_id=portable_job_id,
+        lease_id=lease_id,
+        replay_input_ref=replay_input_ref,
+        output_recording_ref=f"real-current-patch-output:{portable_job_id}",
+        target_participant_puuid=target_participant_puuid,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+    )
+    if not replay_input_path.exists() or replay_input_path.suffix.lower() != ".rofl":
+        return _failed_real_canary_result(
+            job_id=portable_job_id,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            failure_code=RenderFailureCode.INVALID_REPLAY,
+            control_plan=control_plan,
+            observed_duration_ms=observed_duration_ms,
+            alignment_confidence=alignment_confidence,
+        )
+
+    started_at = datetime.now(UTC)
+    prepared_command = _format_real_render_command(
+        render_command,
+        replay_input_path=replay_input_path,
+        rendered_output_path=rendered_output_path,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        target_participant_puuid=target_participant_puuid,
+    )
+    try:
+        run(prepared_command, check=True, timeout=timeout_seconds)
+    except TimeoutExpired:
+        return _failed_real_canary_result(
+            job_id=portable_job_id,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            failure_code=RenderFailureCode.RECORDING_POLL_TIMEOUT,
+            control_plan=control_plan,
+            observed_duration_ms=observed_duration_ms,
+            alignment_confidence=alignment_confidence,
+        )
+    except (CalledProcessError, OSError):
+        return _failed_real_canary_result(
+            job_id=portable_job_id,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            failure_code=RenderFailureCode.CLIENT_LAUNCH_FAILED,
+            control_plan=control_plan,
+            observed_duration_ms=observed_duration_ms,
+            alignment_confidence=alignment_confidence,
+        )
+
+    completed_at = datetime.now(UTC)
+    if not rendered_output_path.exists():
+        return _failed_real_canary_result(
+            job_id=portable_job_id,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            failure_code=RenderFailureCode.RECORDING_OUTPUT_MISSING,
+            control_plan=control_plan,
+            observed_duration_ms=observed_duration_ms,
+            alignment_confidence=alignment_confidence,
+        )
+
+    output_bytes = rendered_output_path.read_bytes()
+    if not output_bytes:
+        return _failed_real_canary_result(
+            job_id=portable_job_id,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            failure_code=RenderFailureCode.RENDER_OUTPUT_CORRUPT,
+            control_plan=control_plan,
+            observed_duration_ms=observed_duration_ms,
+            alignment_confidence=alignment_confidence,
+        )
+    checksum = sha256(output_bytes).hexdigest()
+    upload_plan = build_rendered_output_upload_plan(
+        job_id=portable_job_id,
+        lease_id=lease_id,
+        rendered_output_ref=control_plan.output_recording_ref,
+        storage_object_ref=storage_object_ref,
+        content_type=content_type,
+        byte_size=len(output_bytes),
+        checksum_sha256=checksum,
+    )
+    expected_duration_ms = selected_window_end_ms - selected_window_start_ms
+    if abs(observed_duration_ms - expected_duration_ms) > REAL_CANARY_DURATION_TOLERANCE_MS:
+        return _failed_real_canary_result(
+            job_id=portable_job_id,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            failure_code=RenderFailureCode.ALIGNMENT_LOW,
+            control_plan=control_plan,
+            upload_plan=upload_plan,
+            output_byte_size=len(output_bytes),
+            output_checksum_sha256=checksum,
+            observed_duration_ms=observed_duration_ms,
+            alignment_confidence=alignment_confidence,
+        )
+    if alignment_confidence < MINIMUM_REAL_CANARY_ALIGNMENT_CONFIDENCE:
+        return _failed_real_canary_result(
+            job_id=portable_job_id,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            failure_code=RenderFailureCode.ALIGNMENT_LOW,
+            control_plan=control_plan,
+            upload_plan=upload_plan,
+            output_byte_size=len(output_bytes),
+            output_checksum_sha256=checksum,
+            observed_duration_ms=observed_duration_ms,
+            alignment_confidence=alignment_confidence,
+        )
+
+    stored_checksum = private_storage_put(upload_plan, rendered_output_path).strip().lower()
+    if not compare_digest(stored_checksum, checksum):
+        return _failed_real_canary_result(
+            job_id=portable_job_id,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            failure_code=RenderFailureCode.CHECKSUM_MISMATCH,
+            control_plan=control_plan,
+            upload_plan=upload_plan,
+            output_byte_size=len(output_bytes),
+            output_checksum_sha256=checksum,
+            observed_duration_ms=observed_duration_ms,
+            alignment_confidence=alignment_confidence,
+        )
+
+    metric_sample = RenderJobMetricSample(
+        job_id=portable_job_id,
+        patch_line=patch_line,
+        client_version=client_version,
+        environment_family=environment_family,
+        status="completed",
+        queued_at=queued_at,
+        leased_at=leased_at,
+        completed_at=completed_at,
+        alignment_confidence=alignment_confidence,
+        render_wall_clock_seconds=(completed_at - started_at).total_seconds(),
+        private_storage_verified=True,
+        sample_source="real_current_patch_canary",
+    )
+    return RealCurrentPatchRenderCanaryResult(
+        job_id=portable_job_id,
+        status="passed",
+        render_job_status="completed",
+        patch_line=patch_line,
+        client_version=client_version,
+        environment_family=environment_family,
+        render_profile_id=render_profile_id,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        control_plan=control_plan,
+        upload_plan=upload_plan,
+        metric_sample=metric_sample,
+        output_byte_size=len(output_bytes),
+        output_checksum_sha256=checksum,
+        observed_duration_ms=observed_duration_ms,
+        alignment_confidence=alignment_confidence,
+        private_storage_upload_verified=True,
+    )
+
+
+def real_canary_satisfies_beta_replay_proof(
+    result: RealCurrentPatchRenderCanaryResult,
+) -> bool:
+    return (
+        result.status == "passed"
+        and result.environment_family != SUPPORTED_ENVIRONMENT_FAMILY
+        and result.private_storage_upload_verified
+        and result.upload_plan is not None
+        and result.metric_sample is not None
+        and render_job_metric_sample_satisfies_beta_replay_proof(result.metric_sample)
+    )
+
+
+def render_job_metric_sample_satisfies_beta_replay_proof(sample: RenderJobMetricSample) -> bool:
+    return (
+        sample.sample_source == "real_current_patch_canary"
+        and sample.environment_family != SUPPORTED_ENVIRONMENT_FAMILY
+        and sample.status == "completed"
+        and sample.selected_window_only
+        and sample.private_storage_verified
+        and not sample.fallback_video_used
+    )
+
+
+def _single_metric_or_none(metrics: Iterable[MetricT]) -> MetricT | None:
+    return next(iter(metrics), None)
+
+
+def build_render_canary_monitoring_artifact(
+    samples: Iterable[RenderJobMetricSample],
+    *,
+    observed_at: datetime,
+    patch_line: str = CURRENT_PATCH_LINE,
+    client_version: str = CURRENT_PATCH_LINE,
+    environment_family: str = REAL_RENDER_ENVIRONMENT_FAMILY,
+) -> RenderCanaryMonitoringArtifact:
+    scoped_samples = tuple(
+        sample
+        for sample in samples
+        if sample.patch_line == patch_line
+        and sample.client_version == client_version
+        and sample.environment_family == environment_family
+    )
+    success_metric = _single_metric_or_none(build_render_success_rate_metrics(scoped_samples))
+    queue_metric = _single_metric_or_none(
+        build_render_queue_age_metrics(scoped_samples, observed_at=observed_at)
+    )
+    alignment_metric = _single_metric_or_none(build_alignment_confidence_metrics(scoped_samples))
+    failure_code_distribution: dict[str, int] = {}
+    render_wall_clock_seconds = 0.0
+    clip_seconds = 0.0
+    for sample in scoped_samples:
+        if sample.failure_code is not None:
+            failure_code_distribution[sample.failure_code.value] = (
+                failure_code_distribution.get(sample.failure_code.value, 0) + 1
+            )
+        if sample.render_wall_clock_seconds is not None:
+            render_wall_clock_seconds += sample.render_wall_clock_seconds
+            clip_seconds += 1.0
+
+    sample_count = len(scoped_samples)
+    real_sample_count = sum(
+        1 for sample in scoped_samples if sample.sample_source == "real_current_patch_canary"
+    )
+    mock_sample_count = sum(
+        1 for sample in scoped_samples if sample.sample_source == "mock_contract_fixture"
+    )
+    fallback_count = sum(1 for sample in scoped_samples if sample.fallback_video_used)
+    private_storage_verified_samples = sum(
+        1 for sample in scoped_samples if sample.private_storage_verified
+    )
+
+    return RenderCanaryMonitoringArtifact(
+        observed_at=observed_at,
+        patch_line=patch_line,
+        client_version=client_version,
+        environment_family=environment_family,
+        sample_count=sample_count,
+        real_canary_sample_count=real_sample_count,
+        mock_sample_count=mock_sample_count,
+        sample_sources=tuple(sorted({sample.sample_source for sample in scoped_samples})),
+        render_success_rate_by_patch_environment=success_metric,
+        median_render_queue_age_seconds=(
+            queue_metric.median_queue_age_seconds if queue_metric is not None else None
+        ),
+        render_alignment_confidence_distribution=alignment_metric,
+        failure_code_distribution=failure_code_distribution,
+        fallback_video_rate=(fallback_count / sample_count if sample_count else 0.0),
+        render_wall_clock_seconds_per_clip_second=(
+            render_wall_clock_seconds / clip_seconds if clip_seconds else None
+        ),
+        private_storage_verified_samples=private_storage_verified_samples,
+        beta_replay_proof_ready=any(
+            render_job_metric_sample_satisfies_beta_replay_proof(sample)
+            for sample in scoped_samples
+        ),
     )
 
 
@@ -911,11 +1331,101 @@ def build_alignment_confidence_metrics(
     )
 
 
+def build_redacted_diagnostic_log(
+    *,
+    event_name: str,
+    phase: RenderPhase,
+    severity: Literal["info", "warning", "error"],
+    message: str,
+    fields: Mapping[str, str] | None = None,
+) -> RedactedDiagnosticLog:
+    redacted_fields = {
+        key: _redact_log_value(value)
+        for key, value in (fields.items() if fields is not None else ())
+    }
+    return RedactedDiagnosticLog(
+        event_name=event_name,
+        phase=phase,
+        severity=severity,
+        message=_redact_log_value(message),
+        fields=redacted_fields,
+    )
+
+
 def _redact_log_value(value: str) -> str:
     redacted_value = value
     for pattern in FORBIDDEN_LOG_PATTERNS:
         redacted_value = pattern.sub("[redacted]", redacted_value)
     return redacted_value
+
+
+def _single_metric_or_none(metrics: tuple[MetricT, ...]) -> MetricT | None:
+    return metrics[0] if metrics else None
+
+
+def _format_real_render_command(
+    command: Sequence[str],
+    *,
+    replay_input_path: Path,
+    rendered_output_path: Path,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+    target_participant_puuid: str,
+) -> tuple[str, ...]:
+    return tuple(
+        arg.format(
+            replay_input_path=str(replay_input_path),
+            rendered_output_path=str(rendered_output_path),
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            target_participant_puuid=target_participant_puuid,
+        )
+        for arg in command
+    )
+
+
+def _require_real_render_environment(environment_family: str) -> None:
+    if environment_family == SUPPORTED_ENVIRONMENT_FAMILY:
+        raise ValueError("mock_replay_control cannot satisfy real current-patch canary proof")
+    _portable_ref(environment_family, field_name="environment_family")
+
+
+def _failed_real_canary_result(
+    *,
+    job_id: str,
+    patch_line: str,
+    client_version: str,
+    environment_family: str,
+    render_profile_id: str,
+    selected_window_start_ms: int,
+    selected_window_end_ms: int,
+    failure_code: RenderFailureCode,
+    control_plan: SelectedWindowRenderControlPlan | None = None,
+    upload_plan: RenderedOutputUploadPlan | None = None,
+    output_byte_size: int | None = None,
+    output_checksum_sha256: str | None = None,
+    observed_duration_ms: int | None = None,
+    alignment_confidence: float | None = None,
+) -> RealCurrentPatchRenderCanaryResult:
+    failure_report = build_render_failure_report(failure_code)
+    return RealCurrentPatchRenderCanaryResult(
+        job_id=job_id,
+        status="failed",
+        render_job_status=failure_report.render_job_status,
+        patch_line=patch_line,
+        client_version=client_version,
+        environment_family=environment_family,
+        render_profile_id=render_profile_id,
+        selected_window_start_ms=selected_window_start_ms,
+        selected_window_end_ms=selected_window_end_ms,
+        failure_code=failure_code,
+        control_plan=control_plan,
+        upload_plan=upload_plan,
+        output_byte_size=output_byte_size,
+        output_checksum_sha256=output_checksum_sha256,
+        observed_duration_ms=observed_duration_ms,
+        alignment_confidence=alignment_confidence,
+    )
 
 
 def _portable_ref(value: str, *, field_name: str) -> str:

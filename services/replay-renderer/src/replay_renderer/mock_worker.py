@@ -8,7 +8,9 @@ from pydantic import BaseModel
 
 from replay_renderer.render_host import (
     PatchRolloverCanaryGateDecision,
+    RealCurrentPatchRenderCanaryResult,
     RedactedDiagnosticLog,
+    RenderCanaryMonitoringArtifact,
     RenderAlignmentConfidenceMetric,
     RenderedOutputUploadPlan,
     RenderFailureCode,
@@ -25,6 +27,8 @@ from replay_renderer.render_host import (
     build_alignment_confidence_metrics,
     build_heartbeat_event,
     build_lease_expiry_decision,
+    build_real_current_patch_canary_skip,
+    build_render_canary_monitoring_artifact,
     build_redacted_diagnostic_log,
     build_render_failure_report,
     build_render_queue_age_metrics,
@@ -139,6 +143,34 @@ def render_host_patch_rollover_gate_preview(
         render_success_rate_gate_passed=render_success_rate_gate_passed,
         cost_gate_passed=cost_gate_passed,
         policy_gate_passed=policy_gate_passed,
+    )
+
+
+@app.get("/render-host/canary/current-patch")
+def render_host_current_patch_real_canary() -> RealCurrentPatchRenderCanaryResult:
+    return build_real_current_patch_canary_skip(
+        job_id="real-canary-not-configured",
+        capability_reason="mock worker has no real League client or replay render host configured",
+    )
+
+
+@app.get("/render-host/metrics/real-current-patch-canary")
+def render_host_real_current_patch_canary_metrics() -> RenderCanaryMonitoringArtifact:
+    observed_at = datetime(2026, 5, 8, 12, 0, tzinfo=UTC)
+    return build_render_canary_monitoring_artifact(
+        (
+            RenderJobMetricSample(
+                job_id="mock-contract-sample",
+                patch_line="current_patch",
+                client_version="current_patch",
+                environment_family="mock_replay_control",
+                status="completed",
+                sample_source="mock_contract_fixture",
+                private_storage_verified=True,
+            ),
+        ),
+        observed_at=observed_at,
+        environment_family="mock_replay_control",
     )
 
 

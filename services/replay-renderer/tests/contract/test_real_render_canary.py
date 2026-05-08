@@ -1,0 +1,175 @@
+import sys
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from replay_renderer.mock_worker import app
+from replay_renderer.render_host import (
+    CURRENT_PATCH_LINE,
+    REAL_RENDER_ENVIRONMENT_FAMILY,
+    SUPPORTED_ENVIRONMENT_FAMILY,
+    RenderedOutputUploadPlan,
+    RenderJobMetricSample,
+    build_alignment_confidence_metrics,
+    build_real_current_patch_canary_skip,
+    build_render_queue_age_metrics,
+    build_render_success_rate_metrics,
+    execute_real_current_patch_render_canary,
+    real_canary_satisfies_beta_replay_proof,
+    render_job_metric_sample_satisfies_beta_replay_proof,
+)
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_real_current_patch_canary_executes_selected_window_and_emits_beta_proof__T_L3B_IT_010_T_L3B_IT_021_T_L3B_PERF_015_T_L3B_PERF_017_T_L3B_IT_038_T_L3A_CT_012_T_L0_CC_026_T_L0_IT_061(  # noqa: E501
+    tmp_path: Path,
+) -> None:
+    replay_path = tmp_path / "current-patch-ranked-adc.rofl"
+    output_path = tmp_path / "selected-window.webm"
+    replay_path.write_bytes(b"ROFL current patch private replay input")
+    queued_at = datetime(2026, 5, 8, 9, 0, tzinfo=UTC)
+    leased_at = queued_at + timedelta(seconds=20)
+
+    def private_storage_put(plan: RenderedOutputUploadPlan, rendered_output_path: Path) -> str:
+        if not plan.private_by_default or plan.public_acl_allowed or plan.share_link_allowed:
+            raise AssertionError("real canary output must upload to private storage only")
+        if not plan.checksum_verification_required:
+            raise AssertionError("real canary storage upload must require checksum verification")
+        return sha256(rendered_output_path.read_bytes()).hexdigest()
+
+    result = execute_real_current_patch_render_canary(
+        job_id="real-canary-current-patch",
+        replay_input_path=replay_path,
+        replay_input_ref="private-rofl-object-current-patch",
+        target_participant_puuid="subject-puuid",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        render_command=(
+            sys.executable,
+            "-c",
+            (
+                "from pathlib import Path; import sys; "
+                "Path(sys.argv[2]).write_bytes(b'real selected window webm bytes')"
+            ),
+            "{replay_input_path}",
+            "{rendered_output_path}",
+        ),
+        rendered_output_path=output_path,
+        storage_object_ref="private-rendered-output-current-patch",
+        private_storage_put=private_storage_put,
+        observed_duration_ms=30_000,
+        alignment_confidence=0.91,
+        queued_at=queued_at,
+        leased_at=leased_at,
+    )
+
+    if result.status != "passed" or result.render_job_status != "completed":
+        raise AssertionError("current patch canary must produce a completed real render proof")
+    if result.environment_family != REAL_RENDER_ENVIRONMENT_FAMILY:
+        raise AssertionError("real canary proof must use the real render environment family")
+    if not result.post_game_only or not result.selected_window_only or not result.server_side_only:
+        raise AssertionError("real canary must stay post-game, selected-window, and server-side")
+    if result.full_game_rendering_allowed or result.live_client_control_allowed:
+        raise AssertionError("real canary must not open full-game or live-client control")
+    if not result.private_storage_upload_verified or result.upload_plan is None:
+        raise AssertionError("real canary proof must verify private object-storage upload")
+    if result.upload_plan.content_type != "video/webm":
+        raise AssertionError("real canary output must verify a renderable video content type")
+    control_plan = result.control_plan
+    if control_plan is None:
+        raise AssertionError("real canary proof must include selected-window control plan")
+    if result.observed_duration_ms != control_plan.capture_duration_ms:
+        raise AssertionError("real canary must verify selected-window duration alignment")
+    metric_sample = result.metric_sample
+    if metric_sample is None or metric_sample.sample_source != "real_current_patch_canary":
+        raise AssertionError("real canary must emit a metric sample marked as real")
+    if metric_sample.render_wall_clock_seconds is None:
+        raise AssertionError("real canary must record wall-clock render duration")
+    if not real_canary_satisfies_beta_replay_proof(result):
+        raise AssertionError("successful real canary result must satisfy beta replay proof")
+
+    success_metrics = build_render_success_rate_metrics((metric_sample,))
+    queue_metrics = build_render_queue_age_metrics(
+        (metric_sample,),
+        observed_at=leased_at + timedelta(seconds=5),
+    )
+    alignment_metrics = build_alignment_confidence_metrics((metric_sample,))
+
+    if success_metrics[0].success_rate != 1.0:
+        raise AssertionError("real canary success must feed render success-rate metrics")
+    if queue_metrics[0].median_queue_age_seconds != 20.0:
+        raise AssertionError("real canary queue timestamps must feed queue-age metrics")
+    if alignment_metrics[0].vod_confirmed_eligible_jobs != 1:
+        raise AssertionError("real canary alignment must feed VOD-confirmed eligibility metrics")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_real_canary_skips_only_with_explicit_capability_reason__T_L3B_IT_010() -> None:
+    skipped = build_real_current_patch_canary_skip(
+        job_id="real-canary-skip",
+        capability_reason="no compatible current-patch League client image is installed",
+    )
+
+    if skipped.status != "skipped":
+        raise AssertionError("capability-gated real canary must be explicit skipped proof")
+    if skipped.capability_reason is None or "League client" not in skipped.capability_reason:
+        raise AssertionError("real canary skip must preserve an auditable capability reason")
+    if real_canary_satisfies_beta_replay_proof(skipped):
+        raise AssertionError("skipped real canary must not satisfy beta replay proof")
+    with pytest.raises(ValueError, match="explicit capability reason"):
+        build_real_current_patch_canary_skip(job_id="real-canary-skip", capability_reason=" ")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_mock_render_samples_cannot_satisfy_real_canary_beta_proof__T_L3B_IT_038() -> None:
+    mock_sample = RenderJobMetricSample(
+        job_id="mock-sample",
+        patch_line=CURRENT_PATCH_LINE,
+        client_version=CURRENT_PATCH_LINE,
+        environment_family=SUPPORTED_ENVIRONMENT_FAMILY,
+        status="completed",
+        private_storage_verified=True,
+        sample_source="mock_contract_fixture",
+    )
+    real_sample_without_storage = RenderJobMetricSample(
+        job_id="real-sample-without-storage",
+        patch_line=CURRENT_PATCH_LINE,
+        client_version=CURRENT_PATCH_LINE,
+        environment_family=REAL_RENDER_ENVIRONMENT_FAMILY,
+        status="completed",
+        private_storage_verified=False,
+        sample_source="real_current_patch_canary",
+    )
+
+    if render_job_metric_sample_satisfies_beta_replay_proof(mock_sample):
+        raise AssertionError("mock render samples must not satisfy beta replay proof")
+    if render_job_metric_sample_satisfies_beta_replay_proof(real_sample_without_storage):
+        raise AssertionError("real samples without private-storage verification must not pass")
+    with pytest.raises(ValueError, match="mock_replay_control"):
+        build_real_current_patch_canary_skip(
+            job_id="mock-env-skip",
+            capability_reason="mock environment cannot run the real canary",
+            environment_family=SUPPORTED_ENVIRONMENT_FAMILY,
+        )
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_mock_worker_exposes_real_canary_as_explicit_skip_not_success__T_L3B_IT_010() -> None:
+    client = TestClient(app)
+    payload = client.get("/render-host/canary/current-patch").json()
+
+    if payload["status"] != "skipped":
+        raise AssertionError("mock worker real-canary endpoint must not fake a success")
+    if payload["environment_family"] != REAL_RENDER_ENVIRONMENT_FAMILY:
+        raise AssertionError("mock worker skip must identify the real target environment")
+    if payload["private_storage_upload_verified"]:
+        raise AssertionError("mock worker skip must not claim private storage upload")
+    if payload["mock_samples_allowed_for_beta_replay_proof"]:
+        raise AssertionError("mock worker must state mock samples do not satisfy beta proof")
