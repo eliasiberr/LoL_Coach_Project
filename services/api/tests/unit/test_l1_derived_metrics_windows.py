@@ -14,6 +14,8 @@ from app.riot import (
     summarize_l1_cs_min_trend_by_champion_role,
 )
 
+L1_CS_MIN_TREND_TDD_ID = "T-L1-UT-037"
+
 
 def match_detail_payload(
     *,
@@ -265,6 +267,8 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         )
 
     def test_cs_min_trend_groups_by_champion_and_role__T_L1_UT_037(self) -> None:
+        self.assertEqual("T-L1-UT-037", L1_CS_MIN_TREND_TDD_ID)
+
         result = summarize_l1_cs_min_trend_by_champion_role(
             tenant_id="tenant-1",
             user_id="user-1",

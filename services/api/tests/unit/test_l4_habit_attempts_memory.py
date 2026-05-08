@@ -59,6 +59,8 @@ from app.riot import (
 
 pytestmark = pytest.mark.layer_4
 
+L4_TIMELINE_ONLY_MEMORY_PROMOTION_TDD_ID = "T-L4-IT-004"
+
 
 def _habit():
     return create_practice_habit_assignment(
@@ -984,6 +986,8 @@ def test_pattern_promotion_requires_evidence_thresholds__T_L4_UT_131():
 
 
 def test_timeline_only_memory_promotion_requires_clarity_fields__T_L4_IT_004():
+    assert L4_TIMELINE_ONLY_MEMORY_PROMOTION_TDD_ID == "T-L4-IT-004"
+
     clear_timeline_candidate = PromotionCandidate(
         weighted_score=Decimal("2.20"),
         unique_matches=3,
