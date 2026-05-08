@@ -162,6 +162,7 @@ After implementation:
 - Is the FR coverage matrix in PLAN.md Appendix A still accurate?
 - Do AGENTS.md, PLAN.md, status handoffs, and generated prompts avoid stale greenfield/no-app-code language after `apps/`, `services/`, `packages/`, `infra/docker`, migrations, and test suites exist?
 - Are intentional placeholders, mock-only paths, synthetic test helpers, and in-progress beta surfaces named as such instead of being described as live product behavior?
+- Explicitly fail documentation reality if primary guidance reintroduces phrases such as "the project has no app code yet", "Recommended stack from PLAN.md", "Proposed Repository Shape", or "Current state: greenfield".
 - If drift, file documentation fix beads (lower priority)
 
 ---

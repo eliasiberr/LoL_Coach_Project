@@ -140,7 +140,7 @@ conventions:
   no_destructive_git_commands: true
   no_script_based_changes: true  # always edit manually or via parallel subagents
   no_file_proliferation: true    # no V2/_improved/_enhanced variants
-  no_backwards_compatibility_shims: true  # greenfield, no users
+  no_backwards_compatibility_shims: true  # early development, no external users
   test_after_changes: true       # ubs/ruff/pyright/pnpm checks mandatory
 
 # PLAN.md key structural elements (for downstream tooling)
