@@ -7,7 +7,7 @@ from pathlib import Path
 from re import IGNORECASE, Pattern, compile
 from statistics import median
 from subprocess import CalledProcessError, TimeoutExpired, run
-from typing import Literal, TypeVar
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -100,7 +100,6 @@ RENDERED_OUTPUT_STORAGE_BUCKET = "rendered-assets"
 RENDERED_OUTPUT_CONTENT_TYPES = {"video/webm": "webm", "video/mp4": "mp4"}
 REAL_CANARY_DURATION_TOLERANCE_MS = 1000
 MINIMUM_REAL_CANARY_ALIGNMENT_CONFIDENCE = 0.75
-MetricT = TypeVar("MetricT")
 
 
 class RenderProfile(BaseModel):
@@ -344,6 +343,7 @@ class RenderJobMetricSample(BaseModel):
     completed_at: datetime | None = None
     alignment_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     render_wall_clock_seconds: float | None = Field(default=None, ge=0.0)
+    clip_duration_seconds: float | None = Field(default=None, gt=0.0)
     fallback_video_used: bool = False
     selected_window_only: bool = True
     private_storage_verified: bool = False
@@ -430,6 +430,7 @@ class RenderCanaryMonitoringArtifact(BaseModel):
     patch_line: str
     client_version: str
     environment_family: str
+    artifact_source: Literal["real_canary_job_samples", "mock_contract_fixture_samples"]
     sample_count: int
     real_canary_sample_count: int
     mock_sample_count: int
@@ -1098,6 +1099,7 @@ def execute_real_current_patch_render_canary(
         completed_at=completed_at,
         alignment_confidence=alignment_confidence,
         render_wall_clock_seconds=(completed_at - started_at).total_seconds(),
+        clip_duration_seconds=observed_duration_ms / 1000,
         private_storage_verified=True,
         sample_source="real_current_patch_canary",
     )
@@ -1146,10 +1148,6 @@ def render_job_metric_sample_satisfies_beta_replay_proof(sample: RenderJobMetric
     )
 
 
-def _single_metric_or_none(metrics: Iterable[MetricT]) -> MetricT | None:
-    return next(iter(metrics), None)
-
-
 def build_render_canary_monitoring_artifact(
     samples: Iterable[RenderJobMetricSample],
     *,
@@ -1180,7 +1178,8 @@ def build_render_canary_monitoring_artifact(
             )
         if sample.render_wall_clock_seconds is not None:
             render_wall_clock_seconds += sample.render_wall_clock_seconds
-            clip_seconds += 1.0
+            if sample.clip_duration_seconds is not None:
+                clip_seconds += sample.clip_duration_seconds
 
     sample_count = len(scoped_samples)
     real_sample_count = sum(
@@ -1199,6 +1198,11 @@ def build_render_canary_monitoring_artifact(
         patch_line=patch_line,
         client_version=client_version,
         environment_family=environment_family,
+        artifact_source=(
+            "real_canary_job_samples"
+            if real_sample_count > 0 and real_sample_count >= mock_sample_count
+            else "mock_contract_fixture_samples"
+        ),
         sample_count=sample_count,
         real_canary_sample_count=real_sample_count,
         mock_sample_count=mock_sample_count,
@@ -1359,7 +1363,7 @@ def _redact_log_value(value: str) -> str:
     return redacted_value
 
 
-def _single_metric_or_none(metrics: tuple[MetricT, ...]) -> MetricT | None:
+def _single_metric_or_none[MetricT](metrics: tuple[MetricT, ...]) -> MetricT | None:
     return metrics[0] if metrics else None
 
 

@@ -12,9 +12,11 @@ from replay_renderer.render_host import (
     REAL_RENDER_ENVIRONMENT_FAMILY,
     SUPPORTED_ENVIRONMENT_FAMILY,
     RenderedOutputUploadPlan,
+    RenderFailureCode,
     RenderJobMetricSample,
     build_alignment_confidence_metrics,
     build_real_current_patch_canary_skip,
+    build_render_canary_monitoring_artifact,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
     execute_real_current_patch_render_canary,
@@ -89,6 +91,8 @@ def test_real_current_patch_canary_executes_selected_window_and_emits_beta_proof
         raise AssertionError("real canary must emit a metric sample marked as real")
     if metric_sample.render_wall_clock_seconds is None:
         raise AssertionError("real canary must record wall-clock render duration")
+    if metric_sample.clip_duration_seconds != 30.0:
+        raise AssertionError("real canary must record selected-window clip duration")
     if not real_canary_satisfies_beta_replay_proof(result):
         raise AssertionError("successful real canary result must satisfy beta replay proof")
 
@@ -98,13 +102,48 @@ def test_real_current_patch_canary_executes_selected_window_and_emits_beta_proof
         observed_at=leased_at + timedelta(seconds=5),
     )
     alignment_metrics = build_alignment_confidence_metrics((metric_sample,))
-
+    monitoring_artifact = build_render_canary_monitoring_artifact(
+        (metric_sample,),
+        observed_at=leased_at + timedelta(seconds=5),
+    )
     if success_metrics[0].success_rate != 1.0:
         raise AssertionError("real canary success must feed render success-rate metrics")
     if queue_metrics[0].median_queue_age_seconds != 20.0:
         raise AssertionError("real canary queue timestamps must feed queue-age metrics")
     if alignment_metrics[0].vod_confirmed_eligible_jobs != 1:
         raise AssertionError("real canary alignment must feed VOD-confirmed eligibility metrics")
+
+    if monitoring_artifact.schema_version != "render_canary_monitoring.v1":
+        raise AssertionError("real canary monitoring artifact must be versioned")
+    if monitoring_artifact.sample_count != 1 or monitoring_artifact.real_canary_sample_count != 1:
+        raise AssertionError("monitoring artifact must count real canary samples")
+    if monitoring_artifact.patch_line != CURRENT_PATCH_LINE:
+        raise AssertionError("monitoring artifact must identify patch line")
+    if monitoring_artifact.client_version != CURRENT_PATCH_LINE:
+        raise AssertionError("monitoring artifact must identify client version")
+    if monitoring_artifact.environment_family != REAL_RENDER_ENVIRONMENT_FAMILY:
+        raise AssertionError("monitoring artifact must identify real environment family")
+    if monitoring_artifact.artifact_source != "real_canary_job_samples":
+        raise AssertionError("monitoring artifact must identify real canary job samples")
+    if monitoring_artifact.median_render_queue_age_seconds != 20.0:
+        raise AssertionError("monitoring artifact must expose median queue age")
+    if monitoring_artifact.render_success_rate_by_patch_environment is None:
+        raise AssertionError("monitoring artifact must expose render success-rate metric")
+    if monitoring_artifact.render_alignment_confidence_distribution is None:
+        raise AssertionError("monitoring artifact must expose alignment confidence distribution")
+    if monitoring_artifact.fallback_video_rate != 0.0:
+        raise AssertionError("successful selected-window canary must not count fallback video")
+    if monitoring_artifact.render_wall_clock_seconds_per_clip_second is None:
+        raise AssertionError("monitoring artifact must expose render wall-clock rate")
+    if not monitoring_artifact.beta_replay_proof_ready:
+        raise AssertionError("real monitored artifact must satisfy beta replay proof")
+    if (
+        monitoring_artifact.mock_sample_count != 0
+        or monitoring_artifact.real_canary_sample_count != 1
+    ):
+        raise AssertionError(
+            "real canary monitoring artifact must distinguish real from mock samples"
+        )
 
 
 @pytest.mark.layer_3b
@@ -151,6 +190,29 @@ def test_mock_render_samples_cannot_satisfy_real_canary_beta_proof__T_L3B_IT_038
         raise AssertionError("mock render samples must not satisfy beta replay proof")
     if render_job_metric_sample_satisfies_beta_replay_proof(real_sample_without_storage):
         raise AssertionError("real samples without private-storage verification must not pass")
+    failed_real_sample = RenderJobMetricSample(
+        job_id="real-failed-alignment",
+        patch_line=CURRENT_PATCH_LINE,
+        client_version=CURRENT_PATCH_LINE,
+        environment_family=REAL_RENDER_ENVIRONMENT_FAMILY,
+        status="failed_final",
+        failure_code=RenderFailureCode.ALIGNMENT_LOW,
+        fallback_video_used=True,
+        private_storage_verified=True,
+        sample_source="real_current_patch_canary",
+    )
+    failed_artifact = build_render_canary_monitoring_artifact(
+        (failed_real_sample,),
+        observed_at=datetime(2026, 5, 8, 12, 0, tzinfo=UTC),
+    )
+
+    if failed_artifact.failure_code_distribution != {"alignment_low": 1}:
+        raise AssertionError("monitoring artifact must expose failure-code distribution")
+    if failed_artifact.fallback_video_rate != 1.0:
+        raise AssertionError("monitoring artifact must expose fallback-video rate")
+    if failed_artifact.beta_replay_proof_ready:
+        raise AssertionError("failed canary artifact must not satisfy beta replay proof")
+
     with pytest.raises(ValueError, match="mock_replay_control"):
         build_real_current_patch_canary_skip(
             job_id="mock-env-skip",
@@ -173,3 +235,15 @@ def test_mock_worker_exposes_real_canary_as_explicit_skip_not_success__T_L3B_IT_
         raise AssertionError("mock worker skip must not claim private storage upload")
     if payload["mock_samples_allowed_for_beta_replay_proof"]:
         raise AssertionError("mock worker must state mock samples do not satisfy beta proof")
+
+    metrics_payload = client.get("/render-host/metrics/real-current-patch-canary").json()
+    if metrics_payload["schema_version"] != "render_canary_monitoring.v1":
+        raise AssertionError("mock worker must expose the monitored artifact schema")
+    if metrics_payload["environment_family"] != SUPPORTED_ENVIRONMENT_FAMILY:
+        raise AssertionError("mock worker metrics must identify mock sample provenance")
+    if metrics_payload["artifact_source"] != "mock_contract_fixture_samples":
+        raise AssertionError("mock worker metrics must identify fixture artifact source")
+    if metrics_payload["mock_sample_count"] != 1:
+        raise AssertionError("mock worker metrics must mark mock samples")
+    if metrics_payload["beta_replay_proof_ready"]:
+        raise AssertionError("mock metrics endpoint must not satisfy beta replay proof")
