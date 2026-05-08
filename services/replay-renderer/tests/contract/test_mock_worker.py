@@ -5,7 +5,10 @@ from fastapi.testclient import TestClient
 
 from replay_renderer.mock_worker import app
 from replay_renderer.render_host import (
+    ACTIVE_RENDER_ENVIRONMENT_IMAGE,
+    ACTIVE_RENDER_ENVIRONMENT_VERSION,
     CURRENT_PATCH_LINE,
+    RENDER_HOST_STANDING_CONSTRAINTS,
     REQUIRED_RENDER_FAILURE_CODES,
     SUPPORTED_PLATFORM_ROUTE,
     SUPPORTED_REGIONAL_ROUTE,
@@ -18,6 +21,7 @@ from replay_renderer.render_host import (
     build_alignment_confidence_metrics,
     build_lease_expiry_decision,
     build_redacted_diagnostic_log,
+    build_render_environment_readiness_artifact,
     build_render_failure_report,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
@@ -30,13 +34,6 @@ from replay_renderer.render_host import (
 
 RENDER_HOST_PREFLIGHT_TDD_ID = "T-L3B-CT-001"
 RENDER_HOST_PER_ENVIRONMENT_TDD_ID = "T-L3B-CT-002"
-RENDER_HOST_STANDING_CONSTRAINTS = (
-    "FR-CC-001",
-    "FR-CC-003",
-    "FR-CC-004",
-    "FR-CC-008",
-    "FR-CC-010",
-)
 
 
 def test_mock_worker_health_and_capabilities__T_L0_IT_903() -> None:
@@ -212,6 +209,110 @@ def test_active_environment_has_one_image_version__T_L3B_CT_008() -> None:
 
 @pytest.mark.layer_3b
 @pytest.mark.l3b
+def test_render_environment_readiness_records_single_current_patch_scope() -> None:
+    capabilities = default_render_host_capabilities()
+    readiness = build_render_environment_readiness_artifact(capabilities)
+
+    if readiness.tdd_ids != (
+        "T-L3B-CT-001",
+        "T-L3B-CT-002",
+        "T-L3B-CT-003",
+        "T-L3B-CT-007",
+        "T-L3B-PERF-001",
+        "T-L3B-PERF-002",
+    ):
+        raise AssertionError("P3B0 readiness must keep exact TDD IDs searchable")
+    if readiness.compliance_constraints != RENDER_HOST_STANDING_CONSTRAINTS:
+        raise AssertionError("P3B0 readiness must keep standing constraints explicit")
+    if not readiness.readiness_gate_passed or readiness.readiness_blockers:
+        raise AssertionError("default mock readiness artifact should pass the narrow gate")
+    if readiness.supported_environment_families != (readiness.active_environment_family,):
+        raise AssertionError("P3B0 must record exactly one supported environment family")
+    if readiness.active_environment_slots != 1:
+        raise AssertionError("P3B0 must record exactly one active image/version slot")
+    if readiness.active_environment_image != ACTIVE_RENDER_ENVIRONMENT_IMAGE:
+        raise AssertionError("active render environment image must be explicit")
+    if readiness.active_environment_version != ACTIVE_RENDER_ENVIRONMENT_VERSION:
+        raise AssertionError("active render environment version must be explicit")
+    if readiness.hard_concurrency_cap != 1:
+        raise AssertionError("P3B0 must record the single-host concurrency cap")
+    if readiness.render_profile_id != "current_patch_720p30":
+        raise AssertionError("P3B0 must record exactly one active render profile")
+    if readiness.render_profile_resolution != "1280x720":
+        raise AssertionError("P3B0 must record the 720p selected-window profile")
+    if readiness.render_profile_fps != 30:
+        raise AssertionError("P3B0 must record the 30fps selected-window profile")
+    if readiness.render_profile_codec != "webm_vp9":
+        raise AssertionError("P3B0 must record the first WebM codec profile")
+    if readiness.render_profile_audio_enabled:
+        raise AssertionError("P3B0 render profile must keep audio disabled by default")
+    if readiness.supported_platform_routes != ("na1",):
+        raise AssertionError("P3B0 must support only the first platform route")
+    if readiness.supported_regional_routes != ("americas",):
+        raise AssertionError("P3B0 must support only the first regional route")
+    if readiness.patch_policy != "current_patch_only":
+        raise AssertionError("P3B0 readiness must be current-patch only")
+    if readiness.supported_patch_lines != (CURRENT_PATCH_LINE,):
+        raise AssertionError("P3B0 readiness must not claim old-patch support")
+    if readiness.compatibility_matrix_basis != "actual_replay_client_compatibility":
+        raise AssertionError("patch compatibility must be based on replay/client proof")
+    if readiness.replay_api_model != "local_running_replay_client_api":
+        raise AssertionError("Replay API must remain local to a running replay client")
+    if readiness.rofl_input_model != "requires_compatible_replay_client":
+        raise AssertionError(".rofl must not be treated as standalone cloud video")
+    if readiness.fallback_options != (
+        FallbackOption.TIMELINE_ONLY_REVIEW,
+        FallbackOption.MANUAL_VIDEO_UPLOAD,
+        FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+    ):
+        raise AssertionError("unsupported patches must expose honest fallback options")
+    if not readiness.post_game_only or not readiness.selected_window_only:
+        raise AssertionError("render readiness must stay post-game and selected-window scoped")
+    if readiness.full_game_rendering_allowed or readiness.multi_window_bundles_allowed:
+        raise AssertionError("P3B0 must not unlock full-game or multi-window rendering")
+    if readiness.old_patch_archive_allowed or readiness.public_sla_promised:
+        raise AssertionError("P3B0 must not promise old-patch archives or a public SLA")
+    if readiness.live_client_control_allowed or readiness.native_capture_required:
+        raise AssertionError("P3B0 readiness must not imply live or native capture")
+    if readiness.player_pov_claims_supported:
+        raise AssertionError("replay-world VOD must not support player-POV claims")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_environment_readiness_records_blockers_for_broader_scope() -> None:
+    capabilities = default_render_host_capabilities()
+    broader_capabilities = capabilities.model_copy(
+        update={
+            "supported_environment_families": (
+                capabilities.environment_family,
+                "second_environment_family",
+            ),
+            "supported_patch_lines": (CURRENT_PATCH_LINE, "old_patch"),
+            "max_concurrency": 2,
+        }
+    )
+
+    readiness = build_render_environment_readiness_artifact(broader_capabilities)
+
+    if readiness.readiness_gate_passed:
+        raise AssertionError("broader-than-P3B0 environment scope must not pass readiness")
+    if "not_exactly_one_supported_environment_family" not in readiness.readiness_blockers:
+        raise AssertionError("multiple environment families must be a readiness blocker")
+    if "not_current_patch_only" not in readiness.readiness_blockers:
+        raise AssertionError("old-patch support must be a readiness blocker")
+    if "not_single_concurrency_cap" not in readiness.readiness_blockers:
+        raise AssertionError("multiple concurrent render leases must be a readiness blocker")
+    if readiness.fallback_options != (
+        FallbackOption.TIMELINE_ONLY_REVIEW,
+        FallbackOption.MANUAL_VIDEO_UPLOAD,
+        FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+    ):
+        raise AssertionError("blocked readiness must still expose fallback options")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
 def test_replay_control_preflight_covers_selected_window_operations__T_L3B_IT_001_002_003() -> None:
     capabilities = default_render_host_capabilities()
 
@@ -306,6 +407,38 @@ def test_render_host_contract_endpoints__T_L3B_IT_024_T_L3B_UX_027() -> None:
         raise AssertionError("lease expiry must release the worker lease")
     if expiry["billing_decision_allowed"] or expiry["secrets_exposed"]:
         raise AssertionError("lease expiry previews must not decide billing or expose secrets")
+
+    readiness = client.get("/render-host/readiness").json()
+    if readiness["schema_version"] != "render_environment_readiness.v1":
+        raise AssertionError("readiness endpoint must expose the canonical artifact")
+    if readiness["active_environment_family"] != "mock_replay_control":
+        raise AssertionError("readiness endpoint must expose the one selected environment family")
+    if readiness["active_environment_image"] != ACTIVE_RENDER_ENVIRONMENT_IMAGE:
+        raise AssertionError("readiness endpoint must expose the active image")
+    if readiness["active_environment_version"] != ACTIVE_RENDER_ENVIRONMENT_VERSION:
+        raise AssertionError("readiness endpoint must expose the active image version")
+    if readiness["hard_concurrency_cap"] != 1:
+        raise AssertionError("readiness endpoint must expose the single-host concurrency cap")
+    if readiness["render_profile_id"] != "current_patch_720p30":
+        raise AssertionError("readiness endpoint must expose the selected-window render profile")
+    if readiness["render_profile_resolution"] != "1280x720":
+        raise AssertionError("readiness endpoint must expose the 720p render profile")
+    if readiness["render_profile_fps"] != 30:
+        raise AssertionError("readiness endpoint must expose the 30fps render profile")
+    if readiness["render_profile_codec"] != "webm_vp9":
+        raise AssertionError("readiness endpoint must expose the WebM render profile")
+    if readiness["render_profile_audio_enabled"]:
+        raise AssertionError("readiness endpoint must expose the no-audio render profile")
+    if readiness["readiness_gate_passed"] is not True:
+        raise AssertionError("mock readiness endpoint should pass narrow P3B0 readiness")
+    if readiness["fallback_options"] != [
+        "timeline_only_review",
+        "manual_video_upload",
+        "retry_compatible_environment",
+    ]:
+        raise AssertionError("readiness endpoint must expose unsupported-patch fallbacks")
+    if readiness["full_game_rendering_allowed"] or readiness["old_patch_archive_allowed"]:
+        raise AssertionError("readiness endpoint must not promise future render surfaces")
 
 
 @pytest.mark.layer_3b

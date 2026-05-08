@@ -91,6 +91,13 @@ REAL_RENDER_ENVIRONMENT_FAMILY = "current_patch_render_host"
 ACTIVE_RENDER_ENVIRONMENT_IMAGE = "lol-coach-replay-renderer:current-patch-na1"
 ACTIVE_RENDER_ENVIRONMENT_VERSION = "current-patch-na1-v1"
 REPLAY_API_BASE_URL = "https://127.0.0.1:2999/replay"
+RENDER_HOST_STANDING_CONSTRAINTS: tuple[str, ...] = (
+    "FR-CC-001",
+    "FR-CC-003",
+    "FR-CC-004",
+    "FR-CC-008",
+    "FR-CC-010",
+)
 SELECTED_WINDOW_REPLAY_CONTROL_OPERATIONS: tuple[ReplayControlOperation, ...] = (
     ReplayControlOperation.GET_PLAYBACK_STATE,
     ReplayControlOperation.SEEK_TO_TIMESTAMP,
@@ -182,6 +189,52 @@ class RenderHostCapabilities(BaseModel):
             and required_patch_line in self.supported_patch_lines
             and render_profile_id in self.supported_profiles
         )
+
+
+class RenderEnvironmentReadinessArtifact(BaseModel):
+    schema_version: Literal["render_environment_readiness.v1"] = "render_environment_readiness.v1"
+    layer: Literal["L3B"] = "L3B"
+    active_environment_family: str
+    supported_environment_families: tuple[str, ...]
+    active_environment_image: str
+    active_environment_version: str
+    active_environment_slots: int
+    render_profile_id: str
+    render_profile_resolution: str
+    render_profile_fps: int
+    render_profile_codec: str
+    render_profile_audio_enabled: bool
+    hard_concurrency_cap: int
+    platform_route: str
+    regional_route: str
+    supported_platform_routes: tuple[str, ...]
+    supported_regional_routes: tuple[str, ...]
+    patch_policy: Literal["current_patch_only"] = "current_patch_only"
+    supported_patch_lines: tuple[str, ...]
+    supported_client_versions: tuple[str, ...]
+    compatibility_matrix_basis: Literal["actual_replay_client_compatibility"] = (
+        "actual_replay_client_compatibility"
+    )
+    replay_api_model: Literal["local_running_replay_client_api"] = "local_running_replay_client_api"
+    rofl_input_model: Literal["requires_compatible_replay_client"] = (
+        "requires_compatible_replay_client"
+    )
+    fallback_options: tuple[FallbackOption, ...]
+    readiness_gate_passed: bool
+    readiness_blockers: tuple[str, ...]
+    runtime_support_checks_required: tuple[str, ...]
+    tdd_ids: tuple[str, ...]
+    compliance_constraints: tuple[str, ...]
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    server_side_only: bool = True
+    full_game_rendering_allowed: bool = False
+    multi_window_bundles_allowed: bool = False
+    old_patch_archive_allowed: bool = False
+    public_sla_promised: bool = False
+    live_client_control_allowed: bool = False
+    native_capture_required: bool = False
+    player_pov_claims_supported: bool = False
 
 
 class RenderLeasePreview(BaseModel):
@@ -502,6 +555,92 @@ def default_render_host_capabilities() -> RenderHostCapabilities:
         max_concurrency=1,
         health=RenderHostHealth.READY,
         preflight=preflight,
+    )
+
+
+def build_render_environment_readiness_artifact(
+    capabilities: RenderHostCapabilities,
+) -> RenderEnvironmentReadinessArtifact:
+    blockers: list[str] = []
+    active_profile = capabilities.render_profiles[0] if capabilities.render_profiles else None
+    if capabilities.supported_environment_families != (capabilities.environment_family,):
+        blockers.append("not_exactly_one_supported_environment_family")
+    if capabilities.active_environment_slots != 1:
+        blockers.append("not_exactly_one_active_environment_image_version")
+    if capabilities.max_concurrency != 1:
+        blockers.append("not_single_concurrency_cap")
+    if len(capabilities.render_profiles) != 1 or len(capabilities.supported_profiles) != 1:
+        blockers.append("not_exactly_one_render_profile")
+    elif active_profile is not None and capabilities.supported_profiles != (
+        active_profile.profile_id,
+    ):
+        blockers.append("active_render_profile_not_supported")
+    if active_profile is not None and (
+        active_profile.profile_id != "current_patch_720p30"
+        or active_profile.resolution != "1280x720"
+        or active_profile.fps != 30
+        or active_profile.codec != "webm_vp9"
+        or active_profile.audio
+    ):
+        blockers.append("unsupported_private_beta_render_profile")
+    if capabilities.supported_platform_routes != (capabilities.platform_route,):
+        blockers.append("not_exactly_one_platform_route")
+    if capabilities.supported_regional_routes != (capabilities.regional_route,):
+        blockers.append("not_exactly_one_regional_route")
+    if capabilities.supported_patch_lines != (CURRENT_PATCH_LINE,):
+        blockers.append("not_current_patch_only")
+    if capabilities.supported_client_versions != (CURRENT_PATCH_LINE,):
+        blockers.append("not_current_client_only")
+    if not capabilities.preflight.ready_for_lease:
+        blockers.append("replay_control_preflight_not_ready")
+    if not capabilities.active_environment_image or not capabilities.active_environment_version:
+        blockers.append("active_environment_image_or_version_missing")
+
+    return RenderEnvironmentReadinessArtifact(
+        active_environment_family=capabilities.environment_family,
+        supported_environment_families=capabilities.supported_environment_families,
+        active_environment_image=capabilities.active_environment_image,
+        active_environment_version=capabilities.active_environment_version,
+        active_environment_slots=capabilities.active_environment_slots,
+        render_profile_id=active_profile.profile_id if active_profile is not None else "",
+        render_profile_resolution=active_profile.resolution if active_profile is not None else "",
+        render_profile_fps=active_profile.fps if active_profile is not None else 0,
+        render_profile_codec=active_profile.codec if active_profile is not None else "",
+        render_profile_audio_enabled=active_profile.audio if active_profile is not None else True,
+        hard_concurrency_cap=capabilities.max_concurrency,
+        platform_route=capabilities.platform_route,
+        regional_route=capabilities.regional_route,
+        supported_platform_routes=capabilities.supported_platform_routes,
+        supported_regional_routes=capabilities.supported_regional_routes,
+        supported_patch_lines=capabilities.supported_patch_lines,
+        supported_client_versions=capabilities.supported_client_versions,
+        fallback_options=(
+            FallbackOption.TIMELINE_ONLY_REVIEW,
+            FallbackOption.MANUAL_VIDEO_UPLOAD,
+            FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+        ),
+        readiness_gate_passed=not blockers,
+        readiness_blockers=tuple(blockers),
+        runtime_support_checks_required=(
+            "retail_windows_client_compatibility",
+            "windows_server_feasibility",
+            "macos_feasibility",
+            "tpm_requirement",
+            "gpu_display_requirement",
+            "anti_cheat_behavior",
+            "replay_api_schema_hash_stability",
+            "recording_codec_behavior",
+            "camera_targeting_reliability",
+        ),
+        tdd_ids=(
+            "T-L3B-CT-001",
+            "T-L3B-CT-002",
+            "T-L3B-CT-003",
+            "T-L3B-CT-007",
+            "T-L3B-PERF-001",
+            "T-L3B-PERF-002",
+        ),
+        compliance_constraints=RENDER_HOST_STANDING_CONSTRAINTS,
     )
 
 

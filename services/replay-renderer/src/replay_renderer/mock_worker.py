@@ -13,6 +13,7 @@ from replay_renderer.render_host import (
     RenderAlignmentConfidenceMetric,
     RenderCanaryMonitoringArtifact,
     RenderedOutputUploadPlan,
+    RenderEnvironmentReadinessArtifact,
     RenderFailureCode,
     RenderFailureReport,
     RenderHeartbeatEvent,
@@ -30,6 +31,7 @@ from replay_renderer.render_host import (
     build_real_current_patch_canary_skip,
     build_redacted_diagnostic_log,
     build_render_canary_monitoring_artifact,
+    build_render_environment_readiness_artifact,
     build_render_failure_report,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
@@ -65,6 +67,11 @@ def capabilities() -> CapabilityResponse:
 @app.get("/render-host/capabilities")
 def render_host_capabilities() -> RenderHostCapabilities:
     return default_render_host_capabilities()
+
+
+@app.get("/render-host/readiness")
+def render_host_readiness() -> RenderEnvironmentReadinessArtifact:
+    return build_render_environment_readiness_artifact(default_render_host_capabilities())
 
 
 @app.get("/render-host/leases/preview")
