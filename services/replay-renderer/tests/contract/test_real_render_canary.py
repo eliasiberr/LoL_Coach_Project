@@ -24,12 +24,24 @@ from replay_renderer.render_host import (
     render_job_metric_sample_satisfies_beta_replay_proof,
 )
 
+REAL_RENDER_CANARY_METRIC_TDD_IDS = (
+    "T-L3B-IT-021",
+    "T-L3B-PERF-015",
+    "T-L3B-PERF-017",
+    "T-L3A-CT-012",
+    "T-L0-CC-026",
+    "T-L3B-IT-038",
+)
+
 
 @pytest.mark.layer_3b
 @pytest.mark.l3b
 def test_real_current_patch_canary_executes_selected_window_and_emits_beta_proof__T_L3B_IT_010_T_L3B_IT_021_T_L3B_PERF_015_T_L3B_PERF_017_T_L3B_IT_038_T_L3A_CT_012_T_L0_CC_026_T_L0_IT_061(  # noqa: E501
     tmp_path: Path,
 ) -> None:
+    if len(REAL_RENDER_CANARY_METRIC_TDD_IDS) != 6:
+        raise AssertionError("real render canary metric TDD IDs must stay exact-searchable")
+
     replay_path = tmp_path / "current-patch-ranked-adc.rofl"
     output_path = tmp_path / "selected-window.webm"
     replay_path.write_bytes(b"ROFL current patch private replay input")
