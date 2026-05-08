@@ -121,9 +121,9 @@ class ReplayControlPreflight(BaseModel):
     seek_to_timestamp_supported: bool
     camera_render_settings_supported: bool
     recording_path_writable: bool
-    local_recording_path_ref: str
-    replay_api_base_url: str
-    replay_api_schema_hash: str
+    local_recording_path_ref: str = Field(min_length=1)
+    replay_api_base_url: str = Field(min_length=1)
+    replay_api_schema_hash: str = Field(min_length=1)
     supported_operations: tuple[ReplayControlOperation, ...]
 
     @property
@@ -174,6 +174,7 @@ class RenderHostCapabilities(BaseModel):
             self.health == RenderHostHealth.READY
             and self.preflight.ready_for_lease
             and self.active_environment_slots == 1
+            and self.max_concurrency == 1
             and requested_environment_family in self.supported_environment_families
             and platform_route in self.supported_platform_routes
             and regional_route in self.supported_regional_routes
@@ -513,6 +514,7 @@ def preview_lease(
     required_patch_line: str = CURRENT_PATCH_LINE,
     platform_route: str = SUPPORTED_PLATFORM_ROUTE,
     regional_route: str = SUPPORTED_REGIONAL_ROUTE,
+    environment_family: str | None = None,
     now: datetime | None = None,
 ) -> RenderLeasePreview:
     timestamp = now if now is not None else datetime.now(UTC)
@@ -522,6 +524,7 @@ def preview_lease(
         platform_route=platform_route,
         regional_route=regional_route,
         render_profile_id=render_profile_id,
+        environment_family=environment_family,
     ):
         return RenderLeasePreview(
             lease_id=f"lease:{job_id}:{capabilities.environment_family}",

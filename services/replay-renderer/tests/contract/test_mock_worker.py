@@ -28,6 +28,16 @@ from replay_renderer.render_host import (
     preview_lease,
 )
 
+RENDER_HOST_PREFLIGHT_TDD_ID = "T-L3B-CT-001"
+RENDER_HOST_PER_ENVIRONMENT_TDD_ID = "T-L3B-CT-002"
+RENDER_HOST_STANDING_CONSTRAINTS = (
+    "FR-CC-001",
+    "FR-CC-003",
+    "FR-CC-004",
+    "FR-CC-008",
+    "FR-CC-010",
+)
+
 
 def test_mock_worker_health_and_capabilities__T_L0_IT_903() -> None:
     client = TestClient(app)
@@ -50,6 +60,22 @@ def test_mock_worker_health_and_capabilities__T_L0_IT_903() -> None:
 def test_render_host_capabilities_gate_job_leases__T_L3B_CT_001_T_L3B_CT_002() -> None:
     capabilities = default_render_host_capabilities()
 
+    if RENDER_HOST_PREFLIGHT_TDD_ID != "T-L3B-CT-001":
+        raise AssertionError("render host preflight coverage must keep exact TDD ID searchable")
+    if RENDER_HOST_PER_ENVIRONMENT_TDD_ID != "T-L3B-CT-002":
+        raise AssertionError(
+            "per-environment capability coverage must keep exact TDD ID searchable"
+        )
+    if RENDER_HOST_STANDING_CONSTRAINTS != (
+        "FR-CC-001",
+        "FR-CC-003",
+        "FR-CC-004",
+        "FR-CC-008",
+        "FR-CC-010",
+    ):
+        raise AssertionError(
+            "render host readiness must keep standing compliance constraints visible"
+        )
     if capabilities.layer != "L3B":
         raise AssertionError("render host capabilities must be scoped to L3B")
     if capabilities.health != RenderHostHealth.READY:
@@ -65,6 +91,77 @@ def test_render_host_capabilities_gate_job_leases__T_L3B_CT_001_T_L3B_CT_002() -
         render_profile_id="current_patch_720p30",
     ):
         raise AssertionError("compatible current-patch jobs should be leaseable")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+@pytest.mark.parametrize(
+    "preflight_field",
+    (
+        "replay_control_enabled",
+        "replay_api_reachable",
+        "replay_api_schema_compatible",
+        "playback_state_detection_supported",
+        "seek_to_timestamp_supported",
+        "camera_render_settings_supported",
+        "recording_path_writable",
+    ),
+)
+def test_render_host_preflight_blocks_leases_when_required_readiness_fails__T_L3B_CT_001(
+    preflight_field: str,
+) -> None:
+    capabilities = default_render_host_capabilities()
+    unready_preflight = capabilities.preflight.model_copy(update={preflight_field: False})
+    unready_capabilities = capabilities.model_copy(update={"preflight": unready_preflight})
+
+    if unready_capabilities.preflight.ready_for_lease:
+        raise AssertionError(f"{preflight_field} must be required for lease readiness")
+    if unready_capabilities.can_accept_lease_for(
+        required_client_version=CURRENT_PATCH_LINE,
+        render_profile_id="current_patch_720p30",
+    ):
+        raise AssertionError(f"{preflight_field} failure must block direct lease acceptance")
+
+    lease = preview_lease(
+        unready_capabilities,
+        job_id=f"job-unready-{preflight_field}",
+        required_client_version=CURRENT_PATCH_LINE,
+        render_profile_id="current_patch_720p30",
+    )
+    if lease.accepted or lease.lease_id is not None:
+        raise AssertionError(f"{preflight_field} failure must not create a lease preview")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_render_host_lease_preview_uses_per_environment_capabilities__T_L3B_CT_002() -> None:
+    capabilities = default_render_host_capabilities()
+
+    incompatible_environment = preview_lease(
+        capabilities,
+        job_id="job-wrong-environment",
+        required_client_version=CURRENT_PATCH_LINE,
+        required_patch_line=CURRENT_PATCH_LINE,
+        platform_route=SUPPORTED_PLATFORM_ROUTE,
+        regional_route=SUPPORTED_REGIONAL_ROUTE,
+        environment_family="global_assumption_not_registered",
+        render_profile_id="current_patch_720p30",
+    )
+    if incompatible_environment.accepted:
+        raise AssertionError("unregistered environment family must not be treated as global")
+
+    incompatible_profile = preview_lease(
+        capabilities,
+        job_id="job-wrong-profile",
+        required_client_version=CURRENT_PATCH_LINE,
+        required_patch_line=CURRENT_PATCH_LINE,
+        platform_route=SUPPORTED_PLATFORM_ROUTE,
+        regional_route=SUPPORTED_REGIONAL_ROUTE,
+        environment_family=capabilities.environment_family,
+        render_profile_id="global_default_profile",
+    )
+    if incompatible_profile.accepted:
+        raise AssertionError("render profiles must be per-environment capabilities")
 
 
 @pytest.mark.layer_3b
@@ -186,6 +283,12 @@ def test_render_host_contract_endpoints__T_L3B_IT_024_T_L3B_UX_027() -> None:
         raise AssertionError("compatible lease previews should be accepted")
     if lease["lease_id"] != "lease:job-preview:mock_replay_control":
         raise AssertionError("lease preview should be deterministic for the mock host")
+    wrong_environment = client.get(
+        "/render-host/leases/preview",
+        params={"environment_family": "global_assumption_not_registered"},
+    ).json()
+    if wrong_environment["accepted"]:
+        raise AssertionError("lease endpoint must reject unregistered environment families")
 
     heartbeat = client.get(
         "/render-host/heartbeat",

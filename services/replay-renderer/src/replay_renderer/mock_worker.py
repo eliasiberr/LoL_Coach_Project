@@ -74,6 +74,7 @@ def render_host_lease_preview(
     required_patch_line: str = "current_patch",
     platform_route: str = "na1",
     regional_route: str = "americas",
+    environment_family: str = "mock_replay_control",
     render_profile_id: str = "current_patch_720p30",
 ) -> RenderLeasePreview:
     return preview_lease(
@@ -83,6 +84,7 @@ def render_host_lease_preview(
         required_patch_line=required_patch_line,
         platform_route=platform_route,
         regional_route=regional_route,
+        environment_family=environment_family,
         render_profile_id=render_profile_id,
     )
 
