@@ -14,3 +14,17 @@ export const forbiddenEarlySurfaces = [
 ] as const;
 
 export type ForbiddenEarlySurface = (typeof forbiddenEarlySurfaces)[number];
+
+export const canonicalHabitAttemptStatuses = [
+  "not_observed",
+  "succeeded",
+  "repeated",
+  "unclear",
+  "needs_vod"
+] as const;
+
+export type HabitAttemptStatus = (typeof canonicalHabitAttemptStatuses)[number];
+
+export function isHabitAttemptStatus(value: string): value is HabitAttemptStatus {
+  return canonicalHabitAttemptStatuses.includes(value as HabitAttemptStatus);
+}

@@ -1,5 +1,24 @@
 import { expect, test } from "@playwright/test";
 
+const canonicalAttemptStatuses = [
+  "not_observed",
+  "succeeded",
+  "repeated",
+  "unclear",
+  "needs_vod"
+] as const;
+
+type CurrentHabitApiState = {
+  source: string;
+  schemaVersion: string;
+  canonicalAttemptStatuses: string[];
+  habitAttempts: Array<{
+    attempt: number;
+    status: string;
+    detail: string;
+  }>;
+};
+
 const forbiddenLayer4Surfaces = [
   '[data-ui="billing-placeholder"]',
   '[data-ui="coach-chat-thread"]',
@@ -32,6 +51,17 @@ test("T-L4-E2E-001 T-L4-UX-015 Current Habit dominates the Layer 4 beta page", a
   await expect(habit).toHaveAttribute("data-persistent-attempts", "active_next_three_ranked_games");
   await expect(habit).toHaveAttribute("data-habit-pattern-key", "adc_bad_reset_before_fight");
   await expect(attempts).toHaveAttribute("data-attempt-statuses", "succeeded,repeated,needs_vod");
+  await expect(pageShell).toHaveAttribute("data-state-source", "persistent_beta_fixture");
+  await expect(pageShell).toHaveAttribute("data-state-schema-version", "current_habit_state.v1");
+  await expect(pageShell).toHaveAttribute(
+    "data-canonical-attempt-statuses",
+    canonicalAttemptStatuses.join(",")
+  );
+  await expect(attempts).toHaveAttribute("data-state-source", "persistent_beta_fixture");
+  await expect(attempts).toHaveAttribute(
+    "data-canonical-attempt-statuses",
+    canonicalAttemptStatuses.join(",")
+  );
   await expect(memory).toHaveAttribute("data-broader-dashboard", "absent");
 
   const answerBox = await answer.boundingBox();
@@ -71,22 +101,46 @@ test("T-L4-UX-022 Coach Card routes post-review commitment to Current Habit", as
   );
 });
 
-test("T-L4-UT-128 habit attempt slots expose only the canonical Layer 4 statuses", async ({
-  page
+test("T-L4-UT-128 T-L0-UT-146 habit attempt slots render the canonical persisted fixture statuses", async ({
+  page,
+  request
 }) => {
-  await page.goto("/current-habit");
+  const statusSeed = canonicalAttemptStatuses.join(",");
+  const apiResponse = await request.get(`/api/current-habit?attempt_statuses=${statusSeed}`);
+  expect(apiResponse.ok()).toBe(true);
+  const apiState = (await apiResponse.json()) as CurrentHabitApiState;
+
+  expect(apiState.source).toBe("persistent_beta_fixture");
+  expect(apiState.schemaVersion).toBe("current_habit_state.v1");
+  expect(apiState.canonicalAttemptStatuses).toEqual([...canonicalAttemptStatuses]);
+  expect(apiState.habitAttempts.map((attempt) => attempt.status)).toEqual([
+    ...canonicalAttemptStatuses
+  ]);
+
+  await page.goto(`/current-habit?attempt_statuses=${statusSeed}`);
 
   const attempts = page.locator('[data-ui="habit-attempt"]');
-  await expect(attempts).toHaveCount(3);
-  await expect(attempts.nth(0)).toHaveAttribute("data-attempt-number", "1");
-  await expect(attempts.nth(0)).toHaveAttribute("data-attempt-status", "succeeded");
-  await expect(attempts.nth(1)).toHaveAttribute("data-attempt-number", "2");
-  await expect(attempts.nth(1)).toHaveAttribute("data-attempt-status", "repeated");
-  await expect(attempts.nth(2)).toHaveAttribute("data-attempt-number", "3");
-  await expect(attempts.nth(2)).toHaveAttribute("data-attempt-status", "needs_vod");
-  await expect(page.locator('[data-ui="habit-attempt-ledger"]')).toContainText(
-    "Timeline suggests the cue appeared"
+  const attemptLedger = page.locator('[data-ui="habit-attempt-ledger"]');
+  await expect(page.locator('[data-ui="habit-attempt-ledger"]')).toHaveAttribute(
+    "data-canonical-attempt-statuses",
+    apiState.canonicalAttemptStatuses.join(",")
   );
+  await expect(attemptLedger).toHaveAttribute(
+    "data-attempt-statuses",
+    apiState.habitAttempts.map((attempt) => attempt.status).join(",")
+  );
+  await expect(attempts).toHaveCount(apiState.habitAttempts.length);
+
+  for (const [index, attempt] of apiState.habitAttempts.entries()) {
+    await expect(attempts.nth(index)).toHaveAttribute(
+      "data-attempt-number",
+      String(attempt.attempt)
+    );
+    await expect(attempts.nth(index)).toHaveAttribute("data-attempt-status", attempt.status);
+    await expect(attempts.nth(index)).toContainText(attempt.detail);
+  }
+
+  await expect(attemptLedger).toContainText("Timeline support was not enough to judge");
 });
 
 test("T-L4-UT-137 Layer 4 defers broad progress and planning surfaces", async ({

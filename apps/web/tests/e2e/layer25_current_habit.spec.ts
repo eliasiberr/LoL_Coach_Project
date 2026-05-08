@@ -58,6 +58,11 @@ test("T-L4-E2E-001 T-L4-UX-006 Current Habit page carries the active Layer 4 hab
   await expect(pageShell).toHaveAttribute("data-review-unit-state", "private_beta_placeholder");
   await expect(pageShell).toHaveAttribute("data-provisional-review-units", "1");
   await expect(pageShell).toHaveAttribute("data-attempt-window-count", "3");
+  await expect(pageShell).toHaveAttribute("data-state-source", "persistent_beta_fixture");
+  await expect(pageShell).toHaveAttribute(
+    "data-canonical-attempt-statuses",
+    "not_observed,succeeded,repeated,unclear,needs_vod"
+  );
   await expect(habitShell).toHaveAttribute(
     "data-habit-source",
     "persistent_practice_habit"

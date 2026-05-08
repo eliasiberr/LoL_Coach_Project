@@ -1,61 +1,27 @@
 import { LayerZeroScope } from "@lol-coach/shared";
 import { AuthPlaceholder, ReviewAction, SectionLabel } from "@lol-coach/ui";
 
-const currentHabit = {
-  id: "habit-dragon-reset-sync",
-  source: "persistent_practice_habit",
-  persistenceState: "active",
-  continuity: "layer_4_next_three_ranked_games",
-  persistentAttempts: "active_next_three_ranked_games",
-  patternMemory: "thin_beta_memory",
-  patternKey: "adc_bad_reset_before_fight",
-  evidenceCount: 3,
-  text: "For the next 3 ranked games, before contesting dragon, ask: did support reset with me?",
-  cue: "Dragon is spawning and bot wave is already secured.",
-  action: "Recall with support before walking back to the objective.",
-  successMetric: "Enter the next dragon fight on the same reset timer as support.",
-  why: "The reviewed moment showed the lane lead turning into a dragon setup loss after one extra wave.",
-  reviewedMoment: "Bot lane tempo break at 18:42",
-  coachVerdict: "You stayed for one extra wave and arrived late to the dragon setup.",
-  positive: "You protected the slow push before leaving lane.",
-  reinforcedLastMatch: "The next reviewed match improved the reset timing but still needs VOD for setup pathing."
+import { getCurrentHabitPageState } from "./state";
+
+type CurrentHabitPageProps = {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
-const habitAttempts = [
-  {
-    attempt: 1,
-    status: "succeeded",
-    match: "Ranked ADC match 1",
-    detail: "Reset matched support before dragon setup."
-  },
-  {
-    attempt: 2,
-    status: "repeated",
-    match: "Ranked ADC match 2",
-    detail: "Stayed for one extra wave before objective setup."
-  },
-  {
-    attempt: 3,
-    status: "needs_vod",
-    match: "Ranked ADC match 3",
-    detail: "Timeline suggests the cue appeared; selected-window VOD is needed to judge execution."
-  }
-] as const;
+export default async function CurrentHabitPage({ searchParams }: CurrentHabitPageProps) {
+  const params = await searchParams;
+  const attemptStatuses = params?.attempt_statuses;
+  const {
+    currentHabit,
+    habitAttempts,
+    patternMemory,
+    provisionalReviewUnit,
+    canonicalAttemptStatuses,
+    schemaVersion,
+    source
+  } = getCurrentHabitPageState(
+    attemptStatuses === undefined ? undefined : { attemptStatuses }
+  );
 
-const patternMemory = {
-  activeFocus: "Reset timing before objective setup",
-  improvingPattern: "Earlier support-sync recall in one of the next three games",
-  recurringStrength: "Protected slow-push setup before leaving lane",
-  trend: "one succeeded, one repeated, one needs VOD"
-} as const;
-
-const provisionalReviewUnit = {
-  state: "private_beta_placeholder",
-  requiredUnits: 1,
-  futureCreditMapping: "one_review_unit_can_map_to_one_future_selected_window_vod_credit"
-} as const;
-
-export default function CurrentHabitPage() {
   return (
     <div className="shell">
       <header className="topbar">
@@ -73,10 +39,13 @@ export default function CurrentHabitPage() {
         aria-label="Current Habit page"
         className="main current-habit-main"
         data-attempt-window-count={String(habitAttempts.length)}
+        data-canonical-attempt-statuses={canonicalAttemptStatuses.join(",")}
         data-pattern-memory={currentHabit.patternMemory}
         data-primary-post-review-destination="current_habit"
         data-provisional-review-units={String(provisionalReviewUnit.requiredUnits)}
         data-review-unit-state={provisionalReviewUnit.state}
+        data-state-schema-version={schemaVersion}
+        data-state-source={source}
         data-ui="current-habit-page"
       >
         <section
@@ -133,6 +102,8 @@ export default function CurrentHabitPage() {
           aria-labelledby="attempts-title"
           className="habit-panel"
           data-attempt-statuses={habitAttempts.map((attempt) => attempt.status).join(",")}
+          data-canonical-attempt-statuses={canonicalAttemptStatuses.join(",")}
+          data-state-source={source}
           data-ui="habit-attempt-ledger"
         >
           <div>
