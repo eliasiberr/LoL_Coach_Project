@@ -233,6 +233,9 @@ export default function Home() {
       <main
         aria-label="Coach Card report page"
         className="main"
+        data-beta-readiness-report="required"
+        data-beta-second-session-metric-key="second_session_import"
+        data-beta-second-session-source="riot_import_jobs"
         data-billing-enforcement={entitlementScaffold.billingEnforcement}
         data-billing-placeholder-state={entitlementScaffold.billingPlaceholderState}
         data-core-depth={entitlementScaffold.coreDepth}
@@ -262,6 +265,9 @@ export default function Home() {
           <article
             aria-label="Coach Card"
             className="coach-card primary-report-card"
+            data-beta-event-source="usage_events"
+            data-beta-metric-key="coach_card_completion"
+            data-beta-source-record-id="usage-coach-card-sample"
             data-ui="coach-card"
           >
             <div className="report-heading" data-ui="reviewed-moment">
@@ -329,6 +335,16 @@ export default function Home() {
                 <div
                   className="evidence-gap-row"
                   data-analytics-trigger={gap.analyticsTrigger}
+                  data-beta-event-source={
+                    gap.analyticsTrigger === "second_review_interest"
+                      ? "layer_3_5_analytics_events"
+                      : "replay_render_jobs"
+                  }
+                  data-beta-metric-key={
+                    gap.analyticsTrigger === "second_review_interest"
+                      ? "second_review_demand"
+                      : "selected_window_rofl_render_proof"
+                  }
                   data-finding-support-label={gap.findingSupportLabel}
                   data-gap-key={gap.key}
                   data-public-vod-cta-scope={entitlementScaffold.publicVodCtaScope}
@@ -360,6 +376,9 @@ export default function Home() {
             data-habit-id={currentHabit.id}
             data-habit-continuity="report_embedded_only_until_layer_4"
             data-habit-source={currentHabit.source}
+            data-beta-event-source="practice_habits"
+            data-beta-metric-key="habit_activation"
+            data-beta-source-record-id="practice-habit-sample"
             data-persistent-attempts={currentHabit.persistentAttempts}
             data-ui="current-habit-shell"
             id="current-habit"
@@ -426,6 +445,36 @@ export default function Home() {
                   <h3>{preview.title}</h3>
                   <p>{preview.copy}</p>
                 </section>
+              ))}
+            </div>
+          </section>
+
+          <section
+            aria-labelledby="beta-feedback-title"
+            className="habit-panel"
+            data-beta-event-source="user_feedback_on_findings"
+            data-ui="beta-feedback"
+          >
+            <SectionLabel className="eyebrow">Feedback</SectionLabel>
+            <h2 id="beta-feedback-title">Was this useful?</h2>
+            <div className="habit-detail-grid" aria-label="Beta feedback">
+              {[
+                ["useful", "quality_feedback_useful"],
+                ["wrong", "quality_feedback_wrong"],
+                ["too generic", "quality_feedback_too_generic"],
+                ["needs video", "quality_feedback_needs_video"],
+                ["not actionable", "quality_feedback_not_actionable"]
+              ].map(([label, metricKey]) => (
+                <button
+                  className="secondary-action"
+                  data-beta-event-source="user_feedback_on_findings"
+                  data-beta-metric-key={metricKey}
+                  data-ui="beta-feedback-option"
+                  key={metricKey}
+                  type="button"
+                >
+                  {label}
+                </button>
               ))}
             </div>
           </section>

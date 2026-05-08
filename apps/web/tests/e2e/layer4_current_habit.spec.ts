@@ -137,6 +137,14 @@ test("T-L4-UT-128 T-L0-UT-146 habit attempt slots render the canonical persisted
       String(attempt.attempt)
     );
     await expect(attempts.nth(index)).toHaveAttribute("data-attempt-status", attempt.status);
+    await expect(attempts.nth(index)).toHaveAttribute(
+      "data-beta-event-source",
+      "habit_attempts"
+    );
+    await expect(attempts.nth(index)).toHaveAttribute(
+      "data-beta-metric-key",
+      `habit_attempt_${attempt.status}`
+    );
     await expect(attempts.nth(index)).toContainText(attempt.detail);
   }
 

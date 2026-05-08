@@ -116,6 +116,8 @@ export default async function CurrentHabitPage({ searchParams }: CurrentHabitPag
                 className="habit-detail"
                 data-attempt-number={String(attempt.attempt)}
                 data-attempt-status={attempt.status}
+                data-beta-event-source="habit_attempts"
+                data-beta-metric-key={`habit_attempt_${attempt.status}`}
                 data-ui="habit-attempt"
                 key={attempt.attempt}
               >

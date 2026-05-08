@@ -15,6 +15,14 @@ const forbiddenFutureSurfaces = [
   '[data-ui="vod-credit-ledger"]'
 ];
 
+const betaFeedbackMetricKeys = [
+  "quality_feedback_useful",
+  "quality_feedback_wrong",
+  "quality_feedback_too_generic",
+  "quality_feedback_needs_video",
+  "quality_feedback_not_actionable"
+];
+
 test("T-L2.5-UT-014 T-L2.5-E2E-001 internal entitlement scaffold keeps the useful Coach Card first", async ({
   page
 }) => {
@@ -50,6 +58,12 @@ test("T-L2.5-UT-014 T-L2.5-E2E-001 internal entitlement scaffold keeps the usefu
     "data-review-unit-state",
     "private_beta_selected_window_hold"
   );
+  await expect(pageShell).toHaveAttribute("data-beta-readiness-report", "required");
+  await expect(pageShell).toHaveAttribute(
+    "data-beta-second-session-metric-key",
+    "second_session_import"
+  );
+  await expect(pageShell).toHaveAttribute("data-beta-second-session-source", "riot_import_jobs");
   await expect(pageShell).toHaveAttribute("data-provisional-review-units", "1");
   await expect(pageShell).toHaveAttribute(
     "data-missing-evidence-copy-state",
@@ -75,6 +89,65 @@ test("T-L2.5-UT-014 T-L2.5-E2E-001 internal entitlement scaffold keeps the usefu
   await expect(pageShell).toHaveAttribute("data-visible-upgrade-prompt", "true");
   await expect(pageShell).toHaveAttribute("data-stripe-checkout-state", "absent");
   await expect(pageShell).toHaveAttribute("data-paid-credit-consumption-state", "absent");
+});
+
+test("T-L0-IT-059 T-L0-IT-060 T-L0-IT-061 beta success metric hooks are present on the reviewed-moment loop", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const coachCard = page.locator('[data-ui="coach-card"]');
+  const currentHabit = page.locator('[data-ui="current-habit-shell"]');
+  const evidenceGapCtas = page.locator('[data-ui="evidence-gap-cta"]');
+  const feedback = page.locator('[data-ui="beta-feedback"]');
+  const feedbackOptions = page.locator('[data-ui="beta-feedback-option"]');
+
+  await expect(coachCard).toHaveAttribute("data-beta-event-source", "usage_events");
+  await expect(coachCard).toHaveAttribute("data-beta-metric-key", "coach_card_completion");
+  await expect(coachCard).toHaveAttribute(
+    "data-beta-source-record-id",
+    "usage-coach-card-sample"
+  );
+
+  await expect(currentHabit).toHaveAttribute("data-beta-event-source", "practice_habits");
+  await expect(currentHabit).toHaveAttribute("data-beta-metric-key", "habit_activation");
+  await expect(currentHabit).toHaveAttribute(
+    "data-beta-source-record-id",
+    "practice-habit-sample"
+  );
+
+  await expect(evidenceGapCtas.first()).toHaveAttribute(
+    "data-beta-event-source",
+    "replay_render_jobs"
+  );
+  await expect(evidenceGapCtas.first()).toHaveAttribute(
+    "data-beta-metric-key",
+    "selected_window_rofl_render_proof"
+  );
+  await expect(evidenceGapCtas.nth(2)).toHaveAttribute(
+    "data-beta-event-source",
+    "layer_3_5_analytics_events"
+  );
+  await expect(evidenceGapCtas.nth(2)).toHaveAttribute(
+    "data-beta-metric-key",
+    "second_review_demand"
+  );
+
+  await expect(feedback).toHaveAttribute(
+    "data-beta-event-source",
+    "user_feedback_on_findings"
+  );
+  await expect(feedbackOptions).toHaveCount(betaFeedbackMetricKeys.length);
+  for (const [index, metricKey] of betaFeedbackMetricKeys.entries()) {
+    await expect(feedbackOptions.nth(index)).toHaveAttribute(
+      "data-beta-event-source",
+      "user_feedback_on_findings"
+    );
+    await expect(feedbackOptions.nth(index)).toHaveAttribute(
+      "data-beta-metric-key",
+      metricKey
+    );
+  }
 });
 
 test("T-L2.5-UX-018 T-L2.5-UX-027 provisional review units stay private-beta placeholders", async ({
