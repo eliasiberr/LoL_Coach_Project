@@ -65,6 +65,44 @@ Layer35AnalyticsTrigger = Literal[
     "second_review_interest",
     "core_continuity_interest",
 ]
+BetaSuccessCriterionKey = Literal[
+    "coach_card_completion",
+    "habit_activation",
+    "rofl_render_proof",
+    "evidence_trust_feedback",
+    "second_session_behavior",
+    "habit_attempt_classification",
+    "second_review_demand",
+    "quality_feedback",
+]
+BetaReadinessMetricKey = Literal[
+    "coach_card_completion",
+    "habit_activation",
+    "selected_window_rofl_render_proof",
+    "evidence_trust_useful",
+    "evidence_trust_wrong",
+    "second_session_import",
+    "habit_attempt_succeeded",
+    "habit_attempt_repeated",
+    "habit_attempt_not_observed",
+    "habit_attempt_unclear",
+    "habit_attempt_needs_vod",
+    "second_review_demand",
+    "quality_feedback_useful",
+    "quality_feedback_wrong",
+    "quality_feedback_too_generic",
+    "quality_feedback_needs_video",
+    "quality_feedback_not_actionable",
+]
+BetaReadinessEventSource = Literal[
+    "usage_events",
+    "practice_habits",
+    "replay_render_jobs",
+    "riot_import_jobs",
+    "habit_attempts",
+    "user_feedback_on_findings",
+    "layer_3_5_analytics_events",
+]
 UsageEventType = Literal[
     "free_coach_card_created",
     "core_habit_coach_report_created",
@@ -268,6 +306,95 @@ LAYER_3_5_ANALYTICS_TRIGGERS: frozenset[str] = frozenset(
         "fallback_video_interest",
         "second_review_interest",
         "core_continuity_interest",
+    }
+)
+BETA_SUCCESS_CRITERIA: frozenset[str] = frozenset(
+    {
+        "coach_card_completion",
+        "habit_activation",
+        "rofl_render_proof",
+        "evidence_trust_feedback",
+        "second_session_behavior",
+        "habit_attempt_classification",
+        "second_review_demand",
+        "quality_feedback",
+    }
+)
+BETA_READINESS_METRICS: frozenset[str] = frozenset(
+    {
+        "coach_card_completion",
+        "habit_activation",
+        "selected_window_rofl_render_proof",
+        "evidence_trust_useful",
+        "evidence_trust_wrong",
+        "second_session_import",
+        "habit_attempt_succeeded",
+        "habit_attempt_repeated",
+        "habit_attempt_not_observed",
+        "habit_attempt_unclear",
+        "habit_attempt_needs_vod",
+        "second_review_demand",
+        "quality_feedback_useful",
+        "quality_feedback_wrong",
+        "quality_feedback_too_generic",
+        "quality_feedback_needs_video",
+        "quality_feedback_not_actionable",
+    }
+)
+BETA_READINESS_EVENT_SOURCES: frozenset[str] = frozenset(
+    {
+        "usage_events",
+        "practice_habits",
+        "replay_render_jobs",
+        "riot_import_jobs",
+        "habit_attempts",
+        "user_feedback_on_findings",
+        "layer_3_5_analytics_events",
+    }
+)
+BETA_READINESS_METRIC_SOURCES: MappingProxyType[str, str] = MappingProxyType(
+    {
+        "coach_card_completion": "usage_events",
+        "habit_activation": "practice_habits",
+        "selected_window_rofl_render_proof": "replay_render_jobs",
+        "evidence_trust_useful": "user_feedback_on_findings",
+        "evidence_trust_wrong": "user_feedback_on_findings",
+        "second_session_import": "riot_import_jobs",
+        "habit_attempt_succeeded": "habit_attempts",
+        "habit_attempt_repeated": "habit_attempts",
+        "habit_attempt_not_observed": "habit_attempts",
+        "habit_attempt_unclear": "habit_attempts",
+        "habit_attempt_needs_vod": "habit_attempts",
+        "second_review_demand": "layer_3_5_analytics_events",
+        "quality_feedback_useful": "user_feedback_on_findings",
+        "quality_feedback_wrong": "user_feedback_on_findings",
+        "quality_feedback_too_generic": "user_feedback_on_findings",
+        "quality_feedback_needs_video": "user_feedback_on_findings",
+        "quality_feedback_not_actionable": "user_feedback_on_findings",
+    }
+)
+BETA_SUCCESS_CRITERION_METRICS: MappingProxyType[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "coach_card_completion": ("coach_card_completion",),
+        "habit_activation": ("habit_activation",),
+        "rofl_render_proof": ("selected_window_rofl_render_proof",),
+        "evidence_trust_feedback": ("evidence_trust_useful", "evidence_trust_wrong"),
+        "second_session_behavior": ("second_session_import",),
+        "habit_attempt_classification": (
+            "habit_attempt_succeeded",
+            "habit_attempt_repeated",
+            "habit_attempt_not_observed",
+            "habit_attempt_unclear",
+            "habit_attempt_needs_vod",
+        ),
+        "second_review_demand": ("second_review_demand",),
+        "quality_feedback": (
+            "quality_feedback_useful",
+            "quality_feedback_wrong",
+            "quality_feedback_too_generic",
+            "quality_feedback_needs_video",
+            "quality_feedback_not_actionable",
+        ),
     }
 )
 PLAYER_POV_ONLY_GAPS: frozenset[str] = frozenset({"camera_awareness", "mechanics", "intent"})
@@ -566,6 +693,106 @@ class Layer35PublicPackagingGate:
             or self.paid_credit_consumption_state != "absent"
         ):
             raise ValueError("Stripe, billing enforcement, and paid credits wait until Layer 5")
+
+
+@dataclass(frozen=True, slots=True)
+class BetaReadinessMeasurementEvent:
+    id: str
+    tenant_id: str
+    user_id: str
+    metric_key: BetaReadinessMetricKey
+    source_table: BetaReadinessEventSource
+    source_record_id: str
+    numerator: int
+    denominator: int
+    related_report_id: str | None = None
+    related_source_session_id: str | None = None
+    related_replay_render_job_id: str | None = None
+    post_game_only: bool = True
+    active_match_session: bool = False
+    metadata: MappingProxyType[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def __post_init__(self) -> None:
+        _require_non_empty("id", self.id)
+        _require_non_empty("tenant_id", self.tenant_id)
+        _require_non_empty("user_id", self.user_id)
+        _require_allowed("metric_key", self.metric_key, BETA_READINESS_METRICS)
+        _require_allowed("source_table", self.source_table, BETA_READINESS_EVENT_SOURCES)
+        _require_non_empty("source_record_id", self.source_record_id)
+        expected_source = BETA_READINESS_METRIC_SOURCES[self.metric_key]
+        if self.source_table != expected_source:
+            raise ValueError(f"{self.metric_key} must be measured from {expected_source}")
+        if self.denominator <= 0:
+            raise ValueError("denominator must be positive")
+        if self.numerator < 0 or self.numerator > self.denominator:
+            raise ValueError("numerator must be between zero and denominator")
+        if not self.post_game_only or self.active_match_session:
+            raise ValueError("beta readiness measurements are post-game only")
+        if self.related_report_id is not None:
+            _require_non_empty("related_report_id", self.related_report_id)
+        if self.related_source_session_id is not None:
+            _require_non_empty("related_source_session_id", self.related_source_session_id)
+        if self.related_replay_render_job_id is not None:
+            _require_non_empty(
+                "related_replay_render_job_id",
+                self.related_replay_render_job_id,
+            )
+
+        if (
+            self.metric_key == "selected_window_rofl_render_proof"
+            and self.related_replay_render_job_id is None
+        ):
+            raise ValueError("selected-window .rofl render proof needs a replay render job")
+        if self.metric_key == "coach_card_completion" and self.related_report_id is None:
+            raise ValueError("Coach Card completion needs a report link")
+        if self.metric_key.startswith("habit_attempt_") and self.related_report_id is None:
+            raise ValueError("habit attempt measurements need a report link")
+
+    @property
+    def metadata_json(self) -> MappingProxyType[str, Any]:
+        return self.metadata
+
+
+@dataclass(frozen=True, slots=True)
+class BetaReadinessMetricRow:
+    metric_key: str
+    source_table: str
+    numerator: int
+    denominator: int
+    observed_event_count: int
+    source_record_ids: tuple[str, ...]
+
+    @property
+    def measurable(self) -> bool:
+        return self.denominator > 0 and self.observed_event_count > 0
+
+
+@dataclass(frozen=True, slots=True)
+class BetaReadinessReport:
+    tenant_id: str
+    user_id: str
+    rows: tuple[BetaReadinessMetricRow, ...]
+
+    def __post_init__(self) -> None:
+        _require_non_empty("tenant_id", self.tenant_id)
+        _require_non_empty("user_id", self.user_id)
+        row_keys = {row.metric_key for row in self.rows}
+        if not row_keys.issubset(BETA_READINESS_METRICS):
+            raise ValueError("beta readiness report contains unknown metric keys")
+
+    @property
+    def rows_by_metric(self) -> MappingProxyType[str, BetaReadinessMetricRow]:
+        return MappingProxyType({row.metric_key: row for row in self.rows})
+
+    @property
+    def missing_metric_keys(self) -> tuple[str, ...]:
+        observed = {row.metric_key for row in self.rows if row.measurable}
+        return tuple(sorted(BETA_READINESS_METRICS - observed))
+
+    @property
+    def complete(self) -> bool:
+        return not self.missing_metric_keys
 
 
 @dataclass(frozen=True, slots=True)
@@ -1329,6 +1556,76 @@ def layer_3_5_locked_previews() -> tuple[Layer35LockedPreview, ...]:
 
 def layer_3_5_public_packaging_gate() -> Layer35PublicPackagingGate:
     return Layer35PublicPackagingGate()
+
+
+def record_beta_readiness_measurement(
+    *,
+    id: str,
+    tenant_id: str,
+    user_id: str,
+    metric_key: BetaReadinessMetricKey,
+    source_table: BetaReadinessEventSource,
+    source_record_id: str,
+    numerator: int = 1,
+    denominator: int = 1,
+    related_report_id: str | None = None,
+    related_source_session_id: str | None = None,
+    related_replay_render_job_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> BetaReadinessMeasurementEvent:
+    return BetaReadinessMeasurementEvent(
+        id=id,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        metric_key=metric_key,
+        source_table=source_table,
+        source_record_id=source_record_id,
+        numerator=numerator,
+        denominator=denominator,
+        related_report_id=related_report_id,
+        related_source_session_id=related_source_session_id,
+        related_replay_render_job_id=related_replay_render_job_id,
+        metadata=MappingProxyType(dict(metadata or {})),
+    )
+
+
+def build_beta_readiness_report(
+    events: tuple[BetaReadinessMeasurementEvent, ...],
+    *,
+    tenant_id: str,
+    user_id: str,
+) -> BetaReadinessReport:
+    _require_non_empty("tenant_id", tenant_id)
+    _require_non_empty("user_id", user_id)
+    rows: list[BetaReadinessMetricRow] = []
+
+    for metric_key in sorted(BETA_READINESS_METRICS):
+        source_table = BETA_READINESS_METRIC_SOURCES[metric_key]
+        scoped_events = tuple(
+            event
+            for event in events
+            if event.tenant_id == tenant_id
+            and event.user_id == user_id
+            and event.metric_key == metric_key
+        )
+        rows.append(
+            BetaReadinessMetricRow(
+                metric_key=metric_key,
+                source_table=source_table,
+                numerator=sum(event.numerator for event in scoped_events),
+                denominator=sum(event.denominator for event in scoped_events),
+                observed_event_count=len(scoped_events),
+                source_record_ids=tuple(event.source_record_id for event in scoped_events),
+            )
+        )
+
+    return BetaReadinessReport(tenant_id=tenant_id, user_id=user_id, rows=tuple(rows))
+
+
+def require_complete_beta_readiness_report(report: BetaReadinessReport) -> None:
+    if not report.complete:
+        missing_metrics = ", ".join(report.missing_metric_keys)
+        raise ValueError(f"beta readiness metrics missing source data: {missing_metrics}")
 
 
 def layer_5_plan_limits() -> tuple[Layer5PlanLimit, ...]:

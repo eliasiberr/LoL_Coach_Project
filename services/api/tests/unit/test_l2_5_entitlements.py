@@ -10,14 +10,24 @@ from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect
 
 from app.entitlements import (
+    BETA_READINESS_METRIC_SOURCES,
+    BETA_READINESS_METRICS,
+    BETA_SUCCESS_CRITERIA,
+    BETA_SUCCESS_CRITERION_METRICS,
     FUTURE_PAID_USAGE_EVENT_TYPES,
+    BetaReadinessEventSource,
+    BetaReadinessMeasurementEvent,
+    BetaReadinessMetricKey,
     MissingEvidenceCopyPrimitive,
+    build_beta_readiness_report,
     create_report_entitlement_snapshot,
     layer_2_5_feature_flags,
     layer_2_5_missing_evidence_copy,
     layer_2_5_public_packaging_gate,
     provisional_review_unit_message,
+    record_beta_readiness_measurement,
     record_usage_event,
+    require_complete_beta_readiness_report,
 )
 
 L0_MIGRATION_PATH = Path(__file__).parents[2] / "alembic" / "versions" / "0001_l0_foundation.py"
@@ -213,6 +223,207 @@ class TestLayer25Entitlements(unittest.TestCase):
                 event_type="free_coach_card_created",
                 quantity=0,
             )
+
+    def test_external_beta_criteria_map_to_required_metric_sources__T_L0_IT_059_T_L0_CT_022(
+        self,
+    ) -> None:
+        expected_criteria = {
+            "coach_card_completion",
+            "habit_activation",
+            "rofl_render_proof",
+            "evidence_trust_feedback",
+            "second_session_behavior",
+            "habit_attempt_classification",
+            "second_review_demand",
+            "quality_feedback",
+        }
+        self.assertEqual(expected_criteria, BETA_SUCCESS_CRITERIA)
+
+        mapped_metrics = {
+            metric for metrics in BETA_SUCCESS_CRITERION_METRICS.values() for metric in metrics
+        }
+        self.assertEqual(BETA_READINESS_METRICS, mapped_metrics)
+        self.assertEqual(
+            {
+                "habit_attempt_succeeded",
+                "habit_attempt_repeated",
+                "habit_attempt_not_observed",
+                "habit_attempt_unclear",
+                "habit_attempt_needs_vod",
+            },
+            set(BETA_SUCCESS_CRITERION_METRICS["habit_attempt_classification"]),
+        )
+        self.assertEqual(
+            {
+                "quality_feedback_useful",
+                "quality_feedback_wrong",
+                "quality_feedback_too_generic",
+                "quality_feedback_needs_video",
+                "quality_feedback_not_actionable",
+            },
+            set(BETA_SUCCESS_CRITERION_METRICS["quality_feedback"]),
+        )
+        self.assertEqual(
+            "replay_render_jobs",
+            BETA_READINESS_METRIC_SOURCES["selected_window_rofl_render_proof"],
+        )
+
+    def test_beta_readiness_report_aggregates_scoped_sources__T_L0_IT_060_T_L0_IT_061(
+        self,
+    ) -> None:
+        tenant_id = "tenant-1"
+        user_id = "user-1"
+        events: list[BetaReadinessMeasurementEvent] = []
+
+        for index, metric_key in enumerate(sorted(BETA_READINESS_METRICS), start=1):
+            source_table = BETA_READINESS_METRIC_SOURCES[metric_key]
+            event = record_beta_readiness_measurement(
+                id=f"beta-event-{index}",
+                tenant_id=tenant_id,
+                user_id=user_id,
+                metric_key=cast(BetaReadinessMetricKey, metric_key),
+                source_table=cast(BetaReadinessEventSource, source_table),
+                source_record_id=f"{source_table}-{index}",
+                related_report_id="report-1",
+                related_source_session_id="source-session-1",
+                related_replay_render_job_id=(
+                    "render-job-1" if metric_key == "selected_window_rofl_render_proof" else None
+                ),
+                metadata={"source": source_table},
+            )
+            events.append(event)
+
+        events.append(
+            record_beta_readiness_measurement(
+                id="beta-event-cross-user",
+                tenant_id=tenant_id,
+                user_id="user-2",
+                metric_key="coach_card_completion",
+                source_table="usage_events",
+                source_record_id="usage-events-cross-user",
+                related_report_id="report-cross-user",
+            )
+        )
+        report = build_beta_readiness_report(
+            tuple(events),
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+        self.assertTrue(report.complete)
+        require_complete_beta_readiness_report(report)
+        self.assertEqual((), report.missing_metric_keys)
+        self.assertEqual(BETA_READINESS_METRICS, set(report.rows_by_metric))
+        self.assertEqual(
+            "replay_render_jobs",
+            report.rows_by_metric["selected_window_rofl_render_proof"].source_table,
+        )
+        self.assertTrue(
+            report.rows_by_metric["selected_window_rofl_render_proof"]
+            .source_record_ids[0]
+            .startswith("replay_render_jobs-")
+        )
+        self.assertEqual(1, report.rows_by_metric["coach_card_completion"].numerator)
+        self.assertEqual(1, report.rows_by_metric["coach_card_completion"].denominator)
+
+    def test_beta_readiness_blocks_unscoped_missing_or_live_metrics__T_L0_IT_062_T_L0_UT_145(
+        self,
+    ) -> None:
+        scoped_event = record_beta_readiness_measurement(
+            id="beta-event-complete-card",
+            tenant_id="tenant-1",
+            user_id="user-1",
+            metric_key="coach_card_completion",
+            source_table="usage_events",
+            source_record_id="usage-event-1",
+            related_report_id="report-1",
+        )
+        report = build_beta_readiness_report(
+            (scoped_event,),
+            tenant_id="tenant-1",
+            user_id="user-1",
+        )
+
+        self.assertFalse(report.complete)
+        self.assertIn("habit_activation", report.missing_metric_keys)
+        with self.assertRaisesRegex(ValueError, "beta readiness metrics missing source data"):
+            require_complete_beta_readiness_report(report)
+
+        with self.assertRaisesRegex(ValueError, "post-game only"):
+            type(scoped_event)(
+                id="beta-event-live",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                metric_key="coach_card_completion",
+                source_table="usage_events",
+                source_record_id="usage-event-live",
+                numerator=1,
+                denominator=1,
+                related_report_id="report-1",
+                post_game_only=False,
+            )
+
+        with self.assertRaisesRegex(ValueError, "must be measured from replay_render_jobs"):
+            record_beta_readiness_measurement(
+                id="beta-event-wrong-source",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                metric_key="selected_window_rofl_render_proof",
+                source_table="usage_events",
+                source_record_id="usage-event-render",
+                related_report_id="report-1",
+                related_replay_render_job_id="render-job-1",
+            )
+
+    def test_beta_metric_rows_cover_habit_and_feedback_denominators__T_L0_UT_146_T_L0_UT_147(
+        self,
+    ) -> None:
+        events = (
+            record_beta_readiness_measurement(
+                id="attempt-succeeded",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                metric_key="habit_attempt_succeeded",
+                source_table="habit_attempts",
+                source_record_id="attempt-1",
+                related_report_id="report-1",
+            ),
+            record_beta_readiness_measurement(
+                id="attempt-succeeded-2",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                metric_key="habit_attempt_succeeded",
+                source_table="habit_attempts",
+                source_record_id="attempt-2",
+                related_report_id="report-1",
+            ),
+            record_beta_readiness_measurement(
+                id="feedback-wrong",
+                tenant_id="tenant-1",
+                user_id="user-1",
+                metric_key="quality_feedback_wrong",
+                source_table="user_feedback_on_findings",
+                source_record_id="feedback-1",
+                numerator=0,
+                denominator=1,
+                related_report_id="report-1",
+            ),
+        )
+
+        report = build_beta_readiness_report(
+            events,
+            tenant_id="tenant-1",
+            user_id="user-1",
+        )
+
+        attempt_row = report.rows_by_metric["habit_attempt_succeeded"]
+        feedback_row = report.rows_by_metric["quality_feedback_wrong"]
+        self.assertEqual(2, attempt_row.numerator)
+        self.assertEqual(2, attempt_row.denominator)
+        self.assertEqual(("attempt-1", "attempt-2"), attempt_row.source_record_ids)
+        self.assertTrue(feedback_row.measurable)
+        self.assertEqual(0, feedback_row.numerator)
+        self.assertEqual(1, feedback_row.denominator)
 
     def test_l2_5_migration_adds_only_entitlement_scaffold_tables__T_L2_5_IT_006(
         self,
