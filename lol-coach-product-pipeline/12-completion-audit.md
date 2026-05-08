@@ -90,8 +90,8 @@ For EVERY test ID in the TDD:
 
 ### Quality Gate Chain Audit
 
-§9.8 lines 3343-3361 defines a 13-stage validator chain. By Layer 2 completion:
-- All 13 stages must be implemented as a chain
+§9.8 defines the 15-stage validator chain `FR-§9.8-066` through `FR-§9.8-080`. By Layer 2 completion:
+- All 15 stages must be implemented as a chain
 - The CHAIN ORDER must match the spec
 - Each stage must be testable in isolation (per gate-stage IT test)
 - Removed/skipped stages must throw at runtime (not silently no-op)
@@ -157,9 +157,11 @@ If any beta success criterion is not measurable in the live system, file a fix b
 ### Documentation Audit
 
 After implementation:
-- Does AGENTS.md still reflect reality? (e.g., the section "Recommended stack" should now say "Current stack")
+- Does AGENTS.md still reflect reality? (e.g., stack guidance should describe the current implemented stack)
 - Does PLAN.md §6 architecture diagram match actual repo layout?
 - Is the FR coverage matrix in PLAN.md Appendix A still accurate?
+- Do AGENTS.md, PLAN.md, status handoffs, and generated prompts avoid stale greenfield/no-app-code language after `apps/`, `services/`, `packages/`, `infra/docker`, migrations, and test suites exist?
+- Are intentional placeholders, mock-only paths, synthetic test helpers, and in-progress beta surfaces named as such instead of being described as live product behavior?
 - If drift, file documentation fix beads (lower priority)
 
 ---

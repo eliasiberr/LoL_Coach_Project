@@ -39,9 +39,9 @@ If I tell you to do something, even if it goes against what follows below, YOU M
 
 ## Toolchain
 
-This is a **greenfield, web-first monorepo**. The project has no app code yet; `PLAN.md` is the source of truth until more detailed specs exist.
+This is an **implemented, web-first monorepo**. The repository now contains Next.js web code, shared TypeScript packages, FastAPI API modules, Python workers, replay-renderer orchestration, migrations, tests, and Beads state. `PLAN.md` remains the primary product/architecture source of truth when generated docs, stale code, or bead summaries disagree.
 
-Recommended stack from `PLAN.md`:
+Current stack from `PLAN.md` and the live repository:
 
 | Layer | Stack | Package Manager / Runtime |
 |-------|-------|---------------------------|
@@ -62,7 +62,7 @@ Recommended stack from `PLAN.md`:
 - **Native/local capture:** do not scaffold or implement local logging, auto-capture, live client polling, broad file detection, or native coaching surfaces until a later native-capture layer explicitly begins.
 - **Lockfiles:** keep one lockfile strategy per ecosystem. Do not create competing lockfiles.
 
-### Proposed Repository Shape
+### Current Repository Shape
 
 ```text
 LoL_Coach_Project/
@@ -77,7 +77,7 @@ LoL_Coach_Project/
     ui/                  # shared UI components
     coaching-schema/     # report, finding, evidence, citation, quality schemas
   docs/
-    research/            # future research docs
+    plan-hub/            # kickoff, push, and status handoffs
     specs/               # product/technical specs
   infra/
     docker/              # local Postgres/Redis/etc.

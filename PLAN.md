@@ -3,7 +3,7 @@
 > Created: 2026-05-02
 > Skill used: idea-to-research
 > Project folder: `/Users/elias/Desktop/LoL_Coach_Project`
-> Current state: greenfield project, no existing app code yet.
+> Current state: implemented web-first monorepo with Next.js web, shared TypeScript packages, FastAPI API modules, Python workers, replay-renderer orchestration, migrations, tests, Beads, and AgentMail history.
 > Pipemaxxer pass: 2026-05-03 — added FR IDs and Appendix A coverage index for 3-SOT pipeline.
 > Pipemaxxer sub-optimization pass: 2026-05-03 — added row-level IDs for migration and validator tables, state-machine transition anchors, and cross-cutting coverage references.
 > Pipemaxxer sub-optimization verification pass: 2026-05-03 — re-verified launch gates, migration rows, validator rows, state anchors, Layer 3B canary constraints, and repeated cross-cutting constraints.
@@ -1137,13 +1137,13 @@ VOD credit purchase:
 
 ---
 
-## 6. Recommended Technical Architecture
+## 6. Current Technical Architecture
 
-### 6.1 Greenfield Stack Recommendation
+### 6.1 Current Stack Baseline
 
-Because the project folder is empty, start with a monorepo.
+The project is now an implemented monorepo. Preserve the current stack and service boundaries unless a later accepted plan change explicitly supersedes them.
 
-Recommended stack:
+Current stack:
 
 - **[FR-§6.1-001]** Package manager: `pnpm`
 - **[FR-§6.1-002]** Monorepo tooling: `pnpm workspaces` plus Turborepo later if needed
@@ -1165,7 +1165,7 @@ Recommended stack:
 - **[FR-§6.1-018]** Optional native companion: deferred local logging/auto-record only after replay-rendered web review proves value
 - **[FR-§6.1-019]** Auth/billing: Supabase Auth plus Stripe; Supabase Auth is the MVP auth provider because the project uses Supabase Postgres and Supabase provider keys.
 
-Preferred initial split:
+Current monorepo split:
 
 ```text
 LoL_Coach_Project/
@@ -1180,7 +1180,7 @@ LoL_Coach_Project/
     ui/                  # shared UI components
     coaching-schema/     # report, finding, evidence, citation, quality schemas
   docs/
-    research/            # future research docs
+    plan-hub/            # kickoff, push, and status handoffs
     specs/               # product/technical specs
   infra/
     docker/              # local Postgres/Redis/etc.
@@ -6248,7 +6248,7 @@ Total layer count: 15 (L0, L1, L2, L2.5, L3A, L3B, L3.5, L4, L5, L6, L7, L8, L9,
 | §3 Riot Compliance Guardrails | FR-§3.1-001 .. FR-§3.6-011 | 40 | Post-game boundary, launch gates |
 | §4 Data Sources | FR-§4.1-001 .. FR-§4.6-009 | 80 | Riot APIs, RSO, Replay API, retention |
 | §5 Subscription Tiers And Credit Packaging | FR-§5.0-001 .. FR-§5.7-025 | 194 | Free/Core/VOD/Pro/Mastery |
-| §6 Recommended Technical Architecture | FR-§6.1-001 .. FR-§6.3-009 | 39 | Stack and infrastructure |
+| §6 Current Technical Architecture | FR-§6.1-001 .. FR-§6.3-009 | 39 | Stack and infrastructure |
 | §7 System Architecture | FR-§7.1-001 .. FR-§7.1-023 | 23 | Architecture/evidence spine |
 | §8 Data Model Draft | FR-§8.1-001 .. FR-§8.6-036 | 257 | Schemas, versioning, mistake memory |
 | §9 Coaching Engine Design | FR-§9.1-001 .. FR-§9.9-031 | 322 | Quality gates, prioritization, chat |
