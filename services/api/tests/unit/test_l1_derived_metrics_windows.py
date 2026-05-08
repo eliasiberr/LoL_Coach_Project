@@ -11,6 +11,7 @@ from app.riot import (
     normalized_row_id,
     pick_compact_eligible_matches,
     select_candidate_review_windows,
+    summarize_l1_cs_min_trend_by_champion_role,
 )
 
 
@@ -18,6 +19,8 @@ def match_detail_payload(
     *,
     match_id: str = "NA1_1",
     game_creation_ms: int = 1_766_000_000_000,
+    champion_id: int = 222,
+    champion_name: str = "Jinx",
     subject_position: str = "BOTTOM",
 ) -> dict[str, object]:
     return {
@@ -32,8 +35,8 @@ def match_detail_payload(
                     "participantId": 1,
                     "puuid": "subject-puuid",
                     "teamId": 100,
-                    "championId": 222,
-                    "championName": "Jinx",
+                    "championId": champion_id,
+                    "championName": champion_name,
                     "teamPosition": subject_position,
                     "individualPosition": subject_position,
                     "win": False,
@@ -63,9 +66,11 @@ def timeline_payload(
     *,
     high_signal: bool = True,
     first_item_purchase_timestamp_ms: int = 300_000,
+    subject_cs_at_10: int = 70,
 ) -> dict[str, object]:
     subject_gold_at_15 = 6000 if high_signal else 6400
     enemy_gold_at_15 = 8500 if high_signal else 6200
+    subject_cs_at_15 = max(subject_cs_at_10 + 5, 75)
     events: list[dict[str, object]] = []
     if high_signal:
         events = [
@@ -113,7 +118,11 @@ def timeline_payload(
                 {
                     "timestamp": 600_000,
                     "participantFrames": {
-                        "1": {"totalGold": 5000, "minionsKilled": 70, "jungleMinionsKilled": 0},
+                        "1": {
+                            "totalGold": 5000,
+                            "minionsKilled": subject_cs_at_10,
+                            "jungleMinionsKilled": 0,
+                        },
                         "2": {"totalGold": 5000, "minionsKilled": 65, "jungleMinionsKilled": 0},
                     },
                     "events": [],
@@ -123,7 +132,7 @@ def timeline_payload(
                     "participantFrames": {
                         "1": {
                             "totalGold": subject_gold_at_15,
-                            "minionsKilled": 75,
+                            "minionsKilled": subject_cs_at_15,
                             "jungleMinionsKilled": 0,
                         },
                         "2": {
@@ -143,7 +152,10 @@ def derived_candidate(
     *,
     match_id: str,
     game_creation_ms: int = 1_766_000_000_000,
+    champion_id: int = 222,
+    champion_name: str = "Jinx",
     subject_position: str = "BOTTOM",
+    subject_cs_at_10: int = 70,
     high_signal: bool = True,
     tenant_id: str = "tenant-1",
     user_id: str = "user-1",
@@ -154,6 +166,8 @@ def derived_candidate(
         match_detail_payload=match_detail_payload(
             match_id=match_id,
             game_creation_ms=game_creation_ms,
+            champion_id=champion_id,
+            champion_name=champion_name,
             subject_position=subject_position,
         ),
         platform_route=RiotPlatformRoute.NA1,
@@ -165,7 +179,10 @@ def derived_candidate(
         match_row=normalized.match,
         participants=normalized.participants,
         user_match_subject=normalized.user_match_subject,
-        timeline_payload=timeline_payload(high_signal=high_signal),
+        timeline_payload=timeline_payload(
+            high_signal=high_signal,
+            subject_cs_at_10=subject_cs_at_10,
+        ),
         source_object_id="timeline-source-1",
     )
     return DerivedMatchCandidate(
@@ -246,6 +263,92 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
             normalized_row_id("evidence-item", {"b": 2, "a": 1}),
             normalized_row_id("evidence-item", {"a": 1, "b": 2}),
         )
+
+    def test_cs_min_trend_groups_by_champion_and_role__T_L1_UT_037(self) -> None:
+        result = summarize_l1_cs_min_trend_by_champion_role(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            champion_name="Jinx",
+            role="BOTTOM",
+            candidates=(
+                derived_candidate(
+                    match_id="NA1_jinx_bottom_1",
+                    game_creation_ms=1_766_000_000_000,
+                    subject_cs_at_10=70,
+                ),
+                derived_candidate(
+                    match_id="NA1_jinx_bottom_2",
+                    game_creation_ms=1_766_086_400_000,
+                    subject_cs_at_10=82,
+                ),
+                derived_candidate(
+                    match_id="NA1_ashe_bottom",
+                    game_creation_ms=1_766_172_800_000,
+                    champion_id=22,
+                    champion_name="Ashe",
+                    subject_cs_at_10=88,
+                ),
+                derived_candidate(
+                    match_id="NA1_jinx_top",
+                    game_creation_ms=1_766_259_200_000,
+                    subject_position="TOP",
+                    subject_cs_at_10=90,
+                ),
+            ),
+        )
+
+        self.assertEqual("summarized", result.status)
+        self.assertEqual("champion_role", result.trend_scope)
+        self.assertEqual("Jinx", result.champion_name)
+        self.assertEqual("BOTTOM", result.role)
+        self.assertEqual(2, len(result.trend_points))
+        self.assertEqual(
+            ("NA1_jinx_bottom_1", "NA1_jinx_bottom_2"),
+            tuple(point.riot_match_id for point in result.trend_points),
+        )
+        self.assertTrue(all(point.tenant_id == "tenant-1" for point in result.trend_points))
+        self.assertTrue(all(point.user_id == "user-1" for point in result.trend_points))
+        self.assertTrue(all(point.champion_name == "Jinx" for point in result.trend_points))
+        self.assertTrue(all(point.role == "BOTTOM" for point in result.trend_points))
+        self.assertEqual((7.0, 8.2), tuple(point.cs_per_min_10 for point in result.trend_points))
+        self.assertTrue(all(len(point.input_digest) == 64 for point in result.trend_points))
+
+        self.assertEqual(2, result.summary.match_count)
+        self.assertEqual(7.6, result.summary.average_cs_per_min_10)
+        self.assertEqual(8.2, result.summary.best_cs_per_min_10)
+        self.assertEqual(7.0, result.summary.worst_cs_per_min_10)
+        self.assertEqual(8.2, result.summary.latest_cs_per_min_10)
+        self.assertEqual(7.0, result.summary.previous_cs_per_min_10)
+        self.assertEqual(1.2, result.summary.latest_delta_cs_per_min_10)
+        self.assertEqual(
+            ("NA1_jinx_bottom_1", "NA1_jinx_bottom_2"),
+            result.summary.source_match_ids,
+        )
+        self.assertEqual(2, len(result.summary.source_metric_ids))
+        self.assertEqual(2, len(result.summary.source_evidence_item_ids))
+        self.assertEqual(2, len(result.summary.source_metric_input_digests))
+        self.assertEqual("tenant-1", result.summary.tenant_id)
+        self.assertEqual("user-1", result.summary.user_id)
+        self.assertEqual("Jinx", result.summary.champion_name)
+        self.assertEqual("BOTTOM", result.summary.role)
+        self.assertEqual("stat_inferred", result.summary.support_label)
+        self.assertTrue(result.post_game_only)
+        self.assertFalse(result.model_synthesis_started)
+        self.assertFalse(result.report_generation_started)
+
+        with self.assertRaisesRegex(RiotApiError, "crossed tenant scope"):
+            summarize_l1_cs_min_trend_by_champion_role(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                champion_name="Jinx",
+                role="BOTTOM",
+                candidates=(
+                    derived_candidate(
+                        match_id="NA1_cross_tenant",
+                        tenant_id="tenant-2",
+                    ),
+                ),
+            )
 
     def test_picks_compact_eligible_ranked_adc_match__T_L1_UT_076(self) -> None:
         result = pick_compact_eligible_matches(

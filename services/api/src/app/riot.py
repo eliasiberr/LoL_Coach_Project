@@ -1130,6 +1130,77 @@ class CsMinPhaseTrackerResult:
 
 
 @dataclass(frozen=True, slots=True)
+class CsMinTrendPoint:
+    id: str
+    tenant_id: str
+    user_id: str
+    riot_match_id: str
+    user_match_subject_id: str
+    champion_name: str
+    role: str
+    game_creation_ms: int
+    ended_at: str | None
+    cs_at_10: int
+    cs_per_min_10: float
+    metric_id: str
+    evidence_item_id: str
+    source_object_id: str | None
+    metric_input_digest: str
+    input_digest: str
+    support_label: str = "stat_inferred"
+    post_game_only: bool = True
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class CsMinTrendSummary:
+    id: str
+    tenant_id: str
+    user_id: str
+    champion_name: str
+    role: str
+    match_count: int
+    average_cs_per_min_10: float | None
+    best_cs_per_min_10: float | None
+    worst_cs_per_min_10: float | None
+    latest_cs_per_min_10: float | None
+    previous_cs_per_min_10: float | None
+    latest_delta_cs_per_min_10: float | None
+    source_match_ids: tuple[str, ...]
+    source_metric_ids: tuple[str, ...]
+    source_evidence_item_ids: tuple[str, ...]
+    source_object_ids: tuple[str, ...]
+    source_metric_input_digests: tuple[str, ...]
+    input_digest: str
+    support_label: str = "stat_inferred"
+    post_game_only: bool = True
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class CsMinTrendResult:
+    status: str
+    trend_scope: str
+    champion_name: str
+    role: str
+    trend_points: tuple[CsMinTrendPoint, ...]
+    summary: CsMinTrendSummary
+    post_game_only: bool = True
+    model_synthesis_started: bool = False
+    candidate_claims_generated: bool = False
+    coach_card_published: bool = False
+    report_generation_started: bool = False
+    future_surfaces_enabled: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class ReviewedMomentContextNote:
     id: str
     tenant_id: str
@@ -2800,6 +2871,185 @@ def track_l2_cs_min_phases(
         tracker_level="timeline_stat_only",
         phases=sorted_phases,
         weakest_phase_id=weakest_phase_id,
+    )
+
+
+def summarize_l1_cs_min_trend_by_champion_role(
+    *,
+    tenant_id: str,
+    user_id: str,
+    champion_name: str,
+    role: str,
+    candidates: Sequence[DerivedMatchCandidate],
+) -> CsMinTrendResult:
+    requested_champion = champion_name.strip()
+    requested_role = role.strip().upper()
+    evidence_by_candidate_metric_id: dict[str, EvidenceItemRow] = {}
+    points: list[CsMinTrendPoint] = []
+
+    for candidate in candidates:
+        _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+        subject = _subject_participant(
+            candidate.participants,
+            candidate.user_match_subject.participant_id,
+        )
+        subject_role = _ranked_adc_subject_position(subject).upper()
+        if subject.champion_name.casefold() != requested_champion.casefold():
+            continue
+        if subject_role != requested_role:
+            continue
+
+        evidence_by_candidate_metric_id = _evidence_by_metric_id(
+            candidate.derived_result.evidence_items
+        )
+        for metric in candidate.derived_result.derived_metrics:
+            if metric.metric_type != "cs_phase":
+                continue
+            evidence = evidence_by_candidate_metric_id.get(metric.id)
+            if (
+                evidence is None
+                or not evidence.retrieval_allowed
+                or evidence.source_deleted_at is not None
+            ):
+                continue
+            point = _cs_min_trend_point_from_metric(
+                candidate=candidate,
+                subject=subject,
+                metric=metric,
+                evidence=evidence,
+                requested_role=requested_role,
+            )
+            if point is not None:
+                points.append(point)
+
+    trend_points = tuple(
+        sorted(
+            points,
+            key=lambda point: (point.game_creation_ms, point.riot_match_id, point.id),
+        )
+    )
+    summary = _cs_min_trend_summary(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        champion_name=requested_champion,
+        role=requested_role,
+        trend_points=trend_points,
+    )
+    return CsMinTrendResult(
+        status="summarized" if trend_points else "no_matching_cs_phase_metrics",
+        trend_scope="champion_role",
+        champion_name=requested_champion,
+        role=requested_role,
+        trend_points=trend_points,
+        summary=summary,
+    )
+
+
+def _cs_min_trend_point_from_metric(
+    *,
+    candidate: DerivedMatchCandidate,
+    subject: NormalizedMatchParticipantRow,
+    metric: DerivedMetricRow,
+    evidence: EvidenceItemRow,
+    requested_role: str,
+) -> CsMinTrendPoint | None:
+    raw_cs_at_10 = metric.value_json.get("cs_at_10")
+    raw_cs_per_min_10 = metric.value_json.get("cs_per_min_10")
+    if (
+        isinstance(raw_cs_at_10, bool)
+        or isinstance(raw_cs_per_min_10, bool)
+        or not isinstance(raw_cs_at_10, int)
+        or not isinstance(raw_cs_per_min_10, (int, float))
+    ):
+        return None
+
+    cs_per_min_10 = round(float(raw_cs_per_min_10), 2)
+    input_digest = _metric_digest(
+        {
+            "riot_match_id": candidate.match.riot_match_id,
+            "user_match_subject_id": candidate.user_match_subject.id,
+            "champion_name": subject.champion_name,
+            "role": requested_role,
+            "metric_id": metric.id,
+            "evidence_item_id": evidence.id,
+            "source_object_id": evidence.source_object_id,
+            "metric_input_digest": metric.input_digest,
+            "cs_at_10": raw_cs_at_10,
+            "cs_per_min_10": cs_per_min_10,
+        }
+    )
+    return CsMinTrendPoint(
+        id=normalized_row_id(
+            "cs-min-trend-point",
+            candidate.user_match_subject.id,
+            subject.champion_name,
+            requested_role,
+            metric.id,
+            evidence.id,
+            input_digest,
+        ),
+        tenant_id=metric.tenant_id,
+        user_id=metric.user_id,
+        riot_match_id=metric.riot_match_id,
+        user_match_subject_id=metric.user_match_subject_id,
+        champion_name=subject.champion_name,
+        role=requested_role,
+        game_creation_ms=candidate.match.game_creation_ms,
+        ended_at=candidate.match.ended_at,
+        cs_at_10=raw_cs_at_10,
+        cs_per_min_10=cs_per_min_10,
+        metric_id=metric.id,
+        evidence_item_id=evidence.id,
+        source_object_id=evidence.source_object_id,
+        metric_input_digest=metric.input_digest,
+        input_digest=input_digest,
+    )
+
+
+def _cs_min_trend_summary(
+    *,
+    tenant_id: str,
+    user_id: str,
+    champion_name: str,
+    role: str,
+    trend_points: tuple[CsMinTrendPoint, ...],
+) -> CsMinTrendSummary:
+    values = tuple(point.cs_per_min_10 for point in trend_points)
+    latest = values[-1] if values else None
+    previous = values[-2] if len(values) >= 2 else None
+    source_object_ids = tuple(
+        sorted(
+            {point.source_object_id for point in trend_points if point.source_object_id is not None}
+        )
+    )
+    input_digest = _metric_digest(
+        {
+            "champion_name": champion_name,
+            "role": role,
+            "point_input_digests": tuple(point.input_digest for point in trend_points),
+        }
+    )
+    return CsMinTrendSummary(
+        id=normalized_row_id("cs-min-trend-summary", tenant_id, user_id, champion_name, role),
+        tenant_id=tenant_id,
+        user_id=user_id,
+        champion_name=champion_name,
+        role=role,
+        match_count=len(trend_points),
+        average_cs_per_min_10=round(sum(values) / len(values), 2) if values else None,
+        best_cs_per_min_10=max(values) if values else None,
+        worst_cs_per_min_10=min(values) if values else None,
+        latest_cs_per_min_10=latest,
+        previous_cs_per_min_10=previous,
+        latest_delta_cs_per_min_10=(
+            round(latest - previous, 2) if latest is not None and previous is not None else None
+        ),
+        source_match_ids=tuple(point.riot_match_id for point in trend_points),
+        source_metric_ids=tuple(point.metric_id for point in trend_points),
+        source_evidence_item_ids=tuple(point.evidence_item_id for point in trend_points),
+        source_object_ids=source_object_ids,
+        source_metric_input_digests=tuple(point.metric_input_digest for point in trend_points),
+        input_digest=input_digest,
     )
 
 
