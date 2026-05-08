@@ -254,10 +254,31 @@ Third random FR sample:
 - `FR-§9.7-015` / `T-L4-IT-004`: new gap, fix bead `lolc-puf9`.
 - `FR-§9.2-002` / `T-L2-UT-190`: repeatability appears represented by deterministic IDs/generators and repeatable cue fields; exact TDD literal coverage remains part of `lolc-mayu`.
 
-## Verdict
+## Follow-Up Re-Audit - 2026-05-08
 
-`CRITICAL_GAPS`
+Fix bead status:
 
-Reason: cross-cutting compliance violations exist (`FR-CC-008`, `FR-CC-001`/`FR-CC-006`, and `FR-CC-002` via partial route-aware Riot retry handling), the migration boundary gate lacks required real introspection, and first external beta success criteria are not fully measurable. Do not ship until the P1 audit-fix beads are closed and re-audited.
+- Open `audit-fix` beads: 0.
+- All Batch 12 `audit-fix` beads are closed.
+- Legacy support-label grep across `apps`, `services`, and `packages` is clean for `confirmed_from_vod`, `supported_by_timeline`, and `inferred_from_stats`.
 
-FINAL VERDICT: CRITICAL_GAPS
+Verification gates:
+
+- API: `ruff check .`, `ruff format --check .`, `pyright`, and `pytest` passed with 3198 tests.
+- Workers: `ruff check .`, `ruff format --check .`, `pyright`, and `pytest` passed with 45 tests.
+- Replay renderer: `ruff check .`, `ruff format --check .`, `pyright`, and `pytest` passed with 28 tests.
+- TypeScript/web/packages: `pnpm build`, `pnpm lint`, `pnpm typecheck`, and `pnpm test` passed after running build before typecheck so Next generated `.next/types` first.
+- Scoped UBS scans for the final replay-renderer changes passed with zero critical findings and zero warnings.
+
+Residual operational notes:
+
+- The first concurrent TypeScript gate run failed because `next build` and typecheck raced on generated `.next/types`; the sequential rerun passed.
+- `git pull --rebase` and `git push` remain local repository setup blockers because no remote is configured and SQLite storage artifacts are dirty/untracked. This is not a product-spec gap.
+
+## Final Verdict
+
+`COMPLETE`
+
+Reason: all Batch 12 audit-fix beads are closed, the follow-up compliance checks are clean, and the stack quality gates passed. Normal phase work may resume from the earliest unclosed strategy phase.
+
+FINAL VERDICT: COMPLETE

@@ -2,15 +2,16 @@
 feature: lol-coach-product
 display_name: AI League of Legends Coach
 created: "2026-05-03"
-status: awaiting_completion_reaudit
+status: audit_complete_ready_for_normal_phase
 
 sources_of_truth: { spec: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md, tdd: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-tdd.md, strategy: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-strategy.md, bootstrap: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-bootstrap.md, architecture: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-architecture.md, agents_md: /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md, manifest: /Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/manifest.yaml }
 prompts: { kickoff: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-kickoff.md, push: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-push.md }
-beads: { prefix: lolc, cli: br, inventory_command: "br list --limit 0 --json", ready_command: "br ready --limit 0 --json", expected_total: "120-180", current_total_open: 0, current_epics: 0, current_features: 0, current_tasks: 0, current_docs: 0, current_ready_total: 0, current_phase_ready_command: "br ready --label audit-fix --json", current_phase_ready: 0, current_phase_first_bead: null }
+beads: { prefix: lolc, cli: br, inventory_command: "br list --limit 0 --json", ready_command: "br ready --limit 0 --json", expected_total: "120-180", current_total_open: 0, current_epics: 0, current_features: 0, current_tasks: 0, current_docs: 0, current_ready_total: 0, current_phase_ready_command: "br ready --label phase-2b-meta-validator-chain --json", current_phase_ready: 0, current_phase_first_bead: null }
 provider_env: { root_env_file: /Users/elias/Desktop/LoL_Coach_Project/.env, gitignored: true, available: [SUPABASE_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, SUPABASE_SERVICE_ROLE_KEY, RIOT_API_KEY, OPENAI_API_KEY], pending_non_key_config: [DATABASE_URL, SUPABASE_DB_DIRECT_URL, SUPABASE_JWKS_URL], policy: "Use real provider envs for Supabase/Riot/OpenAI integrations; deterministic fixtures, OpenAI cassette replay, and L3B mock render worker are allowed only where bootstrap requires them." }
 
-current_phase: batch-12-completion-reaudit
+current_phase: phase-2b-meta-validator-chain
 coordination_notes:
+  - "2026-05-08T10:24Z: Follow-up Batch 12 completion audit returned COMPLETE. Open audit-fix beads remain 0; normal phase work may resume from the earliest unclosed strategy phase."
   - "2026-05-08T10:13Z: All Batch 12 audit-fix beads are closed. Normal phase work remains paused until the follow-up completion audit returns COMPLETE."
   - "2026-05-08T10:10Z: Batch 12 completion audit is still the active lane. Remaining audit-fix work is in-progress for lolc-5p4z; normal phase work stays paused until fixes close and re-audit returns COMPLETE."
   - "2026-05-08T08:50Z: Batch 12 completion audit became the active lane with 14 audit-fix beads; normal phase work paused until fixes close and re-audit returns COMPLETE."
@@ -44,4 +45,5 @@ phases:
 beta_boundaries: { internal_prototype_end: phase-2c-coach-card-ui, first_external_beta_end: phase-4-mistake-memory, monetized_beta_end: phase-5-monetization }
 cross_cutting_constraints: [ { id: FR-CC-001, label: post-game-only, bead_count: 0 }, { id: FR-CC-002, label: no-riot-keys-client-side, bead_count: 0 }, { id: FR-CC-003, label: tenant-isolation, bead_count: 0 }, { id: FR-CC-004, label: source-deletion-aware-retrieval, bead_count: 0 }, { id: FR-CC-005, label: manual-preview-no-durable-features, bead_count: 0 }, { id: FR-CC-006, label: active-match-service-lockout, bead_count: 0 }, { id: FR-CC-007, label: evidence-spine-claim-finding-evidence, bead_count: 0 }, { id: FR-CC-008, label: canonical-support-labels-only, bead_count: 0 }, { id: FR-CC-009, label: quality-gates-block-publication, bead_count: 0 }, { id: FR-CC-010, label: replay-world-vod-not-player-pov, bead_count: 0 } ]
 last_completion_audit: /Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/audit-report-batch-12.md
+last_completion_audit_verdict: COMPLETE
 fix_beads_outstanding: 0
