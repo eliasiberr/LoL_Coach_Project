@@ -258,10 +258,12 @@ class UrllibRiotAccountTransport:
         finally:
             connection.close()
 
-        try:
-            payload: object = json.loads(raw_payload) if raw_payload else None
-        except json.JSONDecodeError as exc:
-            raise RiotApiError("Riot API lookup returned invalid JSON") from exc
+        payload: object = None
+        if raw_payload:
+            try:
+                payload = json.JSONDecoder().decode(raw_payload)
+            except json.JSONDecodeError as exc:
+                raise RiotApiError("Riot API lookup returned invalid JSON") from exc
 
         return RiotJsonResponse(
             status_code=response.status,
