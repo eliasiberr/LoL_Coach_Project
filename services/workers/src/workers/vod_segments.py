@@ -40,11 +40,6 @@ CANONICAL_SUPPORT_LABELS: Final[tuple[str, ...]] = (
     "knowledge_based",
     "limited_data",
 )
-LEGACY_SUPPORT_LABELS: Final[tuple[str, ...]] = (
-    "confirmed_from_vod",
-    "supported_by_timeline",
-    "inferred_from_stats",
-)
 VOD_EVIDENCE_SCOPES: Final[tuple[str, ...]] = ("replay_world_vod", "uploaded_player_pov_vod")
 PLAYER_VISIBILITY_SCOPES: Final[tuple[str, ...]] = ("player_visible", "world_visible")
 CAMERA_PERSPECTIVES: Final[tuple[str, ...]] = ("replay_world_vod", "uploaded_player_pov_vod")
@@ -824,8 +819,6 @@ def _validate_observation_segment(observation_input: VodSegmentObservationInput)
         VodSegmentState.FAILED_FINAL,
     }:
         raise ValueError("terminal failed or skipped VOD segments cannot create evidence items")
-    if observation_input.support_label in LEGACY_SUPPORT_LABELS:
-        raise ValueError("legacy support labels cannot be stored on VOD observation evidence")
     if observation_input.support_label not in CANONICAL_SUPPORT_LABELS:
         raise ValueError("VOD observation evidence requires a canonical support label")
     if not observation_input.summary.strip():

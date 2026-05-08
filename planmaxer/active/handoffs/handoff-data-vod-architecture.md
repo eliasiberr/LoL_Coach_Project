@@ -1,6 +1,7 @@
 # Compatibility Handoff: Data, Evidence Spine, And VOD Architecture
 
 **Date:** 2026-05-03
+**Freshness audit:** 2026-05-08
 **Status:** Compatibility alias for the current split architecture handoffs.
 **Preferred current handoffs:**
 
@@ -22,6 +23,8 @@ The old combined domain is now intentionally split because it was too broad for 
 - Replay rendering, selected-window VOD, media jobs, operations, and credit/failure semantics belong to `handoff-replay-vod-infra.md`.
 
 If a reviewer must cover both in one session, read both current handoffs and produce two clearly separated sections in the appropriate review files.
+
+Current-state warning: the repo now contains implemented web/API/worker/replay-renderer code and a Batch 12 `CRITICAL_GAPS` audit-fix lane. Do not treat this as a docs-only greenfield review. Read the preferred current handoffs and `lol-coach-product-pipeline/audit-report-batch-12.md` before writing or updating any review.
 
 ## Fresh-Agent Read Order
 

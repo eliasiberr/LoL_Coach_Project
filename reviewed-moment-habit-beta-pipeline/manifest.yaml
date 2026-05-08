@@ -42,7 +42,7 @@ tech_stack:
   data: Supabase Postgres target, Redis, S3-compatible object storage
   ai: OpenAI Responses API directly with Structured Outputs
   replay: server-side selected-window .rofl render workers, portable hosting
-  current_repo_state: greenfield docs only; no app code, package manifests, pyproject, git repo, or .beads directory detected
+  current_repo_state: historical snapshot from generation time; as of 2026-05-08 the repo has implemented web/API/worker/replay-renderer code, tests, Beads, and an active Batch 12 audit-fix lane
 
 validation_commands_expected_after_scaffold:
   web:

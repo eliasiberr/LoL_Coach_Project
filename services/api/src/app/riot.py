@@ -144,12 +144,6 @@ CANONICAL_SUPPORT_LABELS: tuple[str, ...] = (
     "limited_data",
 )
 
-LEGACY_SUPPORT_LABELS: tuple[str, ...] = (
-    "confirmed_from_vod",
-    "supported_by_timeline",
-    "inferred_from_stats",
-)
-
 L2_TIMELINE_CANDIDATE_CLAIM_GATE_IDS: tuple[str, ...] = (
     "T-L2-CC-020",
     "T-L2-CC-022",
@@ -182,6 +176,33 @@ class RiotApiError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+@dataclass(frozen=True, slots=True)
+class RiotRateLimitRetryPlan:
+    endpoint_family: str
+    platform_route: str | None
+    regional_route: str
+    request_url_family: str
+    retry_after_seconds: int
+    rate_limit_type: str | None
+    idempotency_key: str
+    no_duplicate_write_guarantee: bool = True
+    durable_snapshots_written: bool = False
+    derived_metrics_written: bool = False
+    review_windows_written: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+class RiotRateLimitedError(RiotApiError):
+    def __init__(self, retry_plan: RiotRateLimitRetryPlan) -> None:
+        super().__init__(
+            f"Riot API rate limited: {retry_plan.endpoint_family}",
+            status_code=429,
+        )
+        self.retry_plan = retry_plan
 
 
 class RiotAccountTransport(Protocol):
@@ -433,6 +454,10 @@ class MatchListImportResult:
     start: int
     retry_after_seconds: int | None
     rate_limit_type: str | None
+    rate_limit_retry_plan: RiotRateLimitRetryPlan | None = None
+    endpoint_family: str = "match_list"
+    request_url_family: str = "match-v5:match-ids-by-puuid"
+    no_duplicate_write_guarantee: bool = True
     post_game_only: bool = True
     durable_snapshots_written: bool = False
     report_generation_started: bool = False
@@ -1559,6 +1584,23 @@ def raw_snapshot_idempotency_key(
             source_session_id.strip(),
             riot_match_id.strip(),
             snapshot_type.value,
+        )
+    )
+    return sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def account_lookup_idempotency_key(
+    *,
+    game_name: str,
+    tag_line: str,
+    regional_route: RiotRegionalRoute,
+) -> str:
+    raw_key = "|".join(
+        (
+            "account-v1-riot-id",
+            game_name.strip(),
+            tag_line.strip(),
+            regional_route.value,
         )
     )
     return sha256(raw_key.encode("utf-8")).hexdigest()
@@ -4075,19 +4117,6 @@ def validate_timeline_candidate_claims(
                 )
             )
 
-        if claim.support_label in LEGACY_SUPPORT_LABELS:
-            checks.append(
-                _timeline_claim_quality_check(
-                    tenant_id=tenant_id,
-                    user_id=user_id,
-                    claim_id=claim.id,
-                    check_id="T-L2-CC-029",
-                    gate_class="evidence_normalization",
-                    error_code="legacy_support_label",
-                    reason="Legacy support labels are rejected before candidate persistence.",
-                )
-            )
-
         if claim.support_label == "vod_confirmed":
             checks.append(
                 _timeline_claim_quality_check(
@@ -5028,8 +5057,6 @@ def _validate_review_window_mapping(
     support_label = review_window.get("support_label")
     if support_label not in CANONICAL_SUPPORT_LABELS:
         errors.append("review_window_invalid_support_label")
-    if support_label in LEGACY_SUPPORT_LABELS:
-        errors.append("review_window_legacy_support_label")
     if review_window.get("post_game_only") is not True:
         errors.append("review_window_not_post_game_only")
     if review_window.get("future_surfaces_enabled") not in ((), []):
@@ -5645,6 +5672,36 @@ def parse_retry_after_seconds(value: str | None) -> int:
     return max(parsed_value, 1)
 
 
+def _riot_response_header(headers: Mapping[str, str], key: str) -> str | None:
+    normalized_key = key.lower()
+    for header_name, value in headers.items():
+        if header_name.lower() == normalized_key:
+            return value
+    return None
+
+
+def _riot_rate_limit_retry_plan(
+    *,
+    response: RiotJsonResponse,
+    endpoint_family: str,
+    platform_route: RiotPlatformRoute | None,
+    regional_route: RiotRegionalRoute,
+    request_url_family: str,
+    idempotency_key: str,
+) -> RiotRateLimitRetryPlan:
+    return RiotRateLimitRetryPlan(
+        endpoint_family=endpoint_family,
+        platform_route=platform_route.value if platform_route is not None else None,
+        regional_route=regional_route.value,
+        request_url_family=request_url_family,
+        retry_after_seconds=parse_retry_after_seconds(
+            _riot_response_header(response.headers, "retry-after")
+        ),
+        rate_limit_type=_riot_response_header(response.headers, "x-rate-limit-type"),
+        idempotency_key=idempotency_key,
+    )
+
+
 def import_match_list(
     *,
     tenant_id: str,
@@ -5693,6 +5750,14 @@ def import_match_list(
     )
 
     if response.status_code == 429:
+        retry_plan = _riot_rate_limit_retry_plan(
+            response=response,
+            endpoint_family="match_list",
+            platform_route=platform_route,
+            regional_route=regional_route,
+            request_url_family="match-v5:match-ids-by-puuid",
+            idempotency_key=idempotency_key,
+        )
         return MatchListImportResult(
             status="rate_limited",
             puuid=puuid,
@@ -5704,8 +5769,9 @@ def import_match_list(
             duplicate_match_ids_suppressed=(),
             requested_count=count,
             start=start,
-            retry_after_seconds=parse_retry_after_seconds(response.headers.get("retry-after")),
-            rate_limit_type=response.headers.get("x-rate-limit-type"),
+            retry_after_seconds=retry_plan.retry_after_seconds,
+            rate_limit_type=retry_plan.rate_limit_type,
+            rate_limit_retry_plan=retry_plan,
         )
     if response.status_code >= 400:
         raise RiotApiError("Riot match list import failed", status_code=response.status_code)
@@ -5781,6 +5847,23 @@ def import_match_detail_and_timeline(
         headers=headers,
         timeout_seconds=timeout_seconds,
     )
+    if detail_response.status_code == 429:
+        raise RiotRateLimitedError(
+            _riot_rate_limit_retry_plan(
+                response=detail_response,
+                endpoint_family="match_detail",
+                platform_route=platform_route,
+                regional_route=regional_route,
+                request_url_family="match-v5:match-detail",
+                idempotency_key=raw_snapshot_idempotency_key(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    source_session_id=source_session_id,
+                    riot_match_id=riot_match_id,
+                    snapshot_type=RiotRawSnapshotType.MATCH_DETAIL,
+                ),
+            )
+        )
     if detail_response.status_code >= 400:
         raise RiotApiError(
             "Riot match detail import failed",
@@ -5795,6 +5878,23 @@ def import_match_detail_and_timeline(
         headers=headers,
         timeout_seconds=timeout_seconds,
     )
+    if timeline_response.status_code == 429:
+        raise RiotRateLimitedError(
+            _riot_rate_limit_retry_plan(
+                response=timeline_response,
+                endpoint_family="match_timeline",
+                platform_route=platform_route,
+                regional_route=regional_route,
+                request_url_family="match-v5:match-timeline",
+                idempotency_key=raw_snapshot_idempotency_key(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    source_session_id=source_session_id,
+                    riot_match_id=riot_match_id,
+                    snapshot_type=RiotRawSnapshotType.MATCH_TIMELINE,
+                ),
+            )
+        )
     if timeline_response.status_code >= 400:
         raise RiotApiError(
             "Riot match timeline import failed",
@@ -5878,11 +5978,32 @@ def resolve_riot_id_to_puuid(
         tag_line=tag_line,
     )
     resolved_transport = transport if transport is not None else UrllibRiotAccountTransport()
-    payload = resolved_transport.get_json(
+    account_response = resolved_transport.get_json_response(
         url=url,
         headers={"X-Riot-Token": riot_api_key.strip()},
         timeout_seconds=timeout_seconds,
     )
+    if account_response.status_code == 429:
+        raise RiotRateLimitedError(
+            _riot_rate_limit_retry_plan(
+                response=account_response,
+                endpoint_family="account_lookup",
+                platform_route=platform_route,
+                regional_route=regional_route,
+                request_url_family="account-v1:accounts-by-riot-id",
+                idempotency_key=account_lookup_idempotency_key(
+                    game_name=game_name,
+                    tag_line=tag_line,
+                    regional_route=regional_route,
+                ),
+            )
+        )
+    if account_response.status_code >= 400:
+        raise RiotApiError("Riot account lookup failed", status_code=account_response.status_code)
+    payload_object: object = account_response.payload
+    if not isinstance(payload_object, Mapping):
+        raise RiotApiError("Riot account lookup returned an invalid payload")
+    payload = cast(Mapping[str, object], payload_object)
     puuid = payload.get("puuid")
     resolved_game_name = payload.get("gameName", game_name.strip())
     resolved_tag_line = payload.get("tagLine", tag_line.strip())

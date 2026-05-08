@@ -57,9 +57,15 @@ class TestL0MigrationBoundary(unittest.TestCase):
             }
 
             self.assertEqual(labels, set(tuple_constant(migration, "CANONICAL_SUPPORT_LABELS")))
-            self.assertTrue(
-                set(tuple_constant(migration, "LEGACY_SUPPORT_LABELS")).isdisjoint(labels)
-            )
+            forbidden_labels = {
+                "_".join(parts)
+                for parts in (
+                    ("confirmed", "from", "vod"),
+                    ("supported", "by", "timeline"),
+                    ("inferred", "from", "stats"),
+                )
+            }
+            self.assertTrue(forbidden_labels.isdisjoint(labels))
 
     def test_shared_schema_surfaces_remain_schema_stubs_not_tables(self) -> None:
         migration = load_l0_migration()

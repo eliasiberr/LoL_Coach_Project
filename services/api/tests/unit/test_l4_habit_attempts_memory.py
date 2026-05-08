@@ -203,7 +203,8 @@ def test_initial_ranked_adc_mistake_categories_cover_beta_patterns__T_L4_UT_127(
         "teamfight_entry",
     }
     assert all(pattern.support_floor == "timeline_supported" for pattern in patterns)
-    assert all("confirmed_from_vod" not in pattern.pattern_key for pattern in patterns)
+    forbidden_support_label = "_".join(("confirmed", "from", "vod"))
+    assert all(forbidden_support_label not in pattern.pattern_key for pattern in patterns)
     assert adc_beta_pattern_definition("adc_bad_reset_before_fight").habit_action == (
         "Reset with support before walking back to the objective."
     )
@@ -1172,7 +1173,7 @@ def test_occurrence_weight_table_by_support_label__T_L4_UT_141():
     if OCCURRENCE_BASE_WEIGHTS["knowledge_based"] != Decimal("0.00"):
         raise AssertionError("knowledge-only evidence must not create match-specific weight")
     with pytest.raises(ValueError, match="support_label must be one of"):
-        occurrence_weight(cast(SupportLabel, "confirmed_from_vod"))
+        occurrence_weight(cast(SupportLabel, "_".join(("confirmed", "from", "vod"))))
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,18 @@
 # AI LoL Coach — Generate Kickoff + Push Prompts
 
+## Freshness Guard - 2026-05-08
+
+This file is the historical generator handoff that produced the original kickoff/push/status docs. It assumed a greenfield repo and Phase 0a start. That is no longer true.
+
+Current continuation docs are:
+
+- `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-kickoff.md`
+- `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-push.md`
+- `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-fix-beads-push.md`
+- `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/status/lol-coach-product.yaml`
+
+If regenerating these docs, preserve the current Batch 12 `audit-fix` priority, implemented-monorepo state, and `CRITICAL_GAPS` re-audit loop. Do not recreate greenfield/Phase 0a instructions.
+
 ## First Action
 
 Invoke the `/beads-to-execution` skill.
@@ -28,7 +41,7 @@ These are the documents agents will actually USE during implementation. They mus
 
 ### Codebase context (study for kickoff specificity)
 
-This is greenfield — no app code. The kickoff must therefore describe:
+Historical generator context: this was greenfield when first generated. If rerun now, the kickoff must describe the live implemented monorepo and current audit-fix lane, not a no-code repo:
 - Repo layout per AGENTS.md (apps/web, services/api, services/workers, services/replay-renderer, packages/coaching-schema, packages/shared, packages/ui, infra/docker)
 - Tech stack per service (pnpm + Next.js + TS for web, uv + FastAPI + SQLAlchemy + Alembic + Pydantic for api/workers, Postgres + Redis + R2/Supabase Storage)
 - Coordination tools: AgentMail (per AGENTS.md) and Beads (`br` preferred)
@@ -166,7 +179,7 @@ Reproduce from AGENTS.md "Quality Checks":
 #### Section 8: Phase-By-Phase Pointer
 
 Direct agents to the strategy for current phase. Example:
-> "Currently active phase: Phase 0a — Monorepo scaffold. Next ready beads: `br ready --label phase-0a`. Phase gate: see `docs/specs/lol-coach-product-strategy.md` Phase 0a section."
+> "Currently active lane: Batch 12 audit-fix. Next ready fixes: `br ready --label audit-fix --json`. Normal phase work resumes only after the follow-up completion audit returns `VERDICT: COMPLETE`."
 
 #### Section 9: First External Beta Boundary
 

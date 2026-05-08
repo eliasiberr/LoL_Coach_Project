@@ -119,6 +119,8 @@ def test_reviewed_moment_context_endpoint_requires_tenant_scope__T_L2_UX_083() -
             "timeline_payload": timeline_payload(),
             "platform_route": "na1",
             "subject_puuid": "subject-puuid",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
         },
     )
@@ -138,6 +140,8 @@ def test_reviewed_moment_context_endpoint_scopes_notes__T_L2_UX_083() -> None:
             "subject_puuid": "subject-puuid",
             "verification_level": "manual_preview",
             "manual_lookup_session_id": "manual-1",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
         },
     )

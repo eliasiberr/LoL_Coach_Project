@@ -1,5 +1,9 @@
 # Reviewed Moment + Habit Beta - Validate Existing Spec
 
+## Freshness Guard - 2026-05-08
+
+This is a historical pipeline handoff. The repo is no longer greenfield: web/API/worker/replay-renderer code, tests, Beads, and plan-hub prompts now exist. Do not execute this as the current state unless the user explicitly asks to restart this older pipeline. For active work, use the whole-product plan-hub prompts and the Batch 12 `audit-fix` lane.
+
 ## First Action
 
 No skill invocation for this step. This is a manual validation/editing pass over the existing plan-as-spec.
@@ -32,7 +36,7 @@ Layers are execution order, not importance tiers. Every Layer 0-5 requirement ne
 
 ## Key Context From Codebase Research
 
-- The repo is greenfield: `PLAN.md`, `AGENTS.md`, and planmaxer review artifacts exist; no `apps/`, `services/`, `packages/`, `docs/specs/`, git repo, package manifests, Python project files, or `.beads/` directory were detected.
+- Historical note: when this handoff was generated, the repo was greenfield. That is no longer true; verify live state before using any codebase assumptions from this file.
 - `PLAN.md` explicitly says the immediate next step is turning the plan into a concrete technical spec for the Reviewed Moment + Habit Beta path across Layers 0, 1, 2, 2.5a, 3A, 3B, 3.5, 4, and 5.
 - The stack is already chosen: Next.js App Router and pnpm for web/packages; Python FastAPI, SQLAlchemy, Alembic, Pydantic, uv, Redis-backed workers, Supabase Postgres, S3-compatible object storage, Railway where feasible, and direct OpenAI Responses API with Structured Outputs.
 - The core data contract centers on raw source snapshots -> normalized facts -> derived metrics -> evidence items -> coaching claims/findings -> reports, mistake memory, and chat chunks.

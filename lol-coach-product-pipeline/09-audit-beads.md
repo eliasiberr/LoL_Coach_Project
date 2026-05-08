@@ -1,5 +1,9 @@
 # AI LoL Coach — Bead Audit (Spec Drift Detection)
 
+## Freshness Guard - 2026-05-08
+
+This is the historical pre-execution bead-audit handoff. It assumed a document-vs-bead audit before code existed. Do not use it as the current implementation audit prompt. Current execution is Batch 12 `audit-fix` after a `CRITICAL_GAPS` completion audit; use `12-completion-audit.md`, `13-execute-fix-beads.md`, `audit-report-batch-12.md`, and the live Beads state.
+
 ## First Action
 
 Invoke the `/bead-plan-audit` skill.
@@ -32,7 +36,7 @@ br ready --json         # Currently unblocked beads
 ```
 
 ### Codebase
-This is greenfield — no existing code. The audit is purely document-vs-bead alignment.
+Historical context: at the time of this pre-execution bead audit there was no implementation code, so the audit was document-vs-bead alignment. That is no longer the current state.
 
 ---
 

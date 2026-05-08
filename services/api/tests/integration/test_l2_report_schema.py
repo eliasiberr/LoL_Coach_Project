@@ -25,6 +25,8 @@ def test_timeline_coach_card_endpoint_returns_versioned_report_schema__T_L2_CT_0
             "subject_puuid": "subject-puuid",
             "verification_level": "manual_preview",
             "manual_lookup_session_id": "manual-1",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
         },
     )

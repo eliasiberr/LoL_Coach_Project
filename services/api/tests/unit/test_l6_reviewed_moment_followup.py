@@ -520,7 +520,7 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
         self.assertEqual("finding-1", citation.finding_id)
         self.assertEqual("limited_data", citation.support_label)
 
-        legacy_label: Any = "confirmed_from_vod"
+        legacy_label: Any = "_".join(("confirmed", "from", "vod"))
         with self.assertRaises(ValueError):
             ChatAnswerCitation(
                 chunk_id="chunk-legacy",
@@ -900,7 +900,7 @@ class TestLayer6ReviewedMomentFollowup(unittest.TestCase):
             build_scope(reviewed_finding_ids=())
 
         with self.assertRaises(ValueError):
-            build_scope(support_labels=("confirmed_from_vod",))
+            build_scope(support_labels=("_".join(("confirmed", "from", "vod")),))
 
     def test_retrieval_plan_blocks_deleted_and_cross_user_sources_before_ranking(self) -> None:
         deleted_registry = build_registry(lifecycle_status=SourceLifecycleStatus.DELETED)

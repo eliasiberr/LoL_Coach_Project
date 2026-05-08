@@ -1,5 +1,9 @@
 # AI LoL Coach — TDD Fresh-Eyes Audit
 
+## Freshness Guard - 2026-05-08
+
+This is a historical TDD optimization handoff. It may still be useful for auditing the TDD, but its greenfield framing is no longer current. The repo now has implemented monorepo code, tests, Beads, and an active Batch 12 `audit-fix` lane.
+
 ## Your Mission
 
 You are performing a comprehensive fresh-eyes audit of the TDD created in step 03. The TDD is **SOT #2** — every layer's beads will mechanically reference test IDs from this document. Drift here corrupts the entire pipeline.
@@ -25,7 +29,7 @@ This product is the AI League of Legends Coach (web-first, replay-rendered Coach
 /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md                                — Project conventions
 ```
 
-### Codebase (greenfield - verify the TDD bootstrap matches AGENTS.md tech stack)
+### Codebase (historical greenfield framing - verify against live code)
 
 Current spec/TDD metadata to cross-check:
 
@@ -140,7 +144,7 @@ If any of these is unclear, the TDD's downstream beads will produce confused age
 
 ### 6. Greenfield-Specific TDD Requirements
 
-Because this is greenfield, the TDD must include LAYER 0 tests that verify the SCAFFOLDING itself:
+Because this started greenfield, the TDD must include LAYER 0 tests that verify the SCAFFOLDING itself:
 
 - Test that `pnpm install` succeeds at repo root
 - Test that `uv sync` succeeds in `services/api/`, `services/workers/`, and `services/replay-renderer/`

@@ -1,5 +1,9 @@
 # Pre-Prep: Integrate Evidence Spine, Data Model, Privacy, And Riot Compliance Feedback
 
+## Freshness Guard - 2026-05-08
+
+This pre-prep now runs against an implemented monorepo, not a docs-only plan. Before integrating review feedback, read `lol-coach-product-pipeline/audit-report-batch-12.md` and `docs/plan-hub/status/lol-coach-product.yaml` so you do not overwrite current audit-fix context or reintroduce stale Phase 0a/greenfield assumptions.
+
 Use this after receiving the reviewer response generated from `planmaxer/active/handoffs/handoff-evidence-compliance.md`.
 
 Review doc path: `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/evidence_spine_compliance_review_report.md`

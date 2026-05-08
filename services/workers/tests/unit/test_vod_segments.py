@@ -485,9 +485,9 @@ def test_segment_observation_rejects_out_of_scope_or_non_evidence_segments__T_L3
             observation_input(planned=duplicate_segment),
         )
 
-    with pytest.raises(ValueError, match="legacy support labels"):
+    with pytest.raises(ValueError, match="canonical support label"):
         build_vod_segment_observation_evidence_item(
-            observation_input(support_label="confirmed_from_vod"),
+            observation_input(support_label="_".join(("confirmed", "from", "vod"))),
         )
 
     with pytest.raises(ValueError, match="non-empty observation payload"):

@@ -5,6 +5,7 @@ from app.riot import (
     RiotApiError,
     RiotJsonResponse,
     RiotPlatformRoute,
+    RiotRateLimitedError,
     RiotRegionalRoute,
     build_account_v1_riot_id_url,
     resolve_riot_id_to_puuid,
@@ -17,12 +18,20 @@ def configured_marker() -> str:
 
 
 class RecordingTransport:
-    def __init__(self, payload: Mapping[str, object] | None = None) -> None:
+    def __init__(
+        self,
+        payload: Mapping[str, object] | None = None,
+        *,
+        status_code: int = 200,
+        response_headers: Mapping[str, str] | None = None,
+    ) -> None:
         self.payload = payload or {
             "puuid": "puuid-test-123",
             "gameName": "Lane Test",
             "tagLine": "NA1",
         }
+        self.status_code = status_code
+        self.response_headers = dict(response_headers or {})
         self.url: str | None = None
         self.headers: dict[str, str] = {}
         self.timeout_seconds: float | None = None
@@ -37,7 +46,11 @@ class RecordingTransport:
         self.url = url
         self.headers = dict(headers)
         self.timeout_seconds = timeout_seconds
-        return RiotJsonResponse(status_code=200, headers={}, payload=self.payload)
+        return RiotJsonResponse(
+            status_code=self.status_code,
+            headers=self.response_headers,
+            payload=self.payload,
+        )
 
     def get_json(
         self,
@@ -127,6 +140,42 @@ class TestL1PuuidResolution(unittest.TestCase):
 
         self.assertEqual(503, exc.exception.status_code)
         self.assertIsNone(transport.url)
+
+    def test_account_lookup_429_raises_route_aware_retry_plan__T_L0_CC_025__T_L1_IT_900(
+        self,
+    ) -> None:
+        transport = RecordingTransport(
+            {"status": {"message": "Rate Limit Exceeded"}},
+            status_code=429,
+            response_headers={"Retry-After": "5", "X-Rate-Limit-Type": "application"},
+        )
+
+        with self.assertRaises(RiotRateLimitedError) as exc:
+            resolve_riot_id_to_puuid(
+                game_name="Lane Test",
+                tag_line="NA1",
+                platform_route=RiotPlatformRoute.NA1,
+                settings=ApiSettings(riot_api_key=configured_marker()),
+                transport=transport,
+            )
+
+        retry_plan = exc.exception.retry_plan
+        self.assertEqual(429, exc.exception.status_code)
+        self.assertEqual("account_lookup", retry_plan.endpoint_family)
+        self.assertEqual("na1", retry_plan.platform_route)
+        self.assertEqual("americas", retry_plan.regional_route)
+        self.assertEqual("account-v1:accounts-by-riot-id", retry_plan.request_url_family)
+        self.assertEqual(5, retry_plan.retry_after_seconds)
+        self.assertEqual("application", retry_plan.rate_limit_type)
+        self.assertTrue(retry_plan.no_duplicate_write_guarantee)
+        self.assertFalse(retry_plan.durable_snapshots_written)
+        self.assertFalse(retry_plan.derived_metrics_written)
+        self.assertFalse(retry_plan.review_windows_written)
+        self.assertEqual(
+            "https://americas.api.riotgames.com"
+            "/riot/account/v1/accounts/by-riot-id/Lane%20Test/NA1",
+            transport.url,
+        )
 
     def test_missing_puuid_is_a_resolution_error__T_L1_IT_006(self) -> None:
         with self.assertRaises(RiotApiError):

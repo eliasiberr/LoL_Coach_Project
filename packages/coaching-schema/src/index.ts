@@ -68,38 +68,8 @@ export const supportLabelPolicies: Record<SupportLabel, SupportLabelPolicy> = {
   }
 };
 
-export const legacySupportLabels = [
-  "confirmed_from_vod",
-  "supported_by_timeline",
-  "inferred_from_stats"
-] as const;
-
-export type LegacySupportLabel = (typeof legacySupportLabels)[number];
-
-export const legacySupportLabelMap = {
-  confirmed_from_vod: "vod_confirmed",
-  supported_by_timeline: "timeline_supported",
-  inferred_from_stats: "stat_inferred"
-} as const satisfies Record<LegacySupportLabel, SupportLabel>;
-
 export function isSupportLabel(value: string): value is SupportLabel {
   return supportLabels.includes(value as SupportLabel);
-}
-
-export function isLegacySupportLabel(value: string): value is LegacySupportLabel {
-  return legacySupportLabels.includes(value as LegacySupportLabel);
-}
-
-export function canonicalizeDraftSupportLabel(value: string): SupportLabel {
-  if (isSupportLabel(value)) {
-    return value;
-  }
-
-  if (isLegacySupportLabel(value)) {
-    return legacySupportLabelMap[value];
-  }
-
-  throw new Error(`Invalid support label: ${value}`);
 }
 
 export function assertSupportLabel(value: string): SupportLabel {
@@ -1027,18 +997,6 @@ export function validateEvidenceSpineFinding(finding: CoachingFinding): Evidence
           check_id: "T-L0-CT-902",
           error_code: "invalid_support_label",
           reason: "Coaching claims must use canonical support labels.",
-          blocked_resource: "coaching_claims"
-        })
-      );
-    }
-
-    if (isLegacySupportLabel(claim.support_label)) {
-      errors.push(
-        createQualityCheck(finding, {
-          claim_id: claim.id,
-          check_id: "T-L0-CC-014",
-          error_code: "legacy_support_label",
-          reason: "Legacy support labels must be rewritten before persistence.",
           blocked_resource: "coaching_claims"
         })
       );

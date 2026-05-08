@@ -1,6 +1,7 @@
 # Compatibility Handoff: Riot Compliance, Privacy, Consent, And Trust Boundaries
 
 **Date:** 2026-05-03
+**Freshness audit:** 2026-05-08
 **Status:** Compatibility alias for the current evidence/compliance handoff.
 **Preferred current handoff:** `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/handoffs/handoff-evidence-compliance.md`
 **Canonical output path:** `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/evidence_spine_compliance_review_report.md`
@@ -10,6 +11,8 @@
 This file exists because older Planmaxer iterations used the `handoff-compliance-privacy.md` name. Do not use any copied `PLAN.md` text from older versions of this file as source context. The authoritative plan is the live file at `/Users/elias/Desktop/LoL_Coach_Project/PLAN.md`.
 
 If you were handed this file, run the same review as `handoff-evidence-compliance.md`, with extra attention to Riot policy boundaries, consent, privacy rights, deletion, account ownership, share links, billing rights, and future native/local capture quarantine.
+
+Current-state warning: the repo now contains implemented web/API/worker/replay-renderer code and a Batch 12 `CRITICAL_GAPS` audit-fix lane. Do not treat this as a docs-only greenfield review. Read the preferred current handoff and `lol-coach-product-pipeline/audit-report-batch-12.md` before writing or updating any review.
 
 ## Fresh-Agent Read Order
 

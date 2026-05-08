@@ -7,6 +7,7 @@ from app.riot import (
     RiotApiError,
     RiotJsonResponse,
     RiotPlatformRoute,
+    RiotRateLimitedError,
     RiotRawSnapshotType,
     RiotRegionalRoute,
     build_match_v5_match_detail_url,
@@ -148,6 +149,93 @@ class TestL1MatchDetailTimelineImport(unittest.TestCase):
         self.assertTrue(detail_snapshot["post_game_only"])
         self.assertTrue(timeline_snapshot["retrieval_allowed"])
         self.assertTrue(timeline_snapshot["model_context_allowed"])
+
+    def test_detail_429_raises_route_aware_retry_plan__T_L0_CC_025__T_L1_IT_900(
+        self,
+    ) -> None:
+        transport = RecordingMatchDetailTimelineTransport(
+            (
+                RiotJsonResponse(
+                    status_code=429,
+                    headers={"Retry-After": "11", "X-Rate-Limit-Type": "method"},
+                    payload={"status": {"message": "Rate Limit Exceeded"}},
+                ),
+            )
+        )
+
+        with self.assertRaises(RiotRateLimitedError) as exc:
+            import_match_detail_and_timeline(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                source_session_id="source-session-1",
+                riot_match_id="NA1_1",
+                platform_route=RiotPlatformRoute.NA1,
+                settings=ApiSettings(riot_api_key=configured_marker()),
+                transport=transport,
+            )
+
+        retry_plan = exc.exception.retry_plan
+        self.assertEqual(429, exc.exception.status_code)
+        self.assertEqual("match_detail", retry_plan.endpoint_family)
+        self.assertEqual("na1", retry_plan.platform_route)
+        self.assertEqual("americas", retry_plan.regional_route)
+        self.assertEqual("match-v5:match-detail", retry_plan.request_url_family)
+        self.assertEqual(11, retry_plan.retry_after_seconds)
+        self.assertEqual("method", retry_plan.rate_limit_type)
+        self.assertTrue(retry_plan.no_duplicate_write_guarantee)
+        self.assertFalse(retry_plan.durable_snapshots_written)
+        self.assertFalse(retry_plan.derived_metrics_written)
+        self.assertFalse(retry_plan.review_windows_written)
+        self.assertEqual(
+            ["https://americas.api.riotgames.com/lol/match/v5/matches/NA1_1"],
+            transport.urls,
+        )
+
+    def test_timeline_429_raises_route_aware_retry_plan__T_L0_CC_025__T_L1_IT_900(
+        self,
+    ) -> None:
+        transport = RecordingMatchDetailTimelineTransport(
+            (
+                RiotJsonResponse(
+                    status_code=200,
+                    headers={},
+                    payload={"metadata": {"matchId": "NA1_1"}, "info": {"queueId": 420}},
+                ),
+                RiotJsonResponse(
+                    status_code=429,
+                    headers={"retry-after": "13", "x-rate-limit-type": "service"},
+                    payload={"status": {"message": "Rate Limit Exceeded"}},
+                ),
+            )
+        )
+
+        with self.assertRaises(RiotRateLimitedError) as exc:
+            import_match_detail_and_timeline(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                source_session_id="source-session-1",
+                riot_match_id="NA1_1",
+                platform_route=RiotPlatformRoute.NA1,
+                settings=ApiSettings(riot_api_key=configured_marker()),
+                transport=transport,
+            )
+
+        retry_plan = exc.exception.retry_plan
+        self.assertEqual("match_timeline", retry_plan.endpoint_family)
+        self.assertEqual("match-v5:match-timeline", retry_plan.request_url_family)
+        self.assertEqual(13, retry_plan.retry_after_seconds)
+        self.assertEqual("service", retry_plan.rate_limit_type)
+        self.assertTrue(retry_plan.no_duplicate_write_guarantee)
+        self.assertFalse(retry_plan.durable_snapshots_written)
+        self.assertFalse(retry_plan.derived_metrics_written)
+        self.assertFalse(retry_plan.review_windows_written)
+        self.assertEqual(
+            [
+                "https://americas.api.riotgames.com/lol/match/v5/matches/NA1_1",
+                "https://americas.api.riotgames.com/lol/match/v5/matches/NA1_1/timeline",
+            ],
+            transport.urls,
+        )
 
     def test_import_blocks_missing_key_before_http__T_L1_IT_007(self) -> None:
         transport = RecordingMatchDetailTimelineTransport(

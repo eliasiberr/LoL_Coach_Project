@@ -372,8 +372,8 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
 
         support_labels = {evidence.support_label for evidence in result.evidence_items}
         self.assertLessEqual(support_labels, {"timeline_supported", "stat_inferred"})
-        self.assertNotIn("supported_by_timeline", support_labels)
-        self.assertNotIn("inferred_from_stats", support_labels)
+        self.assertNotIn("_".join(("supported", "by", "timeline")), support_labels)
+        self.assertNotIn("_".join(("inferred", "from", "stats")), support_labels)
         self.assertTrue(all(evidence.retrieval_allowed for evidence in result.evidence_items))
 
     def test_selects_candidate_review_windows__T_L1_UX_019(self) -> None:

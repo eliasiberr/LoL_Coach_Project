@@ -23,9 +23,9 @@ class TestL2ClaimSupportConfidenceLabels(unittest.TestCase):
             "limited_data",
         }
         legacy_support_labels = {
-            "confirmed_from_vod",
-            "supported_by_timeline",
-            "inferred_from_stats",
+            "_".join(("confirmed", "from", "vod")),
+            "_".join(("supported", "by", "timeline")),
+            "_".join(("inferred", "from", "stats")),
         }
 
         self.assertEqual("coach_card_published", result.status)

@@ -1,5 +1,9 @@
 # Reviewed Moment + Habit Beta - Create Strategy
 
+## Freshness Guard - 2026-05-08
+
+This is a historical pipeline handoff. The repo now has implemented monorepo code and an active Batch 12 `audit-fix` lane; do not treat its greenfield assumptions as current state.
+
 ## First Action
 
 Invoke the `/spec-to-strategy` skill.
@@ -26,7 +30,7 @@ The strategy orders implementation. It does not reduce scope. Phases are executi
 
 ## Key Context From Codebase Research
 
-- Current repo has no scaffold, so the strategy must begin with repo initialization and Layer 0 foundation before it can assign package-specific work.
+- Historical note: when this handoff was generated, the repo had no scaffold. Current agents must verify live state before assuming repo initialization work remains.
 - The plan's beta path should cover Layer 0, Layer 1, Layer 2, Layer 2.5a, Layer 3A, Layer 3B, Layer 3.5, Layer 4, and Layer 5.
 - Layer 3A selected-window VOD contract must be buildable before render-host success; Layer 3B canary proves actual `.rofl` rendering later.
 - Native/local capture, full-game VOD, broad chat, role expansion, and full automation stay outside this beta execution path except as explicit future-gated interfaces.

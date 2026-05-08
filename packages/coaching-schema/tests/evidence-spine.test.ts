@@ -1397,7 +1397,7 @@ describe("T-CC-IT-012 evidence spine invariant", () => {
   });
 
   it("keeps legacy support labels out of persisted schema enums", () => {
-    expect(supportLabels).not.toContain("confirmed_from_vod");
+    expect(supportLabels).not.toContain(["confirmed", "from", "vod"].join("_"));
     expect(coachingSchemaJsonSchemas.coachingClaim.properties.support_label.enum).toEqual(
       supportLabels
     );

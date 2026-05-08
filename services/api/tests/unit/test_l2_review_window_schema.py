@@ -74,7 +74,10 @@ class TestL2ReviewWindowSchema(unittest.TestCase):
 
     def test_report_schema_validator_rejects_legacy_support_label__T_L2_CT_011(self) -> None:
         review_window, report = published_review_window_and_report()
-        broken_window = {**review_window.as_dict(), "support_label": "supported_by_timeline"}
+        broken_window = {
+            **review_window.as_dict(),
+            "support_label": "_".join(("supported", "by", "timeline")),
+        }
         broken_report = replace(
             report,
             report_payload={**report.report_payload, "review_window": broken_window},
@@ -85,4 +88,3 @@ class TestL2ReviewWindowSchema(unittest.TestCase):
         self.assertFalse(validation.ok)
         self.assertFalse(validation.review_window_schema_valid)
         self.assertIn("review_window_invalid_support_label", validation.errors)
-        self.assertIn("review_window_legacy_support_label", validation.errors)

@@ -1,6 +1,7 @@
 # Handoff: Product Wedge, UX, And Packaging Review
 
 **Date:** 2026-05-03
+**Freshness audit:** 2026-05-08
 **Target Reviewer:** Product, UX, learning-loop, and packaging expert
 **Scope:** Fresh-eyes second-pass review of the product wedge, first-session flow, habit loop, and monetization timing in `PLAN.md`.
 **Canonical output path:** `planmaxer/active/reviews/product-wedge-and-roadmap-report.md`
@@ -19,7 +20,11 @@ Treat `PLAN.md` as authoritative if any handoff, review, TDD, strategy, bead, or
 
 ## Current Project Context
 
-The repo is greenfield: no app code exists yet. The plan has already been upgraded for the 3-SOT pipeline with FR IDs, Appendix A coverage indexes, row-level migration/validator/state-machine anchors, and a fresh-eyes scaffolding audit. The downstream TDD currently covers 2,433 FRs with 2,725 test IDs. The implementation strategy decomposes the first external beta through L4: reviewed moment, Coach Card, evidence, Current Habit, selected-window VOD path where possible, and thin habit attempts.
+This is no longer only a greenfield plan. The repo now contains Next.js web pages, shared TypeScript packages, FastAPI service modules, Python workers, replay-renderer contract code, migrations, and tests. `PLAN.md` is still authoritative for product direction, but current handoff advice must account for what has already been built and what the latest audit found.
+
+As of 2026-05-08, execution is in a Batch 12 completion-audit fix loop with `CRITICAL_GAPS`. Product/UX-relevant gaps include static Current Habit UI state instead of persisted canonical L4 data, incomplete first-external-beta measurement, mock-only replay proof, legacy support label drift, and active-match lockout holes in coaching endpoints. Normal phase expansion should pause until critical `audit-fix` beads close and re-audit returns `COMPLETE`.
+
+The plan has already been upgraded for the 3-SOT pipeline with FR IDs, Appendix A coverage indexes, row-level migration/validator/state-machine anchors, and a fresh-eyes scaffolding audit. The downstream TDD currently covers 2,433 FRs with 2,725 test IDs. The implementation strategy decomposes the first external beta through L4: reviewed moment, Coach Card, evidence, Current Habit, selected-window VOD path where possible, and thin habit attempts.
 
 The first external beta is not monetization, broad chat, role expansion, native/local capture, full-game VOD, or a generic dashboard. It is the Reviewed Moment + Habit Beta.
 
@@ -42,8 +47,9 @@ This is a fresh-eyes second pass. `PLAN.md` already includes Layer 0-5 coherence
 1. Read the required source docs in the order above before reviewing.
 2. Build the product mental model from current `PLAN.md`, especially sections 1, 2, 5, 12, 13, 16, 18, 19, 20, and 22.
 3. Review as if an implementation agent will scaffold directly from your notes. Flag wording that could cause dashboard-first, monetization-first, upload-workflow-first, or chat-first implementation.
-4. For every proposed change, explain the product rationale and provide git-diff style edits grouped by `PLAN.md` section.
-5. If you are running as a native coding agent, write your complete response to `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/product-wedge-and-roadmap-report.md` and do not modify `PLAN.md` directly.
+4. Cross-check the live web/product surfaces where relevant: `apps/web/app/page.tsx`, `apps/web/app/current-habit/page.tsx`, `apps/web/app/replay-upload/page.tsx`, the API contracts behind those surfaces, and current E2E tests.
+5. For every proposed change, explain the product rationale and provide git-diff style edits grouped by `PLAN.md` section.
+6. If you are running as a native coding agent, write your complete response to `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/product-wedge-and-roadmap-report.md` and do not modify `PLAN.md` directly. If that review already exists, preserve useful prior findings and add a dated addendum or replacement rationale rather than silently discarding earlier work.
 
 ## User's Strong Beliefs To Engage With
 
@@ -70,6 +76,15 @@ Current layer shape:
 - L3.5: missing-evidence upgrade copy and locked-preview states only after real VOD states exist.
 - L4: thin persistent next-three-games habit attempts and beta mistake memory.
 - L5+: monetization, scoped chat, role expansion, optional native capture, full VOD, full chat, automation.
+
+Implementation files to sample before final recommendations:
+
+- `/Users/elias/Desktop/LoL_Coach_Project/apps/web/app/page.tsx` - current home/Coach Card surface.
+- `/Users/elias/Desktop/LoL_Coach_Project/apps/web/app/current-habit/page.tsx` - current habit and next-three-games surface; audit currently flags static placeholder state.
+- `/Users/elias/Desktop/LoL_Coach_Project/apps/web/app/replay-upload/page.tsx` - replay upload and render-status UX.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/entitlements.py` - current entitlement/review-unit behavior.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/memory_policy.py` - habit attempt and mistake-memory policy.
+- `/Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/audit-report-batch-12.md` - current beta/product gaps.
 
 ## Tensions To Resolve
 

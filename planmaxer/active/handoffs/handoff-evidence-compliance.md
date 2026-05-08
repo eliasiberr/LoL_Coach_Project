@@ -1,6 +1,7 @@
 # Handoff: Evidence Spine, Data Model, Privacy, And Riot Compliance Review
 
 **Date:** 2026-05-03
+**Freshness audit:** 2026-05-08
 **Target Reviewer:** Evidence architecture, privacy, tenant isolation, and Riot compliance expert
 **Scope:** Fresh-eyes second-pass review of source lineage, claim-level evidence, deletion propagation, account ownership, support labels, and post-game enforcement in `PLAN.md`.
 **Canonical output path:** `planmaxer/active/reviews/evidence_spine_compliance_review_report.md`
@@ -19,7 +20,11 @@ Treat `PLAN.md` as authoritative if any handoff, review, TDD, strategy, bead, or
 
 ## Current Project Context
 
-The repo is greenfield: no app code exists yet. The plan has already been upgraded for FR IDs, Appendix A coverage, row-level migration-boundary IDs, validator anchors, state-machine anchors, and cross-cutting constraint mapping. The downstream TDD currently covers 2,433 FRs with 2,725 test IDs, including cross-layer tests for `FR-CC-001` through `FR-CC-010`.
+The repo is no longer greenfield. Current code exists in `apps/web`, `packages/coaching-schema`, `packages/shared`, `packages/ui`, `services/api`, `services/workers`, and `services/replay-renderer`. Treat `PLAN.md` as the product/spec authority, but verify enforceability against the live implementation and Beads state before making recommendations.
+
+As of 2026-05-08, execution has reached a completion-audit fix loop. `lol-coach-product-pipeline/audit-report-batch-12.md` reports `CRITICAL_GAPS`: legacy support labels still appear in code/migrations/tests; multiple Riot/coaching endpoints lack finalized source-session gating; Riot 429 retry handling is not route-aware across all Riot calls; the migration boundary verifier can pass without real DB introspection; TDD IDs are not all exact-searchable executable tests; beta success metrics are not fully measurable. Those gaps are directly relevant to this review and should be treated as current evidence, not hypothetical future risk.
+
+The plan has already been upgraded for FR IDs, Appendix A coverage, row-level migration-boundary IDs, validator anchors, state-machine anchors, and cross-cutting constraint mapping. The downstream TDD currently covers 2,433 FRs with 2,725 test IDs, including cross-layer tests for `FR-CC-001` through `FR-CC-010`.
 
 The highest-risk invariants are post-game-only behavior, no Riot keys client-side, tenant isolation, synchronous source-deletion retrieval disablement, manual-preview no-durable-features, active-match service lockout, claim-level evidence spine, canonical support labels, blocking quality gates, and replay-world VOD not being player POV.
 
@@ -42,8 +47,9 @@ This is a fresh-eyes second pass. `PLAN.md` already incorporates source objects/
 1. Read the required source docs in the order above before reviewing.
 2. Treat `PLAN.md` as authoritative over this handoff if wording conflicts.
 3. Review enforcement surfaces, not just prose: database shape, API gates, worker gates, retrieval filters, deletion jobs, object storage, share links, product copy, and future native/local capture states.
-4. For every proposed change, explain enforceability or compliance rationale and provide git-diff style edits grouped by `PLAN.md` section.
-5. If you are running as a native coding agent, write your complete response to `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/evidence_spine_compliance_review_report.md` and do not modify `PLAN.md` directly.
+4. Cross-check live code where relevant, especially schema validation, API endpoint gates, Riot import/retry handling, migration isolation, source lifecycle, and deletion propagation tests.
+5. For every proposed change, explain enforceability or compliance rationale and provide git-diff style edits grouped by `PLAN.md` section.
+6. If you are running as a native coding agent, write your complete response to `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/evidence_spine_compliance_review_report.md` and do not modify `PLAN.md` directly. If that review already exists, preserve useful prior findings and add a dated addendum or replacement rationale rather than silently discarding earlier work.
 
 ## User's Strong Beliefs To Engage With
 
@@ -80,6 +86,15 @@ Key `PLAN.md` sections:
 - 12.8 and 14.1-14.7: privacy/legal surfaces and backend controls.
 - ADR-001, ADR-007, ADR-010, ADR-012.
 - Section 16 L0-L6, plus L8 only as future gated native/local capture context.
+
+Implementation files to sample before final recommendations:
+
+- `/Users/elias/Desktop/LoL_Coach_Project/packages/coaching-schema/src/index.ts` - canonical support labels, evidence scopes, finding/claim/report validators.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/main.py` - route-level tenant scope, source-session state, privacy/delete endpoints, VOD/replay endpoints.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/source_lifecycle.py` and `/Users/elias/Desktop/LoL_Coach_Project/services/workers/src/workers/source_lifecycle.py` - deletion/retrieval-disable behavior.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/migrations/layer_isolation.py` and `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/migrations/verify_layer_isolation.py` - layer migration boundary.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/riot.py` - manual-preview account boundaries, route-aware Riot calls, raw snapshot lineage.
+- `/Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/audit-report-batch-12.md` - current compliance and audit-fix gaps.
 
 ## Tensions To Resolve
 

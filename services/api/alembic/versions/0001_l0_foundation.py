@@ -25,12 +25,6 @@ CANONICAL_SUPPORT_LABELS: Final[tuple[str, ...]] = (
     "limited_data",
 )
 
-LEGACY_SUPPORT_LABELS: Final[tuple[str, ...]] = (
-    "confirmed_from_vod",
-    "supported_by_timeline",
-    "inferred_from_stats",
-)
-
 SOURCE_SESSION_STATES: Final[tuple[str, ...]] = (
     "created",
     "ingesting",

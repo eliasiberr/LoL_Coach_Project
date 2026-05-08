@@ -8,13 +8,25 @@ You're working on the AI LoL Coach implementation. Here's how to resume.
 3. `docs/plan-hub/prompts/lol-coach-product-kickoff.md` ONLY if you have not read it before
 
 ## Pick up next bead
+
+First check for active audit-fix work:
+
+```bash
+br list --status open --label audit-fix --json | jq 'length'
+br ready --label audit-fix --json | jq '.[0]'
+```
+
+If any `audit-fix` bead is open, use `docs/plan-hub/prompts/lol-coach-product-fix-beads-push.md` and do not continue normal phase work.
+
+Normal phase work resumes only after the follow-up completion audit returns `VERDICT: COMPLETE`.
+
 ```bash
 br ready --label phase-{current} --json | jq '.[0]'
 br update <id> --status=in_progress
 br show <id>
 ```
 
-Current starting phase is `phase-0a`; first phase bead is `lolc-feat-P0a-monorepo-scaffold`. Work only `lolc` beads.
+Current normal phase before the audit pause was `phase-2b-meta-validator-chain`; historical `phase-0a` scaffold work is closed. Work only `lolc` beads.
 
 ## Provider envs
 The gitignored root `.env` already contains real provider credentials for Supabase, Riot, and OpenAI:

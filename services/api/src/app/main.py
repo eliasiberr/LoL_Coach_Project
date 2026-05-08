@@ -4,6 +4,11 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.active_match_lockout import (
+    ActiveMatchLockoutError,
+    assert_post_game_source_session,
+    post_game_http_exception,
+)
 from app.render_status import (
     RenderFailureCode,
     RenderLeasePhase,
@@ -135,6 +140,8 @@ class DerivedReviewWindowsRequest(BaseModel):
     timeline_payload: dict[str, object]
     platform_route: RiotPlatformRoute
     subject_puuid: str = Field(min_length=1, max_length=128)
+    source_session_id: str = Field(min_length=1, max_length=128)
+    source_session_state: str = Field(min_length=1, max_length=48)
     verification_level: RiotVerificationLevel = RiotVerificationLevel.MANUAL_PREVIEW
     manual_lookup_session_id: str | None = Field(default=None, max_length=128)
     source_object_id: str | None = Field(default=None, max_length=128)
@@ -406,6 +413,17 @@ app = FastAPI(
 )
 
 
+def _assert_riot_post_game_request(
+    request: DerivedReviewWindowsRequest,
+    *,
+    operation: str,
+) -> None:
+    try:
+        assert_post_game_source_session(request.source_session_state, operation=operation)
+    except ActiveMatchLockoutError as exc:
+        raise post_game_http_exception(exc) from exc
+
+
 @app.get("/health", tags=["ops"])
 def health() -> dict[str, object]:
     settings = ApiSettings()
@@ -615,6 +633,7 @@ def create_derived_review_windows(
     request: DerivedReviewWindowsRequest,
     scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
 ) -> dict[str, object]:
+    _assert_riot_post_game_request(request, operation="coach_card_rendering")
     try:
         normalized_rows = normalize_match_detail_subject_rows(
             tenant_id=scope.tenant_id,
@@ -664,6 +683,7 @@ def create_cs_min_phase_tracker(
     request: DerivedReviewWindowsRequest,
     scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
 ) -> dict[str, object]:
+    _assert_riot_post_game_request(request, operation="coach_card_rendering")
     try:
         normalized_rows = normalize_match_detail_subject_rows(
             tenant_id=scope.tenant_id,
@@ -724,6 +744,7 @@ def create_basic_stat_timeline_analysis(
     request: DerivedReviewWindowsRequest,
     scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
 ) -> dict[str, object]:
+    _assert_riot_post_game_request(request, operation="coach_card_rendering")
     try:
         normalized_rows = normalize_match_detail_subject_rows(
             tenant_id=scope.tenant_id,
@@ -784,6 +805,7 @@ def create_adc_win_condition_note(
     request: DerivedReviewWindowsRequest,
     scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
 ) -> dict[str, object]:
+    _assert_riot_post_game_request(request, operation="coach_card_rendering")
     try:
         normalized_rows = normalize_match_detail_subject_rows(
             tenant_id=scope.tenant_id,
@@ -844,6 +866,7 @@ def create_reviewed_moment_context_notes(
     request: DerivedReviewWindowsRequest,
     scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
 ) -> dict[str, object]:
+    _assert_riot_post_game_request(request, operation="coach_card_rendering")
     try:
         normalized_rows = normalize_match_detail_subject_rows(
             tenant_id=scope.tenant_id,
@@ -905,6 +928,7 @@ def create_timeline_candidate_claims(
     request: DerivedReviewWindowsRequest,
     scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
 ) -> dict[str, object]:
+    _assert_riot_post_game_request(request, operation="model_context_assembly")
     try:
         normalized_rows = normalize_match_detail_subject_rows(
             tenant_id=scope.tenant_id,
@@ -965,6 +989,7 @@ def create_timeline_coach_card_report(
     request: DerivedReviewWindowsRequest,
     scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
 ) -> dict[str, object]:
+    _assert_riot_post_game_request(request, operation="report_generation")
     try:
         normalized_rows = normalize_match_detail_subject_rows(
             tenant_id=scope.tenant_id,
@@ -1028,6 +1053,7 @@ def create_compact_eligible_match_picks(
     candidates: list[DerivedMatchCandidate] = []
     try:
         for candidate_request in request.candidates:
+            _assert_riot_post_game_request(candidate_request, operation="coach_card_rendering")
             normalized_rows = normalize_match_detail_subject_rows(
                 tenant_id=scope.tenant_id,
                 user_id=scope.user_id,

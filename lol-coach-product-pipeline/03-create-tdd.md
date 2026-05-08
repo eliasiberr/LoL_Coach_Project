@@ -1,5 +1,9 @@
 # AI LoL Coach — Create TDD (SOT #2)
 
+## Freshness Guard - 2026-05-08
+
+This is a historical TDD-creation handoff from the original pipeline. It assumed a greenfield repo because it was meant to create the first TDD/bootstrap documents. Do not use its greenfield codebase assumptions as current state. The current repo has implemented monorepo code, tests, Beads, and an active Batch 12 `audit-fix` lane.
+
 ## First Action
 
 Invoke the `/spec-to-tdd` skill.
@@ -30,7 +34,7 @@ The plan now has FR IDs (`FR-§N.N-NNN`, `FR-ADR-NNN-N`, `FR-§16-LN-NNN`, `FR-C
 /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md                                — Project conventions, package manager rules, quality checks
 ```
 
-### Codebase Context (greenfield - no app code yet, but the convention shape is fixed)
+### Codebase Context (historical greenfield snapshot - verify live state before reuse)
 
 Current spec metadata from the validated plan and downstream TDD:
 
@@ -55,7 +59,7 @@ The repo now has a generated TDD at `/Users/elias/Desktop/LoL_Coach_Project/docs
 
 ## Key Context From Codebase Research
 
-This is a greenfield monorepo — no app code yet. The TDD must therefore prescribe both the test framework and the directory layout. Per `AGENTS.md`:
+At original generation time this was a greenfield monorepo with no app code yet. If recreating the TDD from scratch, prescribe both the test framework and directory layout. If updating the current project, inspect live code/tests first. Per `AGENTS.md`:
 
 - **Web** (`apps/web`): Next.js App Router + TypeScript + pnpm — likely Vitest + Playwright + RTL for UI
 - **API** (`services/api`): FastAPI + SQLAlchemy 2.x + Alembic + Pydantic — pytest + httpx + pytest-asyncio
@@ -66,7 +70,7 @@ This is a greenfield monorepo — no app code yet. The TDD must therefore prescr
 - **Object storage**: R2 or Supabase Storage — contract tests using s3fs against MinIO locally
 - **AI provider**: OpenAI Responses API directly (not Agents SDK) — pytest fixtures with VCR/cassette tapes for deterministic replay
 
-**This is greenfield**, so the TDD also defines the **bootstrap document** (`lol-coach-product-bootstrap.md`) describing how to set up local Postgres/Redis/MinIO/render-mock environments before the first test runs.
+Historical note: this began greenfield, so the TDD also defined the **bootstrap document** (`lol-coach-product-bootstrap.md`) describing how to set up local Postgres/Redis/MinIO/render-mock environments before the first test runs.
 
 ---
 

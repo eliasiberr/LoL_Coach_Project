@@ -1,5 +1,9 @@
 # Holistic Pass Prompt: Unify PLAN.md After Review Integration
 
+## Freshness Guard - 2026-05-08
+
+Before editing `PLAN.md`, read the current implemented repo state and Batch 12 audit-fix context. The project is no longer docs-only: web/API/worker/replay-renderer code and tests exist, and `lol-coach-product-pipeline/audit-report-batch-12.md` currently reports `CRITICAL_GAPS`. Do not use old handoff wording that assumes no code or Phase 0a as current truth.
+
 Run this after one or more domain reviews have been integrated through the matching pre-prep prompts.
 
 ## Mission
@@ -16,6 +20,7 @@ Read, in this order:
 2. `PLAN.md`
 3. All current handoffs in `planmaxer/active/handoffs/`
 4. All integrated reviewer notes, if any exist in `planmaxer/active/reviews/`
+5. `/Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/audit-report-batch-12.md` and `docs/plan-hub/status/lol-coach-product.yaml`
 
 Build a full mental model of:
 

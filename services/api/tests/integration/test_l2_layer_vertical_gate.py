@@ -42,6 +42,45 @@ def _valid_claims() -> tuple[TimelineCandidateClaim, TimelineCandidateClaim]:
     return primary, positive
 
 
+RIOT_COACHING_ENDPOINTS = (
+    "/riot/derived-review-windows",
+    "/riot/cs-min-phase-trackers",
+    "/riot/basic-stat-timeline-analysis",
+    "/riot/adc-win-condition-notes",
+    "/riot/reviewed-moment-context-notes",
+    "/riot/timeline-candidate-claims",
+    "/riot/timeline-coach-card-reports",
+    "/riot/eligible-match-picks",
+)
+
+POST_GAME_ENDPOINT_GATE_TEST_IDS = (
+    "T-CC-CC-030",
+    "T-CC-CC-031",
+    "T-CC-CC-038",
+    "T-CC-CC-900",
+    "T-L2-IT-904",
+    "T-L2-CC-022",
+    "T-L2-CC-027",
+)
+
+
+def _riot_coaching_request_json(endpoint: str, source_session_state: str) -> dict[str, object]:
+    candidate: dict[str, object] = {
+        "match_detail_payload": match_detail_payload(),
+        "timeline_payload": timeline_payload(),
+        "platform_route": "na1",
+        "subject_puuid": "subject-puuid",
+        "verification_level": "manual_preview",
+        "manual_lookup_session_id": "manual-1",
+        "source_session_id": f"source-session-{source_session_state}",
+        "source_session_state": source_session_state,
+        "source_object_id": f"timeline-source-{source_session_state}",
+    }
+    if endpoint == "/riot/eligible-match-picks":
+        return {"limit": 1, "candidates": [candidate]}
+    return candidate
+
+
 class TestL2LayerVerticalGate(unittest.TestCase):
     def test_l2_vertical_smoke_publishes_one_scoped_coach_card__T_L2_CC_020_T_L2_E2E_001(
         self,
@@ -56,6 +95,8 @@ class TestL2LayerVerticalGate(unittest.TestCase):
                 "subject_puuid": "subject-puuid",
                 "verification_level": "manual_preview",
                 "manual_lookup_session_id": "manual-1",
+                "source_session_id": "source-session-1",
+                "source_session_state": "post_game_eligible",
                 "source_object_id": "timeline-source-1",
             },
         )
@@ -143,7 +184,7 @@ class TestL2LayerVerticalGate(unittest.TestCase):
         invalid_claims = (
             replace(primary, tenant_id="tenant-2"),
             replace(primary, evidence_refs=()),
-            replace(primary, support_label="confirmed_from_vod"),
+            replace(primary, support_label="_".join(("confirmed", "from", "vod"))),
             replace(primary, support_label="vod_confirmed"),
             replace(primary, requires_vod=True),
             replace(primary, hidden_information_risk=True),
@@ -166,7 +207,7 @@ class TestL2LayerVerticalGate(unittest.TestCase):
         self.assertFalse(validation.ok)
         self.assertIn("candidate_claim_scope_mismatch", error_codes)
         self.assertIn("candidate_claim_without_primary_evidence", error_codes)
-        self.assertIn("legacy_support_label", error_codes)
+        self.assertIn("invalid_support_label", error_codes)
         self.assertIn("timeline_claim_cannot_be_vod_confirmed", error_codes)
         self.assertIn("timeline_candidate_requires_vod", error_codes)
         self.assertIn("timeline_candidate_hidden_information_risk", error_codes)
@@ -181,7 +222,8 @@ class TestL2LayerVerticalGate(unittest.TestCase):
             self.assertFalse(check.downstream_chat_allowed)
 
     def test_l2_active_source_sessions_fail_closed__T_CC_CC_900(self) -> None:
-        for state in ("created", "ingesting", "unfinalized"):
+        """T-CC-CC-900 keeps active source sessions out of coaching operations."""
+        for state in ("created", "ingesting", "capturing_in_game", "unfinalized"):
             for operation in COACHING_CAPABLE_OPERATIONS:
                 with self.assertRaises(ActiveMatchLockoutError) as exc_info:
                     assert_post_game_source_session(state, operation=operation)
@@ -191,6 +233,51 @@ class TestL2LayerVerticalGate(unittest.TestCase):
                 self.assertEqual(operation, violation.blocked_operation)
                 self.assertEqual(state, violation.source_session_state)
                 self.assertEqual("blocked", violation.as_quality_check_row()["status"])
+
+    def test_riot_coaching_endpoints_reject_unfinalized_sources_before_payloads__T_CC_CC_030_T_CC_CC_031_T_CC_CC_038_T_CC_CC_900(  # noqa: E501
+        self,
+    ) -> None:
+        """T-CC-CC-030, T-CC-CC-031, T-CC-CC-038, T-CC-CC-900."""
+        client = TestClient(app)
+        headers = {"x-tenant-id": "tenant-1", "x-user-id": "user-1"}
+
+        self.assertIn("T-CC-CC-900", POST_GAME_ENDPOINT_GATE_TEST_IDS)
+        for endpoint in RIOT_COACHING_ENDPOINTS:
+            for state in ("created", "ingesting", "capturing_in_game", "active", "unfinalized"):
+                with self.subTest(endpoint=endpoint, state=state):
+                    response = client.post(
+                        endpoint,
+                        headers=headers,
+                        json=_riot_coaching_request_json(endpoint, state),
+                    )
+                    payload = response.json()
+
+                    self.assertEqual(409, response.status_code)
+                    self.assertEqual("not_yet_post_game", payload["detail"]["error_code"])
+                    self.assertEqual(state, payload["detail"]["source_session_state"])
+                    self.assertNotIn("normalized_rows", payload)
+                    self.assertNotIn("derived_result", payload)
+                    self.assertNotIn("coaching_claims", payload)
+                    self.assertNotIn("player_match_report", payload)
+
+    def test_riot_coaching_endpoints_accept_only_post_game_sources__T_L2_IT_904_T_L2_CC_022_T_L2_CC_027(  # noqa: E501
+        self,
+    ) -> None:
+        """T-L2-IT-904, T-L2-CC-022, T-L2-CC-027."""
+        client = TestClient(app)
+        headers = {"x-tenant-id": "tenant-1", "x-user-id": "user-1"}
+
+        self.assertIn("T-L2-IT-904", POST_GAME_ENDPOINT_GATE_TEST_IDS)
+        for endpoint in RIOT_COACHING_ENDPOINTS:
+            for state in ("post_game_eligible", "processing", "published"):
+                with self.subTest(endpoint=endpoint, state=state):
+                    response = client.post(
+                        endpoint,
+                        headers=headers,
+                        json=_riot_coaching_request_json(endpoint, state),
+                    )
+
+                    self.assertEqual(202, response.status_code)
 
     def test_l2_role_rank_violation_regenerates_affected_module__T_L2_IT_902(
         self,

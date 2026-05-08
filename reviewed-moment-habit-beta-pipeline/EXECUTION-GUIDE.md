@@ -1,5 +1,16 @@
 # Reviewed Moment + Habit Beta - Pipeline Execution Guide
 
+## Freshness Guard - 2026-05-08
+
+This pipeline is a historical Reviewed Moment + Habit Beta planning pipeline. The active repo has moved to the whole-product `lol-coach-product-pipeline`, implemented monorepo code exists, and the current execution lane is Batch 12 `audit-fix` after a `CRITICAL_GAPS` completion audit.
+
+Do not use stale statements in this folder that say the repo is greenfield, has no app code, has no `.beads/`, or should start at repo initialization. For current continuation, use:
+
+- `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-fix-beads-push.md`
+- `/Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/audit-report-batch-12.md`
+- `/Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/13-execute-fix-beads.md`
+- `br list --status open --label audit-fix --json`
+
 ## Entry Point
 
 Pattern B: existing plan/spec. Start with `01-validate-spec.md`.

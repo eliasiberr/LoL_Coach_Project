@@ -8,11 +8,13 @@ The wedge is ranked ADC players, one painful match, one Coach Card, one habit. T
 
 This pipeline covers L0-L11. The first external beta cuts at the END of L4. L0-L4 must prove the Reviewed Moment + Habit Beta before monetization, broad dashboards, generic chat, native capture, full-game VOD, or full replay automation expand the surface.
 
-The repository is greenfield. There is no app code yet. `PLAN.md` is SOT #1 and remains authoritative when generated docs, stale code, or bead summaries disagree.
+The repository is no longer greenfield. It now contains Next.js web pages, shared TypeScript packages, FastAPI API modules, Python workers, replay-renderer contract code, migrations, tests, Beads, and AgentMail history. `PLAN.md` is SOT #1 and remains authoritative when generated docs, stale code, or bead summaries disagree, but every new agent must also inspect the live code and current Beads before acting.
 
 Source-of-truth hierarchy: `PLAN.md` and the TDD are primary; the strategy is ordering only; beads are self-contained execution units with embedded FR and test context.
 
-Current bead reality: `.beads/` contains 50 open `lolc` issues today: 10 epics, 15 features, and 25 tasks. The pipeline manifest still expects the full implementation inventory to land at roughly 120-180 beads as L0-L4 detail, L5-L6 skeletons, and L7-L11 placeholders expand.
+Current execution reality as of 2026-05-08: Batch 12 completion audit returned `CRITICAL_GAPS`. There are 14 open `audit-fix` beads, all labeled `batch-12` and `completion-audit`; 13 are bugs and 1 is docs. Normal phase expansion is paused until those `audit-fix` beads close and a follow-up completion audit returns `COMPLETE`.
+
+Current ready audit-fix lane: `lolc-n1uv`, `lolc-urdq`, `lolc-mayu`, `lolc-ah9m`, `lolc-5ngr`, `lolc-r8uj`, `lolc-gcj1`, `lolc-25cy`, `lolc-k718`, `lolc-5p4z`, `lolc-puf9`, `lolc-zuno`, `lolc-rhj3`, `lolc-oqvw`.
 
 ## Section 2: Read Order (MANDATORY before any work)
 
@@ -110,13 +112,15 @@ Provider behavior by layer:
 
 Use `br`, not `bd`, unless `br` is unavailable and you have confirmed both CLIs point at the same `.beads/` data. The feature prefix is `lolc`.
 
-Start by finding the earliest ready L0 work:
+Start by checking whether the audit-fix lane is still open:
 
 ```bash
-br list --status open --label layer-0 | head
-br ready --label phase-0a --json | jq '.[0]'
+br list --status open --label audit-fix --json | jq 'length'
+br ready --label audit-fix --json | jq '.[0]'
 br show <id>
 ```
+
+If the open audit-fix count is greater than zero, execute those fixes before returning to normal phase work. Use `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-fix-beads-push.md` for the continuation prompt.
 
 Normal work loop:
 
@@ -132,7 +136,7 @@ git commit -m "<bead-id>: <summary>"
 git push
 ```
 
-Current Phase 0a entry bead: `lolc-feat-P0a-monorepo-scaffold`. Other currently ready items include L0 cross-cutting audit-fix tasks, cross-layer coverage gates, L2 validator setup, L4 schema and memory tests, L3B render-host procurement, and epics. Do not skip ahead just because a later task is ready; follow the strategy and close the earliest phase gates first.
+Historical Phase 0a entry bead was `lolc-feat-P0a-monorepo-scaffold`; that is no longer the current starting point. Current normal-phase status before the Batch 12 audit was `phase-2b-meta-validator-chain`, but the audit-fix lane has priority while open. Do not skip to later phase work just because a later task is ready; close critical audit-fix beads first, then re-run completion audit, then resume the earliest unclosed strategy phase.
 
 Use `bv --robot-triage`, `bv --robot-next`, and `bv --robot-plan` for graph-aware triage. Never run bare `bv`; it opens a blocking TUI.
 
@@ -225,7 +229,9 @@ Critical tests to keep visible: `T-CC-CC-900` not-yet-post-game compliance, `T-C
 
 ## Section 8: Phase-By-Phase Pointer
 
-Currently active phase: Phase 0a - Monorepo scaffold. Next ready beads: `br ready --label phase-0a --json`. Phase gate: see `/Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-strategy.md` Phase 0a section.
+Currently active lane: Batch 12 `audit-fix` execution after `CRITICAL_GAPS`. Next ready fixes: `br ready --label audit-fix --json`. Gate: all `audit-fix` beads closed, `br sync --flush-only` run, and step 12 completion audit re-run with `VERDICT: COMPLETE`.
+
+Last normal phase before audit pause: `phase-2b-meta-validator-chain` for Timeline Coach Card synthesis validator-chain follow-up. Resume normal phase work only after the audit-fix gate is clean.
 
 P0a/L0: Scaffold repo root, pnpm workspace, uv service shells, local service contracts, web/API smoke tests. Gates: `T-L0-CT-900`, `T-L0-CT-901`, `T-L0-IT-901`, `T-L0-IT-903`, `T-L0-E2E-001`, `T-L0-E2E-900`.
 
@@ -294,7 +300,7 @@ DO NOT use script-based regex transformations on source files. Make code changes
 
 DO NOT create file variants such as `mainV2.ts`, `main_improved.py`, or `main_enhanced.rs`. Revise existing code in place unless a genuinely new module is required by the layer.
 
-DO NOT introduce backwards-compatibility shims. This is greenfield with no users; fix the code directly.
+DO NOT introduce backwards-compatibility shims. This is early development with no users; fix the code directly.
 
 DO NOT scaffold native/local capture before L8 entry criteria pass.
 

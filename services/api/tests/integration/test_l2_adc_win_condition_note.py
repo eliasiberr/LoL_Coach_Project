@@ -101,6 +101,8 @@ def test_adc_win_condition_endpoint_requires_tenant_scope__T_L2_IT_023() -> None
             "timeline_payload": timeline_payload(),
             "platform_route": "na1",
             "subject_puuid": "subject-puuid",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
         },
     )
@@ -120,6 +122,8 @@ def test_adc_win_condition_endpoint_returns_scoped_note__T_L2_IT_023() -> None:
             "subject_puuid": "subject-puuid",
             "verification_level": "manual_preview",
             "manual_lookup_session_id": "manual-1",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
         },
     )

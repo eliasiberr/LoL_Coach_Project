@@ -1,6 +1,7 @@
 # Compatibility Handoff: Coaching Quality, Evidence Calibration, And Learning Design
 
 **Date:** 2026-05-03
+**Freshness audit:** 2026-05-08
 **Status:** Compatibility alias for the current coaching AI quality handoff.
 **Preferred current handoff:** `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/handoffs/handoff-coaching-ai-quality.md`
 **Canonical output path:** `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/coaching_engine_quality_review_report.md`
@@ -10,6 +11,8 @@
 This file exists because older Planmaxer iterations used the `handoff-coaching-quality.md` name. Do not use any copied `PLAN.md` text from older versions of this file as source context. The authoritative plan is the live file at `/Users/elias/Desktop/LoL_Coach_Project/PLAN.md`.
 
 If you were handed this file, run the same review as `handoff-coaching-ai-quality.md`, with extra attention to League coaching quality, evidence calibration, habit design, positive feedback, and learning loop integrity.
+
+Current-state warning: the repo now contains implemented web/API/worker/replay-renderer code and a Batch 12 `CRITICAL_GAPS` audit-fix lane. Do not treat this as a docs-only greenfield review. Read the preferred current handoff and `lol-coach-product-pipeline/audit-report-batch-12.md` before writing or updating any review.
 
 ## Fresh-Agent Read Order
 

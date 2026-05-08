@@ -1,6 +1,7 @@
 # Handoff: Server-Side Replay Rendering, VOD Pipeline, And Operations Review
 
 **Date:** 2026-05-03
+**Freshness audit:** 2026-05-08
 **Target Reviewer:** Distributed systems, replay rendering, media pipeline, and operations expert
 **Scope:** Fresh-eyes second-pass review of selected-window VOD, `.rofl` replay rendering, render-worker portability, and failure/credit semantics in `PLAN.md`.
 **Canonical output path:** `planmaxer/active/reviews/replay_rendering_ops_review_report.md`
@@ -19,7 +20,11 @@ Treat `PLAN.md` as authoritative if any handoff, review, TDD, strategy, bead, or
 
 ## Current Project Context
 
-The repo is greenfield: no app code exists yet. The plan has already been upgraded for FR IDs, Appendix A coverage, migration-boundary rows, validator/state-machine anchors, and cross-cutting constraints. The downstream TDD currently includes replay render canary tests, state-machine transition tests, migration boundary tests, and the replay-world-vs-player-POV guard.
+The repo is no longer greenfield. Current code exists in `apps/web`, `packages/coaching-schema`, `services/api`, `services/workers`, and `services/replay-renderer`, including mock replay-renderer contracts, VOD/replay API surfaces, replay upload UI, and many unit/e2e tests. Treat `PLAN.md` as the product/spec authority, but inspect the live implementation before finalizing recommendations.
+
+As of 2026-05-08, a completion audit reported `CRITICAL_GAPS`. Replay/VOD-specific gaps include mock-only replay proof for the first external beta, missing monitored real-canary metrics, and beta success metrics that do not yet aggregate `.rofl` upload attempt rate and selected-window render success rate. These are not abstract future risks; they are current audit-fix work.
+
+The plan has already been upgraded for FR IDs, Appendix A coverage, migration-boundary rows, validator/state-machine anchors, and cross-cutting constraints. The downstream TDD currently includes replay render canary tests, state-machine transition tests, migration boundary tests, and the replay-world-vs-player-POV guard.
 
 The first VOD implementation is selected-window only. It must not promise full-game replay rendering, old-patch coverage, a production SLA, or desktop/native installation. The API/object-storage/job contract must survive moving render execution from Railway to a specialized host.
 
@@ -42,8 +47,9 @@ This is a fresh-eyes second pass. `PLAN.md` already splits Layer 3A selected-win
 1. Read the required source docs in the order above before reviewing.
 2. Treat `PLAN.md` as authoritative over this handoff if wording conflicts.
 3. Separate the stable web/API/object-storage/VOD contract from specialized render execution. The contract should survive Railway, cloud workstation, bare-metal render host, or another approved host.
-4. For every proposed change, provide operational rationale and git-diff style edits grouped by `PLAN.md` section.
-5. If you are running as a native coding agent, write your complete response to `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/replay_rendering_ops_review_report.md` and do not modify `PLAN.md` directly.
+4. Cross-check live code where relevant, especially render status contracts, private storage contracts, mock worker behavior, render-host metrics, replay upload UI, and VOD/replay tests.
+5. For every proposed change, provide operational rationale and git-diff style edits grouped by `PLAN.md` section.
+6. If you are running as a native coding agent, write your complete response to `/Users/elias/Desktop/LoL_Coach_Project/planmaxer/active/reviews/replay_rendering_ops_review_report.md` and do not modify `PLAN.md` directly. If that review already exists, preserve useful prior findings and add a dated addendum or replacement rationale rather than silently discarding earlier work.
 
 ## User's Strong Beliefs To Engage With
 
@@ -79,6 +85,15 @@ Key `PLAN.md` sections:
 - 14.4, 14.4.1, 14.4.2, 14.7: video worker, render worker, AI analysis, operations.
 - ADR-004, ADR-005, ADR-005.5, ADR-013.
 - Section 16 Layers 3A, 3B, 3.5, 9, and 11.
+
+Implementation files to sample before final recommendations:
+
+- `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/replay_contract.py`, `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/render_status.py`, and `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/storage_contract.py` - current API-side VOD/replay contract.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/api/src/app/review_window_selection.py` - selected-window and full-game boundary behavior.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/replay-renderer/src/replay_renderer/render_host.py` and `/Users/elias/Desktop/LoL_Coach_Project/services/replay-renderer/src/replay_renderer/mock_worker.py` - render-host canary and mock contract.
+- `/Users/elias/Desktop/LoL_Coach_Project/services/workers/src/workers/vod_segments.py` and `/Users/elias/Desktop/LoL_Coach_Project/services/workers/src/workers/video_probe.py` - worker-side segment/probe behavior.
+- `/Users/elias/Desktop/LoL_Coach_Project/apps/web/app/replay-upload/page.tsx` - current user-facing replay upload surface.
+- `/Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/audit-report-batch-12.md` - current replay/beta audit gaps.
 
 ## Tensions To Resolve
 

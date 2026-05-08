@@ -136,7 +136,7 @@ class TestL1MatchListImport(unittest.TestCase):
         transport = RecordingMatchListTransport(
             RiotJsonResponse(
                 status_code=429,
-                headers={"retry-after": "7", "x-rate-limit-type": "application"},
+                headers={"Retry-After": "7", "X-Rate-Limit-Type": "application"},
                 payload={"status": {"message": "Rate Limit Exceeded"}},
             )
         )
@@ -159,6 +159,20 @@ class TestL1MatchListImport(unittest.TestCase):
         self.assertEqual((), result.imported_match_ids)
         self.assertFalse(result.durable_snapshots_written)
         self.assertFalse(result.report_generation_started)
+        self.assertTrue(result.no_duplicate_write_guarantee)
+        self.assertIsNotNone(result.rate_limit_retry_plan)
+        retry_plan = result.rate_limit_retry_plan
+        if retry_plan is None:
+            self.fail("T-L0-CC-025 route-aware retry plan was not attached")
+        self.assertEqual("match_list", retry_plan.endpoint_family)
+        self.assertEqual("na1", retry_plan.platform_route)
+        self.assertEqual("americas", retry_plan.regional_route)
+        self.assertEqual("match-v5:match-ids-by-puuid", retry_plan.request_url_family)
+        self.assertEqual(result.idempotency_key, retry_plan.idempotency_key)
+        self.assertTrue(retry_plan.no_duplicate_write_guarantee)
+        self.assertFalse(retry_plan.durable_snapshots_written)
+        self.assertFalse(retry_plan.derived_metrics_written)
+        self.assertFalse(retry_plan.review_windows_written)
 
     def test_match_list_import_blocks_missing_key_before_http__T_L1_PERF_001(self) -> None:
         transport = RecordingMatchListTransport(

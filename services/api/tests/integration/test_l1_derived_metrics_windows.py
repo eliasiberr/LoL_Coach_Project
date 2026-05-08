@@ -93,6 +93,8 @@ def test_derived_review_windows_endpoint_requires_tenant_scope__T_L1_IT_010() ->
             "timeline_payload": timeline_payload(),
             "platform_route": "na1",
             "subject_puuid": "subject-puuid",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
         },
     )
 
@@ -109,6 +111,8 @@ def test_derived_review_windows_endpoint_returns_l1_rows__T_L1_UX_019() -> None:
             "timeline_payload": timeline_payload(),
             "platform_route": "na1",
             "subject_puuid": "subject-puuid",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
         },
     )
@@ -156,6 +160,8 @@ def test_derived_review_windows_endpoint_maps_invalid_payload__T_L1_UT_075() -> 
             "timeline_payload": {"metadata": {"matchId": "NA1_1"}, "info": {"frames": "bad"}},
             "platform_route": "na1",
             "subject_puuid": "subject-puuid",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
         },
     )
 
@@ -177,6 +183,8 @@ def test_eligible_match_picker_returns_compact_l1_picks__T_L1_UT_076() -> None:
                     "timeline_payload": timeline_payload(),
                     "platform_route": "na1",
                     "subject_puuid": "subject-puuid",
+                    "source_session_id": "source-session-1",
+                    "source_session_state": "post_game_eligible",
                     "source_object_id": "timeline-source-1",
                 }
             ],
@@ -255,6 +263,8 @@ def test_l1_vertical_import_smoke__T_L1_E2E_001_T_L1_UX_016() -> None:
             "subject_puuid": "subject-puuid",
             "verification_level": "manual_preview",
             "manual_lookup_session_id": "manual-vertical-1",
+            "source_session_id": "source-session-vertical",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-vertical",
         },
     )
@@ -287,6 +297,8 @@ def test_l1_vertical_import_smoke__T_L1_E2E_001_T_L1_UX_016() -> None:
                     "subject_puuid": "subject-puuid",
                     "verification_level": "manual_preview",
                     "manual_lookup_session_id": "manual-vertical-1",
+                    "source_session_id": "source-session-vertical",
+                    "source_session_state": "post_game_eligible",
                     "source_object_id": "timeline-source-vertical",
                 }
             ],
@@ -329,6 +341,8 @@ def test_eligible_match_picker_rejects_non_adc_subject__T_L1_UT_077() -> None:
                     "timeline_payload": timeline_payload(),
                     "platform_route": "na1",
                     "subject_puuid": "subject-puuid",
+                    "source_session_id": "source-session-1",
+                    "source_session_state": "post_game_eligible",
                     "source_object_id": "timeline-source-1",
                 }
             ],
@@ -360,6 +374,8 @@ def test_eligible_match_picker_requires_tenant_scope__T_L1_CC_012() -> None:
                     "timeline_payload": timeline_payload(),
                     "platform_route": "na1",
                     "subject_puuid": "subject-puuid",
+                    "source_session_id": "source-session-1",
+                    "source_session_state": "post_game_eligible",
                     "source_object_id": "timeline-source-1",
                 }
             ],

@@ -120,6 +120,8 @@ def test_cs_min_phase_tracker_endpoint_requires_tenant_scope__T_L2_UT_340() -> N
             "timeline_payload": timeline_payload(),
             "platform_route": "na1",
             "subject_puuid": "subject-puuid",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
         },
     )
@@ -139,6 +141,8 @@ def test_cs_min_phase_tracker_endpoint_returns_phase_segments__T_L2_UT_340() -> 
             "subject_puuid": "subject-puuid",
             "verification_level": "manual_preview",
             "manual_lookup_session_id": "manual-1",
+            "source_session_id": "source-session-1",
+            "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
         },
     )

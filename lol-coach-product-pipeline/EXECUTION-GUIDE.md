@@ -4,6 +4,19 @@
 > Pipeline pattern: B (whole-plan scope, all 11 build layers)
 > Source doc size: 6210 lines, 326 KB
 
+## Freshness Guard - 2026-05-08
+
+This execution guide is a historical pipeline map, not the current continuation prompt. The repo now contains implemented web/API/worker/replay-renderer code, Beads, tests, and a Batch 12 completion audit with `CRITICAL_GAPS`.
+
+For current execution, read these first:
+
+1. `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-fix-beads-push.md`
+2. `/Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/audit-report-batch-12.md`
+3. `/Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/13-execute-fix-beads.md`
+4. `br list --status open --label audit-fix --json`
+
+Do not use old greenfield or Phase 0a language from this pipeline as current state. Normal phase work resumes only after all `audit-fix` beads close and a follow-up completion audit returns `VERDICT: COMPLETE`.
+
 ## Pipeline Entry Point: Batch 1* (Validate Spec)
 
 PLAN.md is already a fully-formed master plan with sections, ADRs, and 12 build layers. The pipeline starts with a **lightweight spec validation pass** (Pattern B) that adds Functional Requirement IDs and a coverage index — it does NOT rewrite content.
