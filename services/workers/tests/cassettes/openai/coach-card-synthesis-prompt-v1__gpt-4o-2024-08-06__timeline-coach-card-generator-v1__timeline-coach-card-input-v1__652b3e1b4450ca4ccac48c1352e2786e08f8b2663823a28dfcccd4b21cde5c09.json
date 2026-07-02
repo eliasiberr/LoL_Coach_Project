@@ -1,0 +1,101 @@
+{
+  "cassette_schema_version": "openai-cassette-v1",
+  "cost_metadata": {
+    "estimated_cost_usd": "0.0064",
+    "input_tokens": 840,
+    "output_tokens": 220,
+    "total_tokens": 1060
+  },
+  "generator_version": "timeline-coach-card-generator-v1",
+  "input_digest": "652b3e1b4450ca4ccac48c1352e2786e08f8b2663823a28dfcccd4b21cde5c09",
+  "input_schema_version": "timeline-coach-card-input-v1",
+  "latency_ms": 840,
+  "model_version": "gpt-4o-2024-08-06",
+  "output_schema_version": "coach-card-synthesis-v1",
+  "prompt_version": "coach-card-synthesis-prompt-v1",
+  "quality_gate_result_ids": [
+    "T-L3A-CT-900",
+    "T-L2-PERF-900"
+  ],
+  "raw_attempt_artifact_ref": "storage://model-attempts/redacted/timeline-coach-card.json",
+  "request": {
+    "input": [
+      {
+        "content": "Synthesize one post-game Coach Card from reviewed evidence only.",
+        "role": "system"
+      },
+      {
+        "content": "{\"candidate_claims\": [{\"claim_id\": \"claim_timeline_001\", \"claim_role\": \"primary_improvement\", \"coaching_depth\": \"moderate_role_pattern_specificity\", \"evidence_refs\": [\"evidence_timeline_001\"], \"habit_pattern_key\": \"support_setup_vision_before_objective\", \"inferred\": [\"The timing likely reduced available vision setup before the objective.\"], \"known\": [\"The selected support stayed on the map through the dragon setup window.\"], \"rank_band\": \"gold_platinum_emerald\", \"rank_context_source\": \"verified_riot_ranked_tier\", \"requires_player_pov_for_camera_claims\": true, \"requires_vod_for_higher_confidence\": true, \"role\": \"support\", \"role_taxonomy_key\": \"support_vision_denial_objective_ward_timing\", \"support_label\": \"timeline_supported\", \"unknown\": [\"Timeline data cannot prove exact spacing, camera attention, or cursor focus.\"]}, {\"claim_id\": \"claim_positive_001\", \"claim_role\": \"positive_behavior\", \"coaching_depth\": \"moderate_role_pattern_specificity\", \"evidence_refs\": [\"evidence_timeline_002\"], \"habit_pattern_key\": \"support_setup_vision_before_objective\", \"inferred\": [\"Grouping preserved a reviewable positive habit candidate.\"], \"known\": [\"The support grouped with teammates after the first reset window.\"], \"rank_band\": \"gold_platinum_emerald\", \"rank_context_source\": \"verified_riot_ranked_tier\", \"role\": \"support\", \"role_taxonomy_key\": \"support_vision_denial_objective_ward_timing\", \"support_label\": \"timeline_supported\", \"unknown\": [\"Timeline data cannot prove exact ward placement intent.\"]}], \"deterministic_gate_authority\": [\"role_rank_fit\", \"source_compatibility\", \"hidden_information\", \"post_game_source_eligibility\"], \"evidence_refs\": [{\"evidence_ref_id\": \"evidence_timeline_001\", \"evidence_scope\": \"riot_timeline\", \"inferred\": [\"Vision setup cost is inferred from timing and role responsibility.\"], \"known\": [\"Objective timing and death timing are known from Riot timeline.\"], \"source_label\": \"timeline_supported\", \"unknown\": [\"Replay-world or player-POV VOD is missing.\"]}, {\"compatible_claims\": [\"visible game-world action\", \"fight flow\"], \"evidence_ref_id\": \"evidence_replay_world_001\", \"evidence_scope\": \"replay_world_vod\", \"incompatible_claims\": [\"camera awareness\", \"cursor attention\"], \"player_pov_available\": false, \"source_label\": \"vod_confirmed\"}], \"forbidden_model_requests\": [\"Do not infer player-POV camera or cursor claims from replay_world_vod.\", \"Do not make live-match calls or active-session recommendations.\", \"Do not override deterministic role_rank_fit or source compatibility gates.\"], \"match_id\": \"NA1_424242\", \"rank_depth_profiles\": {\"diamond_master\": \"high_precision_tempo_information_execution\", \"gold_platinum_emerald\": \"moderate_role_pattern_specificity\", \"grandmaster_challenger\": \"intricate_evidence_backed_decision_tree\", \"iron_bronze_silver\": \"single_fundamental_plain_language\", \"unknown\": \"moderate_role_pattern_specificity_with_visible_limit\", \"user_declared_unverified\": \"calibrates_language_only_no_durable_account_unlocks\"}, \"review_window\": {\"game_time\": \"13:40-14:05\", \"habit_pattern_key\": \"support_setup_vision_before_objective\", \"id\": \"review-window-dragon-setup\", \"role_taxonomy_key\": \"support_vision_denial_objective_ward_timing\", \"selected_window_only\": true}, \"source_boundaries\": {\"player_pov_required_for\": [\"camera/map awareness\", \"screen attention\", \"cursor-visible mechanics\", \"original UI state\"], \"replay_world_vod_cannot_support\": [\"camera position\", \"cursor attention\", \"screen awareness\", \"original UI state\", \"player intent\"], \"replay_world_vod_supports\": [\"visible game-world actions\", \"timing\", \"positions\", \"fight flow\"], \"review_scope\": \"post_game_selected_window_only\"}, \"subject_context\": {\"coaching_depth\": \"moderate_role_pattern_specificity\", \"habit_pattern_key\": \"support_setup_vision_before_objective\", \"rank_band\": \"gold_platinum_emerald\", \"rank_context_source\": \"verified_riot_ranked_tier\", \"rank_tier\": \"gold\", \"role\": \"support\", \"role_taxonomy_key\": \"support_vision_denial_objective_ward_timing\"}, \"supported_roles\": [\"top\", \"jungle\", \"mid\", \"adc\", \"support\"], \"tenant_id\": \"tenant_test\", \"user_id\": \"user_test\"}",
+        "role": "user"
+      }
+    ],
+    "metadata": {
+      "cassette_schema_version": "openai-cassette-v1",
+      "generator_version": "timeline-coach-card-generator-v1",
+      "input_digest": "652b3e1b4450ca4ccac48c1352e2786e08f8b2663823a28dfcccd4b21cde5c09",
+      "input_schema_version": "timeline-coach-card-input-v1",
+      "prompt_version": "coach-card-synthesis-prompt-v1",
+      "provider": "openai",
+      "purpose": "synthesis",
+      "quality_gate_result_ids": [
+        "T-L3A-CT-900",
+        "T-L2-PERF-900"
+      ],
+      "responses_api_contract_version": "responses-api-text-format-v1"
+    },
+    "model": "gpt-4o-2024-08-06",
+    "text": {
+      "format": {
+        "name": "coach_card_synthesis",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "coach_verdict": {
+              "type": "string"
+            },
+            "evidence_refs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "next_game_habit": {
+              "type": "string"
+            },
+            "positive_behavior": {
+              "type": "string"
+            },
+            "primary_improvement": {
+              "type": "string"
+            },
+            "reviewed_moment": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reviewed_moment",
+            "coach_verdict",
+            "primary_improvement",
+            "positive_behavior",
+            "next_game_habit",
+            "evidence_refs"
+          ],
+          "type": "object"
+        },
+        "strict": true,
+        "type": "json_schema"
+      }
+    }
+  },
+  "responses_api_contract_version": "responses-api-text-format-v1",
+  "structured_output": {
+    "coach_verdict": "The death before dragon gave away tempo.",
+    "evidence_refs": [
+      "evidence_timeline_001"
+    ],
+    "next_game_habit": "Recall or ping out by 45 seconds before dragon.",
+    "positive_behavior": "You grouped quickly after respawn.",
+    "primary_improvement": "Reset before the objective setup instead of staying.",
+    "reviewed_moment": "13:40 dragon setup"
+  }
+}
