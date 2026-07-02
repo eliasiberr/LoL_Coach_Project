@@ -429,9 +429,10 @@ class TestOpenAIContract(unittest.TestCase):
         self.assertIs(request["text"]["format"]["strict"], True)
         self.assertEqual(request["text"]["format"]["name"], "coach_card_synthesis")
         self.assertEqual(request["metadata"]["input_digest"], envelope.input_digest)
+        # OpenAI Responses metadata values must be strings, so gate ids are joined.
         self.assertEqual(
             request["metadata"]["quality_gate_result_ids"],
-            ["T-L3A-CT-900", "T-L2-PERF-900"],
+            "T-L3A-CT-900,T-L2-PERF-900",
         )
 
         self.assertEqual(result.response_id, "resp_worker_001")

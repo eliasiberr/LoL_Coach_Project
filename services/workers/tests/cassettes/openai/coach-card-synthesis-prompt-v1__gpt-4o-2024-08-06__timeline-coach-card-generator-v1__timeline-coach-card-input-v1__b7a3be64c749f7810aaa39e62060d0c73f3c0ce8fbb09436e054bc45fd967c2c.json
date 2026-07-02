@@ -37,10 +37,7 @@
       "prompt_version": "coach-card-synthesis-prompt-v1",
       "provider": "openai",
       "purpose": "synthesis",
-      "quality_gate_result_ids": [
-        "T-L3A-CT-900",
-        "T-L2-PERF-900"
-      ],
+      "quality_gate_result_ids": "T-L3A-CT-900,T-L2-PERF-900",
       "responses_api_contract_version": "responses-api-text-format-v1"
     },
     "model": "gpt-4o-2024-08-06",

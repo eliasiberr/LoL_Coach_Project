@@ -302,7 +302,9 @@ class OpenAIResponsesEnvelope(BaseModel):
                 "input_digest": self.input_digest,
                 "responses_api_contract_version": self.responses_api_contract_version,
                 "cassette_schema_version": self.cassette_schema_version,
-                "quality_gate_result_ids": list(self.quality_gate_result_ids),
+                # OpenAI Responses metadata values must be strings; join the gate
+                # ids rather than sending an array (which the API rejects with 400).
+                "quality_gate_result_ids": ",".join(self.quality_gate_result_ids),
             },
         }
 
