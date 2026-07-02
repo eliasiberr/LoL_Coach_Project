@@ -285,7 +285,9 @@ class TestL2LayerVerticalGate(unittest.TestCase):
         primary, positive = _valid_claims()
         invalid_primary = replace(
             primary,
-            claim_text="As the top laner in this Bronze player review, you should split.",
+            role="top",
+            role_taxonomy_key=primary.role_taxonomy_key,
+            habit_pattern_key=primary.habit_pattern_key,
         )
 
         result = synthesize_timeline_coach_card_report(
@@ -302,6 +304,41 @@ class TestL2LayerVerticalGate(unittest.TestCase):
         self.assertTrue(
             any(
                 check.error_code == "candidate_claim_role_rank_mismatch"
+                for check in result.quality_checks
+            )
+        )
+        self.assertEqual(2, len(result.quality_attempts))
+
+    def test_l2_rank_depth_violation_regenerates_affected_module__T_L2_IT_902(
+        self,
+    ) -> None:
+        primary, positive = _valid_claims()
+        invalid_primary = replace(
+            primary,
+            rank_band="iron_bronze_silver",
+            coaching_depth="intricate_evidence_backed_decision_tree",
+            coaching_depth_profile={
+                **primary.coaching_depth_profile,
+                "rank_band": "iron_bronze_silver",
+                "profile_key": "single_fundamental_plain_language",
+            },
+        )
+
+        result = synthesize_timeline_coach_card_report(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(),
+            candidate_claims=(invalid_primary, positive),
+        )
+
+        self.assertEqual("coach_card_blocked", result.status)
+        self.assertFalse(result.coach_card_published)
+        self.assertIsNone(result.player_match_report)
+        self.assertIn("regenerate_affected_module_with_role_rank_context", result.retry_actions)
+        self.assertTrue(
+            any(
+                check.error_code == "candidate_claim_role_rank_mismatch"
+                and "coaching depth" in check.reason.lower()
                 for check in result.quality_checks
             )
         )

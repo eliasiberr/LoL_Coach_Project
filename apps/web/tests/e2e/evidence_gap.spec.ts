@@ -76,7 +76,7 @@ test("T-L3.5-UX-005 T-L3.5-UX-009 evidence gap locked previews stay below the us
   const packaging = page.locator('[data-ui="layer35-packaging"]');
   const previews = packaging.locator('[data-ui="locked-preview"]');
 
-  await expect(coachCard).toContainText("Bot lane tempo break");
+  await expect(coachCard).toContainText("Support objective setup break");
   await expect(currentHabit).toContainText("For the next 3 ranked games");
   await expect(packaging).toHaveAttribute(
     "data-placement-state",

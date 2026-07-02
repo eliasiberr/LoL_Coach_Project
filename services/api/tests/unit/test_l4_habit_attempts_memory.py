@@ -6,13 +6,13 @@ from typing import cast
 import pytest
 
 from app.memory_policy import (
-    ADC_BETA_PATTERN_KEYS,
     FINDING_FEEDBACK_VALUES,
     HABIT_ATTEMPT_STATUSES,
     L4_COMPLIANCE_GATE_IDS,
     L4_VERTICAL_QA_GATE_IDS,
     MEMORY_CONTEXT_SURFACES,
     OCCURRENCE_BASE_WEIGHTS,
+    ROLE_RANK_HABIT_PATTERN_KEYS,
     FindingFeedbackValue,
     MemoryEligibleFindingOccurrence,
     MistakeMemoryEvidenceRecord,
@@ -20,23 +20,23 @@ from app.memory_policy import (
     PromotionCandidate,
     PromotionState,
     SupportLabel,
-    adc_beta_pattern_definition,
     apply_finding_feedback_to_memory_occurrences,
     apply_mistake_memory_control,
     build_cited_pattern_memory_context,
     create_next_three_habit_attempts,
     create_practice_habit_assignment,
     export_mistake_memory_evidence,
-    initial_adc_beta_patterns,
+    initial_role_rank_habit_patterns,
     inspect_mistake_memory_evidence,
     l4_habit_attempt_qa_gate,
-    normalize_adc_beta_pattern_key,
+    normalize_role_rank_habit_pattern_key,
     occurrence_weight,
     promotion_candidate_from_memory_eligible_findings,
     propagate_source_deletion_to_mistake_memory,
     qualifies_for_promotion,
     record_habit_attempt,
     record_user_finding_feedback,
+    role_rank_habit_pattern_definition,
     select_current_focus_habit,
     summarize_attempt_window,
     validate_l4_report_memory_habit_quality,
@@ -56,6 +56,7 @@ from app.riot import (
     evaluate_manual_preview_durable_feature_gate,
     evaluate_saved_profile_account_link_gate,
 )
+from app.role_expansion import RankBandKey, RankContextSource, RoleKey
 
 pytestmark = pytest.mark.layer_4
 
@@ -73,8 +74,14 @@ def _habit():
         cue="Dragon is spawning and bot wave is already secured.",
         action="Recall with support before walking back to the objective.",
         success_metric="Enter the next dragon fight on the same reset timer as support.",
-        evidence_requirement="Judge from the next three ranked ADC matches.",
+        evidence_requirement=(
+            "Judge from the next three ranked ADC matches with verified rank context."
+        ),
         source_support_label="timeline_supported",
+        role="adc",
+        rank_band="gold_platinum_emerald",
+        rank_context_source="verified_riot_ranked_tier",
+        habit_pattern_key="adc_reset_before_objective",
     )
 
 
@@ -134,6 +141,10 @@ def _history_occurrence(
     ranked_game_index: int | None = None,
     same_role_or_champion_family: bool = True,
     evidence_backed_repeatable_cue: bool = False,
+    role: str = "adc",
+    rank_band: str = "gold_platinum_emerald",
+    rank_context_source: str = "verified_riot_ranked_tier",
+    habit_pattern_key: str = "adc_reset_before_objective",
 ) -> MemoryEligibleFindingOccurrence:
     return MemoryEligibleFindingOccurrence(
         finding_id=f"{history_name}-finding-{occurrence_number}",
@@ -146,6 +157,10 @@ def _history_occurrence(
         ranked_game_index=ranked_game_index or occurrence_number,
         same_role_or_champion_family=same_role_or_champion_family,
         evidence_backed_repeatable_cue=evidence_backed_repeatable_cue,
+        role=cast(RoleKey, role),
+        rank_band=cast(RankBandKey, rank_band),
+        rank_context_source=cast(RankContextSource, rank_context_source),
+        habit_pattern_key=habit_pattern_key,
     )
 
 
@@ -168,6 +183,10 @@ def _memory_record(
     source_report_id: str = "report-reset-1",
     lifecycle_state: str = "active_pattern",
     support_label: str = "timeline_supported",
+    role: str = "adc",
+    rank_band: str = "gold_platinum_emerald",
+    rank_context_source: str = "verified_riot_ranked_tier",
+    pattern_key: str = "adc_reset_before_objective",
     retrieval_enabled: bool = True,
     memory_eligible: bool = True,
     model_context_enabled: bool = True,
@@ -178,13 +197,16 @@ def _memory_record(
         tenant_id=tenant_id,
         user_id=user_id,
         pattern_id=pattern_id,
-        pattern_key="adc_bad_reset_before_fight",
+        pattern_key=pattern_key,
         lifecycle_state=cast(PatternLifecycleState, lifecycle_state),
         finding_id=finding_id,
         claim_id=claim_id,
         evidence_item_id=evidence_item_id,
         riot_match_id=riot_match_id,
         support_label=cast(SupportLabel, support_label),
+        role=cast(RoleKey, role),
+        rank_band=cast(RankBandKey, rank_band),
+        rank_context_source=cast(RankContextSource, rank_context_source),
         retrieval_enabled=retrieval_enabled,
         memory_eligible=memory_eligible,
         model_context_enabled=model_context_enabled,
@@ -193,24 +215,44 @@ def _memory_record(
     )
 
 
-def test_initial_ranked_adc_mistake_categories_cover_beta_patterns__T_L4_UT_127():
-    patterns = initial_adc_beta_patterns()
+def test_initial_role_rank_habit_categories_cover_all_roles__T_L4_UT_127():
+    patterns = initial_role_rank_habit_patterns()
 
-    assert tuple(pattern.pattern_key for pattern in patterns) == ADC_BETA_PATTERN_KEYS
-    assert sum(pattern.polarity == "mistake" for pattern in patterns) == 4
-    assert sum(pattern.polarity == "positive_strength" for pattern in patterns) == 1
-    assert {pattern.category for pattern in patterns} == {
-        "midgame_income",
-        "objective_setup",
-        "reset_timing",
-        "teamfight_entry",
+    if tuple(pattern.pattern_key for pattern in patterns) != ROLE_RANK_HABIT_PATTERN_KEYS:
+        raise AssertionError("role/rank habit patterns must expose canonical keys in order")
+    if {pattern.role for pattern in patterns} != {"top", "jungle", "mid", "adc", "support"}:
+        raise AssertionError("role/rank habit patterns must cover all five roles")
+    expected_categories = {
+        "top_habit",
+        "jungle_habit",
+        "mid_habit",
+        "adc_habit",
+        "support_habit",
     }
-    assert all(pattern.support_floor == "timeline_supported" for pattern in patterns)
+    if {pattern.category for pattern in patterns} != expected_categories:
+        raise AssertionError("role/rank habit categories must remain role-specific")
+    if not all(
+        pattern.rank_bands
+        == (
+            "iron_bronze_silver",
+            "gold_platinum_emerald",
+            "diamond_master",
+            "grandmaster_challenger",
+        )
+        for pattern in patterns
+    ):
+        raise AssertionError("role/rank habit patterns must cover all rank-depth bands")
+    if not all(pattern.support_floor == "timeline_supported" for pattern in patterns):
+        raise AssertionError("habit memory requires timeline-or-better support by default")
     forbidden_support_label = "_".join(("confirmed", "from", "vod"))
-    assert all(forbidden_support_label not in pattern.pattern_key for pattern in patterns)
-    assert adc_beta_pattern_definition("adc_bad_reset_before_fight").habit_action == (
-        "Reset with support before walking back to the objective."
-    )
+    if not all(forbidden_support_label not in pattern.pattern_key for pattern in patterns):
+        raise AssertionError("pattern keys must not imply VOD confirmation without evidence")
+    adc_reset_action = role_rank_habit_pattern_definition("adc_reset_before_objective").habit_action
+    expected_adc_reset_actions = {
+        "Recall or ping off the fight before the wave locks you in place."
+    }
+    if adc_reset_action not in expected_adc_reset_actions:
+        raise AssertionError("ADC reset pattern must keep its role-specific habit action")
 
 
 def test_l4_vertical_habit_attempt_qa_gate_names_required_gates__T_L4_E2E_001():
@@ -287,27 +329,30 @@ def test_l4_vertical_habit_attempt_qa_gate_names_required_gates__T_L4_E2E_001():
         raise AssertionError("Layer 4 QA gate must not enable future surfaces")
 
 
-def test_initial_adc_pattern_normalization_maps_only_adc_beta_patterns__T_L4_UT_130():
+def test_role_rank_pattern_normalization_maps_by_role__T_L4_UT_130():
     normalization_cases = {
-        ("death before objective", "ADC"): "adc_death_before_objective",
-        ("adc-frontline-positioning", "bottom"): "adc_unsafe_fight_entry",
-        ("cs_drop_after_lane", "bot"): "adc_farm_drop_after_lane",
-        ("late_recall_before_objective", "marksman"): "adc_bad_reset_before_fight",
-        ("good_reset_discipline", "ADC"): "adc_disciplined_fight_entry_positive",
+        ("side_lane_objective", "top"): "top_reset_or_hover_before_objective",
+        ("reset_before_objective", "jungle"): "jungle_reset_before_spawn_timer",
+        ("roam reset", "mid"): "mid_push_or_reset_before_roam",
+        ("late_recall_before_objective", "marksman"): "adc_reset_before_objective",
+        ("vision_before_objective", "support"): "support_setup_vision_before_objective",
     }
     for (raw_pattern_key, role), expected_pattern_key in normalization_cases.items():
-        normalized_pattern_key = normalize_adc_beta_pattern_key(raw_pattern_key, role=role)
+        normalized_pattern_key = normalize_role_rank_habit_pattern_key(
+            raw_pattern_key,
+            role=role,
+        )
         if normalized_pattern_key != expected_pattern_key:
             raise AssertionError(
                 f"expected {raw_pattern_key!r} for {role!r} to normalize to "
                 f"{expected_pattern_key!r}, got {normalized_pattern_key!r}"
             )
 
-    with pytest.raises(ValueError, match="only for ADC roles"):
-        normalize_adc_beta_pattern_key("death_before_objective", role="jungle")
+    with pytest.raises(ValueError, match="habit pattern key must match"):
+        normalize_role_rank_habit_pattern_key("adc_reset_before_objective", role="jungle")
 
-    with pytest.raises(ValueError, match="unknown ADC beta pattern"):
-        normalize_adc_beta_pattern_key("bad_wave_roam", role="ADC")
+    with pytest.raises(ValueError, match="unknown role/rank habit pattern"):
+        normalize_role_rank_habit_pattern_key("bad_wave_roam", role="ADC")
 
 
 def test_thin_habit_assignment_persists_three_ranked_attempt_slots__T_L4_UT_126_and_IT_009():
@@ -582,7 +627,7 @@ def test_feedback_recalculates_before_memory_use__T_L4_SEC_008():
         tenant_id="tenant-1",
         user_id="user-1",
         pattern_id="pattern-feedback",
-        pattern_key="adc_bad_reset_before_fight",
+        pattern_key="adc_reset_before_objective",
         lifecycle_state="watchlist_pattern",
         summary="Feedback-adjusted reset pattern.",
     )
@@ -1620,6 +1665,129 @@ def test_source_deletion_scope_and_recency_recalculate_candidate__T_L4_SEC_012()
         raise AssertionError("deleted/stale/cross-role evidence must prevent active promotion")
 
 
+def test_role_rank_pattern_grouping_blocks_unrelated_overpromotion__T_L4_UT_143():
+    candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            _history_occurrence("adc-reset", 1, "timeline_supported"),
+            _history_occurrence("adc-reset", 2, "timeline_supported"),
+            _history_occurrence(
+                "jungle-reset",
+                1,
+                "vod_confirmed",
+                role="jungle",
+                habit_pattern_key="jungle_reset_before_spawn_timer",
+            ),
+            _history_occurrence(
+                "jungle-reset",
+                2,
+                "local_log_supported",
+                role="jungle",
+                habit_pattern_key="jungle_reset_before_spawn_timer",
+            ),
+            _history_occurrence(
+                "adc-elite",
+                1,
+                "vod_confirmed",
+                rank_band="diamond_master",
+            ),
+        )
+    )
+
+    if candidate.role != "jungle":
+        raise AssertionError("highest compatible memory group should be jungle")
+    if candidate.rank_band != "gold_platinum_emerald":
+        raise AssertionError("memory grouping must preserve the selected rank band")
+    if candidate.habit_pattern_key != "jungle_reset_before_spawn_timer":
+        raise AssertionError("memory grouping must preserve the selected habit key")
+    if candidate.weighted_score != Decimal("1.90"):
+        raise AssertionError("cross-role or cross-rank evidence must not inflate score")
+    if candidate.eligible_occurrences != 2:
+        raise AssertionError("only compatible jungle occurrences should be counted")
+    if not qualifies_for_promotion(candidate, "watchlist_pattern"):
+        raise AssertionError("compatible jungle evidence should still reach watchlist")
+    if qualifies_for_promotion(candidate, "active_pattern"):
+        raise AssertionError("unrelated role/rank evidence must not overpromote active memory")
+
+    adc_candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            _history_occurrence("adc-reset", 1, "timeline_supported"),
+            _history_occurrence("adc-reset", 2, "timeline_supported"),
+            _history_occurrence("adc-reset", 3, "timeline_supported"),
+        ),
+        role="adc",
+        rank_band="gold_platinum_emerald",
+        rank_context_source="verified_riot_ranked_tier",
+        habit_pattern_key="adc_reset_before_objective",
+    )
+
+    if adc_candidate.weighted_score != Decimal("2.10"):
+        raise AssertionError("explicit ADC filter should count only ADC reset evidence")
+    if adc_candidate.eligible_occurrences != 3:
+        raise AssertionError("explicit ADC filter should keep three compatible occurrences")
+    if qualifies_for_promotion(adc_candidate, "active_pattern"):
+        raise AssertionError("timeline-only ADC evidence without clarity must not become active")
+
+
+def test_unverified_and_unknown_rank_context_stays_separate__T_L4_UT_144():
+    verified_candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            _history_occurrence("verified", 1, "vod_confirmed"),
+            _history_occurrence("verified", 2, "timeline_supported"),
+            _history_occurrence("verified", 3, "timeline_supported"),
+            _history_occurrence(
+                "declared",
+                1,
+                "vod_confirmed",
+                rank_context_source="user_declared_unverified",
+            ),
+            _history_occurrence(
+                "unknown",
+                1,
+                "vod_confirmed",
+                rank_context_source="unknown",
+            ),
+        )
+    )
+
+    if not verified_candidate.rank_context_verified:
+        raise AssertionError("verified candidate must expose verified rank context")
+    if verified_candidate.rank_source_limit is not None:
+        raise AssertionError("verified rank context should not carry an uncertainty limit")
+    if verified_candidate.weighted_score != Decimal("2.40"):
+        raise AssertionError("declared or unknown rank evidence must not inflate verified score")
+    if verified_candidate.eligible_occurrences != 3:
+        raise AssertionError("verified candidate should count only verified occurrences")
+    if not qualifies_for_promotion(verified_candidate, "active_pattern"):
+        raise AssertionError("verified compatible evidence should reach active memory")
+
+    declared_candidate = promotion_candidate_from_memory_eligible_findings(
+        (
+            _history_occurrence(
+                "declared",
+                1,
+                "vod_confirmed",
+                rank_context_source="user_declared_unverified",
+            ),
+            _history_occurrence(
+                "declared",
+                2,
+                "local_log_supported",
+                rank_context_source="user_declared_unverified",
+            ),
+        ),
+        rank_context_source="user_declared_unverified",
+    )
+
+    if declared_candidate.rank_context_verified:
+        raise AssertionError("user-declared rank context must not masquerade as verified")
+    if declared_candidate.rank_source_limit is None:
+        raise AssertionError("user-declared rank context must expose a memory limit")
+    if declared_candidate.weighted_score != Decimal("1.90"):
+        raise AssertionError("declared rank context should only group with declared rank context")
+    if not qualifies_for_promotion(declared_candidate, "watchlist_pattern"):
+        raise AssertionError("isolated declared-rank memory can still reach watchlist")
+
+
 def test_memory_context_is_cited_pattern_evidence_not_uncited_model_memory__T_L4_UT_138():
     contexts = build_cited_pattern_memory_context(
         (
@@ -1644,7 +1812,7 @@ def test_memory_context_is_cited_pattern_evidence_not_uncited_model_memory__T_L4
         tenant_id="tenant-1",
         user_id="user-1",
         pattern_id="pattern-reset",
-        pattern_key="adc_bad_reset_before_fight",
+        pattern_key="adc_reset_before_objective",
         lifecycle_state="active_pattern",
         summary="Repeated late reset before dragon setup.",
         source_report_id="report-reset-1",
@@ -1672,7 +1840,7 @@ def test_memory_context_is_cited_pattern_evidence_not_uncited_model_memory__T_L4
             tenant_id="tenant-1",
             user_id="user-1",
             pattern_id="pattern-reset",
-            pattern_key="adc_bad_reset_before_fight",
+            pattern_key="adc_reset_before_objective",
             lifecycle_state="active_pattern",
             summary="This cannot enter model context without citations.",
         )
@@ -1692,7 +1860,7 @@ def test_memory_context_is_cited_pattern_evidence_not_uncited_model_memory__T_L4
             tenant_id="tenant-1",
             user_id="user-1",
             pattern_id="pattern-reset",
-            pattern_key="adc_bad_reset_before_fight",
+            pattern_key="adc_reset_before_objective",
             lifecycle_state="source_removed",
             summary="Deleted source memory must not be retrieved.",
         )

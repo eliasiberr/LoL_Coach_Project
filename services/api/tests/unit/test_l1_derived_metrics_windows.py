@@ -1,12 +1,14 @@
 import unittest
+from collections.abc import Mapping
 from dataclasses import replace
+from typing import cast
 
 from app.riot import (
     DerivedMatchCandidate,
     RiotApiError,
     RiotPlatformRoute,
     derive_l1_metrics_and_review_windows,
-    filter_ranked_adc_match_candidate,
+    filter_ranked_role_match_candidate,
     normalize_match_detail_subject_rows,
     normalized_row_id,
     pick_compact_eligible_matches,
@@ -159,6 +161,8 @@ def derived_candidate(
     subject_position: str = "BOTTOM",
     subject_cs_at_10: int = 70,
     high_signal: bool = True,
+    rank_tier: str | None = None,
+    rank_context_source: str | None = None,
     tenant_id: str = "tenant-1",
     user_id: str = "user-1",
 ) -> DerivedMatchCandidate:
@@ -174,6 +178,8 @@ def derived_candidate(
         ),
         platform_route=RiotPlatformRoute.NA1,
         subject_puuid="subject-puuid",
+        rank_tier=rank_tier,
+        rank_context_source=rank_context_source,
     )
     derived_result = derive_l1_metrics_and_review_windows(
         tenant_id=tenant_id,
@@ -259,6 +265,101 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
                 metric_id,
                 evidence_payloads_by_metric_type[metric_type].get("metric_id"),
             )
+
+    def test_role_rank_depth_context_propagates_through_l1_spine__T_L1_UT_075(
+        self,
+    ) -> None:
+        normalized = normalize_match_detail_subject_rows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_detail_payload=match_detail_payload(
+                champion_id=64,
+                champion_name="LeeSin",
+                subject_position="JUNGLE",
+            ),
+            platform_route=RiotPlatformRoute.NA1,
+            subject_puuid="subject-puuid",
+            rank_tier="diamond",
+            rank_context_source="user_declared_unverified",
+        )
+
+        result = derive_l1_metrics_and_review_windows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_row=normalized.match,
+            participants=normalized.participants,
+            user_match_subject=normalized.user_match_subject,
+            timeline_payload=timeline_payload(),
+            source_object_id="timeline-source-1",
+        )
+
+        subject = normalized.user_match_subject
+        self.assertEqual("jungle", subject.role)
+        self.assertEqual("diamond_master", subject.rank_band)
+        self.assertEqual("user_declared_unverified", subject.rank_context_source)
+        self.assertEqual("diamond", subject.rank_tier)
+        self.assertEqual("high_precision_tempo_information_execution", subject.coaching_depth)
+        self.assertEqual("jungle_objective_crossmap_farm_tradeoff", subject.role_taxonomy_key)
+        self.assertEqual("jungle_reset_before_spawn_timer", subject.habit_pattern_key)
+        self.assertIn("user-declared", subject.visible_limits[0])
+
+        for metric in result.derived_metrics:
+            coaching_depth_profile = cast(
+                Mapping[str, object],
+                metric.value_json["coaching_depth_profile"],
+            )
+            self.assertEqual(subject.role, metric.role)
+            self.assertEqual(subject.rank_band, metric.rank_band)
+            self.assertEqual(subject.rank_context_source, metric.rank_context_source)
+            self.assertEqual(subject.coaching_depth, metric.coaching_depth)
+            self.assertEqual(subject.habit_pattern_key, metric.habit_pattern_key)
+            self.assertEqual(subject.role, metric.value_json["role"])
+            self.assertEqual(subject.rank_band, metric.value_json["rank_band"])
+            self.assertEqual(subject.coaching_depth, metric.value_json["coaching_depth"])
+            self.assertEqual(
+                subject.coaching_depth,
+                coaching_depth_profile["profile_key"],
+            )
+
+        for evidence in result.evidence_items:
+            role_rank_context = cast(Mapping[str, object], evidence.payload["role_rank_context"])
+            self.assertEqual(subject.role, evidence.role)
+            self.assertEqual(subject.rank_band, evidence.rank_band)
+            self.assertEqual(subject.rank_context_source, evidence.rank_context_source)
+            self.assertEqual(subject.role, role_rank_context["role"])
+            self.assertEqual(subject.rank_band, role_rank_context["rank_band"])
+
+        self.assertTrue(result.review_windows)
+        for window in result.review_windows:
+            self.assertEqual(subject.role, window.role)
+            self.assertEqual(subject.rank_band, window.rank_band)
+            self.assertEqual(subject.rank_context_source, window.rank_context_source)
+            self.assertEqual(subject.coaching_depth, window.coaching_depth)
+            self.assertEqual(subject.habit_pattern_key, window.habit_pattern_key)
+
+    def test_unknown_rank_uses_conservative_default_with_visible_limit__T_L1_UT_075(
+        self,
+    ) -> None:
+        normalized = normalize_match_detail_subject_rows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_detail_payload=match_detail_payload(
+                champion_id=412,
+                champion_name="Thresh",
+                subject_position="UTILITY",
+            ),
+            platform_route=RiotPlatformRoute.NA1,
+            subject_puuid="subject-puuid",
+        )
+
+        subject = normalized.user_match_subject
+
+        self.assertEqual("support", subject.role)
+        self.assertEqual("gold_platinum_emerald", subject.rank_band)
+        self.assertEqual("unknown", subject.rank_context_source)
+        self.assertIsNone(subject.rank_tier)
+        self.assertEqual("moderate_role_pattern_specificity", subject.coaching_depth)
+        self.assertIn("Rank context is unknown", subject.visible_limits[0])
 
     def test_citation_ids_are_stable_for_mapping_payload_order__T_L1_UT_075(self) -> None:
         self.assertEqual(
@@ -354,7 +455,7 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
                 ),
             )
 
-    def test_picks_compact_eligible_ranked_adc_match__T_L1_UT_076(self) -> None:
+    def test_picks_compact_eligible_ranked_role_match__T_L1_UT_076(self) -> None:
         result = pick_compact_eligible_matches(
             tenant_id="tenant-1",
             user_id="user-1",
@@ -376,54 +477,76 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         self.assertGreaterEqual(pick.candidate_window_count, 1)
         self.assertEqual(2, len(result.filter_decisions))
         self.assertTrue(result.filter_decisions[0].eligible)
-        self.assertEqual("eligible_ranked_adc", result.filter_decisions[0].reason_code)
+        self.assertEqual("eligible_ranked_role", result.filter_decisions[0].reason_code)
         self.assertFalse(result.claims_generated)
         self.assertFalse(result.report_generation_started)
         self.assertEqual((), result.future_surfaces_enabled)
 
-    def test_filters_ranked_adc_matches__T_L1_UT_077(self) -> None:
+    def test_filters_ranked_role_matches__T_L1_UT_077(self) -> None:
         eligible_candidate = derived_candidate(match_id="NA1_adc")
-        eligible_decision = filter_ranked_adc_match_candidate(
+        eligible_decision = filter_ranked_role_match_candidate(
             tenant_id="tenant-1",
             user_id="user-1",
             candidate=eligible_candidate,
         )
 
-        mid_candidate = derived_candidate(
-            match_id="NA1_mid",
-            subject_position="MIDDLE",
-            high_signal=True,
-        )
-        mid_decision = filter_ranked_adc_match_candidate(
-            tenant_id="tenant-1",
-            user_id="user-1",
-            candidate=mid_candidate,
-        )
+        role_decisions = {
+            position: filter_ranked_role_match_candidate(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                candidate=derived_candidate(
+                    match_id=f"NA1_{position.lower()}",
+                    subject_position=position,
+                    high_signal=True,
+                ),
+            )
+            for position in ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+        }
         unranked_candidate = DerivedMatchCandidate(
             match=replace(eligible_candidate.match, queue_scope="normal_draft"),
             participants=eligible_candidate.participants,
             user_match_subject=eligible_candidate.user_match_subject,
             derived_result=eligible_candidate.derived_result,
         )
-        unranked_decision = filter_ranked_adc_match_candidate(
+        unranked_decision = filter_ranked_role_match_candidate(
             tenant_id="tenant-1",
             user_id="user-1",
             candidate=unranked_candidate,
         )
+        unknown_role_participants = tuple(
+            replace(participant, team_position="NONE", individual_position="NONE")
+            if participant.participant_id == eligible_candidate.user_match_subject.participant_id
+            else participant
+            for participant in eligible_candidate.participants
+        )
+        unknown_role_candidate = DerivedMatchCandidate(
+            match=eligible_candidate.match,
+            participants=unknown_role_participants,
+            user_match_subject=eligible_candidate.user_match_subject,
+            derived_result=eligible_candidate.derived_result,
+        )
+        unknown_role_decision = filter_ranked_role_match_candidate(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=unknown_role_candidate,
+        )
 
         self.assertTrue(eligible_decision.eligible)
-        self.assertEqual("eligible_ranked_adc", eligible_decision.reason_code)
+        self.assertEqual("eligible_ranked_role", eligible_decision.reason_code)
         self.assertEqual("BOTTOM", eligible_decision.subject_position)
-        self.assertFalse(mid_decision.eligible)
-        self.assertEqual("subject_not_bottom", mid_decision.reason_code)
-        self.assertEqual("MIDDLE", mid_decision.subject_position)
+        for position, decision in role_decisions.items():
+            self.assertTrue(decision.eligible)
+            self.assertEqual("eligible_ranked_role", decision.reason_code)
+            self.assertEqual(position, decision.subject_position)
         self.assertFalse(unranked_decision.eligible)
         self.assertEqual("unsupported_queue", unranked_decision.reason_code)
+        self.assertFalse(unknown_role_decision.eligible)
+        self.assertEqual("unsupported_role_position", unknown_role_decision.reason_code)
         self.assertTrue(unranked_decision.post_game_only)
         self.assertFalse(unranked_decision.claims_generated)
         self.assertFalse(unranked_decision.report_generation_started)
 
-    def test_ranked_adc_filter_blocks_cross_tenant_candidates__T_L1_CC_012(self) -> None:
+    def test_ranked_role_filter_blocks_cross_tenant_candidates__T_L1_CC_012(self) -> None:
         candidate = derived_candidate(
             match_id="NA1_cross",
             tenant_id="tenant-2",
@@ -431,7 +554,7 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         )
 
         with self.assertRaises(RiotApiError) as exc:
-            filter_ranked_adc_match_candidate(
+            filter_ranked_role_match_candidate(
                 tenant_id="tenant-1",
                 user_id="user-1",
                 candidate=candidate,
@@ -440,7 +563,7 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         self.assertEqual(403, exc.exception.status_code)
         self.assertIn("crossed tenant scope", str(exc.exception))
 
-    def test_picker_rejects_non_bottom_subjects__T_L1_UX_016(self) -> None:
+    def test_picker_accepts_non_bottom_subjects__T_L1_UX_016(self) -> None:
         result = pick_compact_eligible_matches(
             tenant_id="tenant-1",
             user_id="user-1",
@@ -453,10 +576,11 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
             ),
         )
 
-        self.assertEqual((), result.eligible_matches)
-        self.assertEqual(("NA1_mid",), result.rejected_match_ids)
+        self.assertEqual(1, len(result.eligible_matches))
+        self.assertEqual((), result.rejected_match_ids)
         self.assertEqual(1, len(result.filter_decisions))
-        self.assertEqual("subject_not_bottom", result.filter_decisions[0].reason_code)
+        self.assertEqual("eligible_ranked_role", result.filter_decisions[0].reason_code)
+        self.assertEqual("MIDDLE", result.filter_decisions[0].subject_position)
 
     def test_evidence_items_use_canonical_support_labels__T_L1_UT_073(self) -> None:
         normalized = normalize_match_detail_subject_rows(

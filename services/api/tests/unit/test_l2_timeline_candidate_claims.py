@@ -1,5 +1,7 @@
 import unittest
+from collections.abc import Mapping
 from dataclasses import replace
+from typing import cast
 
 import pytest
 
@@ -12,7 +14,9 @@ from app.riot import (
     l2_timeline_source_claim_compatibility_matrix,
     normalize_match_detail_subject_rows,
     select_candidate_review_windows,
+    synthesize_timeline_coach_card_report,
     validate_timeline_candidate_claims,
+    validate_timeline_report_schema,
 )
 
 pytestmark = pytest.mark.layer_2
@@ -116,6 +120,8 @@ def derived_candidate(
     *,
     tenant_id: str = "tenant-1",
     user_id: str = "user-1",
+    rank_tier: str | None = None,
+    rank_context_source: str | None = None,
 ) -> DerivedMatchCandidate:
     normalized = normalize_match_detail_subject_rows(
         tenant_id=tenant_id,
@@ -124,6 +130,8 @@ def derived_candidate(
         platform_route=RiotPlatformRoute.NA1,
         subject_puuid="subject-puuid",
         manual_lookup_session_id="manual-1",
+        rank_tier=rank_tier,
+        rank_context_source=rank_context_source,
     )
     derived_result = derive_l1_metrics_and_review_windows(
         tenant_id=tenant_id,
@@ -239,6 +247,73 @@ class TestL2TimelineCandidateClaims(unittest.TestCase):
         self.assertTrue(primary_claim.unknown)
         self.assertIn("Timeline data cannot prove", primary_claim.unknown[0])
         self.assertEqual("draft", primary_claim.publication_status)
+
+    def test_candidate_claims_and_report_carry_role_rank_depth_context__T_L2_CT_012(
+        self,
+    ) -> None:
+        candidate = derived_candidate(
+            rank_tier="challenger",
+            rank_context_source="user_declared_unverified",
+        )
+        result = generate_timeline_candidate_claims(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=candidate,
+        )
+
+        self.assertTrue(result.candidate_claims)
+        for claim in result.candidate_claims:
+            self.assertEqual("adc", claim.role)
+            self.assertEqual("grandmaster_challenger", claim.rank_band)
+            self.assertEqual("user_declared_unverified", claim.rank_context_source)
+            self.assertEqual("challenger", claim.rank_tier)
+            self.assertEqual("intricate_evidence_backed_decision_tree", claim.coaching_depth)
+            self.assertEqual("adc_farm_retention_cs_reset_item_spike", claim.role_taxonomy_key)
+            self.assertEqual("adc_reset_before_objective", claim.habit_pattern_key)
+            self.assertIn("user-declared", claim.visible_limits[0])
+            for evidence_ref in claim.evidence_refs:
+                self.assertEqual("adc", evidence_ref.compatibility["role"])
+                self.assertEqual(
+                    "grandmaster_challenger",
+                    evidence_ref.compatibility["rank_band"],
+                )
+                self.assertEqual(
+                    "intricate_evidence_backed_decision_tree",
+                    evidence_ref.compatibility["coaching_depth"],
+                )
+
+        report_result = synthesize_timeline_coach_card_report(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=candidate,
+            candidate_claims=result.candidate_claims,
+        )
+
+        report = report_result.player_match_report
+        if report is None:
+            raise AssertionError("expected published report")
+        self.assertEqual("grandmaster_challenger", report.rank_band)
+        self.assertEqual("intricate_evidence_backed_decision_tree", report.coaching_depth)
+        self.assertEqual("user_declared_unverified", report.rank_context_source)
+        self.assertEqual("adc_farm_retention_cs_reset_item_spike", report.role_taxonomy_key)
+        self.assertEqual("adc_reset_before_objective", report.habit_pattern_key)
+        coach_card_payload = cast(Mapping[str, object], report.report_payload["coach_card"])
+        coach_card_context = cast(Mapping[str, object], coach_card_payload["role_rank_context"])
+        habit_payload = cast(
+            Mapping[str, object],
+            report.report_payload["primary_next_game_habit"],
+        )
+        self.assertEqual("grandmaster_challenger", report.report_payload["rank_band"])
+        self.assertEqual(
+            "intricate_evidence_backed_decision_tree",
+            coach_card_context["coaching_depth"],
+        )
+        self.assertEqual(
+            "adc_reset_before_objective",
+            habit_payload["habit_pattern_key"],
+        )
+        validation = validate_timeline_report_schema(report)
+        self.assertTrue(validation.ok, validation.errors)
 
     def test_timeline_source_claim_compatibility_matrix__T_L2_UT_342(self) -> None:
         decisions = l2_timeline_source_claim_compatibility_matrix()

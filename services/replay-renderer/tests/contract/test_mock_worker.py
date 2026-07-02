@@ -29,6 +29,7 @@ from replay_renderer.render_host import (
     build_selected_window_render_control_plan,
     default_render_host_capabilities,
     evaluate_patch_rollover_canary_gate,
+    evaluate_private_render_canary_eligibility,
     preview_lease,
 )
 
@@ -127,6 +128,55 @@ def test_render_host_preflight_blocks_leases_when_required_readiness_fails__T_L3
     )
     if lease.accepted or lease.lease_id is not None:
         raise AssertionError(f"{preflight_field} failure must not create a lease preview")
+    if lease.blocked_reason not in lease.preflight_not_ready_reasons:
+        raise AssertionError("lease rejection must expose the exact preflight blocker")
+    if lease.failure_code is None:
+        raise AssertionError("lease rejection must map preflight failure to a render code")
+    if lease.status != "worker_preflight_blocked":
+        raise AssertionError("preflight failures must block before worker lease acceptance")
+    if lease.retry_on_different_worker is not True:
+        raise AssertionError("preflight failures should route to a compatible retry worker")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_replay_control_preflight_exposes_typed_not_ready_reasons__T_L3B_CT_001() -> None:
+    capabilities = default_render_host_capabilities()
+    unready_preflight = capabilities.preflight.model_copy(
+        update={
+            "replay_api_reachable": False,
+            "replay_api_schema_compatible": False,
+            "recording_path_writable": False,
+        }
+    )
+    unready_capabilities = capabilities.model_copy(update={"preflight": unready_preflight})
+
+    if unready_preflight.not_ready_reasons != (
+        "replay_api_unreachable",
+        "replay_api_schema_changed",
+        "recording_path_not_writable",
+    ):
+        raise AssertionError("preflight should preserve exact not-ready reasons")
+
+    readiness = build_render_environment_readiness_artifact(unready_capabilities)
+    for reason in unready_preflight.not_ready_reasons:
+        if reason not in readiness.readiness_blockers:
+            raise AssertionError(f"readiness artifact must include {reason}")
+
+    lease = preview_lease(
+        unready_capabilities,
+        job_id="job-unready-replay-control",
+        required_client_version=CURRENT_PATCH_LINE,
+        render_profile_id="current_patch_720p30",
+    )
+    if lease.accepted:
+        raise AssertionError("unready Replay API control must not accept a lease")
+    if lease.failure_code != RenderFailureCode.REPLAY_API_UNAVAILABLE:
+        raise AssertionError("Replay API reachability should be the primary failure code")
+    if lease.preflight_not_ready_reasons != unready_preflight.not_ready_reasons:
+        raise AssertionError("lease preview must carry full preflight reason detail")
+    if lease.status != "worker_preflight_blocked":
+        raise AssertionError("preflight failures must report worker_preflight_blocked")
 
 
 @pytest.mark.layer_3b
@@ -309,6 +359,78 @@ def test_render_environment_readiness_records_blockers_for_broader_scope() -> No
         FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
     ):
         raise AssertionError("blocked readiness must still expose fallback options")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_private_render_canary_eligibility_records_policy_capacity_and_host_blockers__T_L3B_IT_011_012_013_014_015_016_017_018_T_L3B_PERF_009_010_011_012_013() -> (  # noqa: E501
+    None
+):
+    capabilities = default_render_host_capabilities()
+    eligibility = evaluate_private_render_canary_eligibility(
+        capabilities=capabilities,
+        riot_policy_reviewed=False,
+        account_session_model_verified=False,
+        host_os_gpu_display_ready=False,
+        tpm_requirement_satisfied=False,
+        codec_recording_ready=False,
+        camera_targeting_ready=False,
+        private_storage_ready=False,
+        active_render_jobs=capabilities.max_concurrency,
+    )
+
+    if eligibility.eligible:
+        raise AssertionError("unproven policy/host/capacity gates must block real canary")
+    for blocker in (
+        "riot_policy_not_reviewed",
+        "account_session_model_not_verified",
+        "host_os_gpu_display_not_ready",
+        "tpm_requirement_not_satisfied",
+        "codec_recording_not_ready",
+        "camera_targeting_not_ready",
+        "private_storage_not_ready",
+        "capacity_unavailable",
+    ):
+        if blocker not in eligibility.blocking_reasons:
+            raise AssertionError(f"eligibility artifact must expose {blocker}")
+    if eligibility.ordinary_ci_blocked:
+        raise AssertionError("not-ready real canary gates must not block ordinary CI")
+    if eligibility.review_unit_consumed or not eligibility.review_unit_restored:
+        raise AssertionError("blocked technical canaries must restore rather than consume units")
+    if eligibility.fallback_options != (
+        FallbackOption.TIMELINE_ONLY_REVIEW,
+        FallbackOption.MANUAL_VIDEO_UPLOAD,
+        FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+    ):
+        raise AssertionError("blocked canary must keep timeline/video/retry fallbacks")
+    if eligibility.render_profile_id != "current_patch_720p30":
+        raise AssertionError("eligibility must record the single private render profile")
+    if eligibility.max_selected_window_seconds != 75:
+        raise AssertionError("private beta must cap selected-window duration narrowly")
+    if eligibility.target_participant_count != 1:
+        raise AssertionError("private canary must be one target participant")
+    if eligibility.full_game_rendering_allowed or eligibility.native_capture_required:
+        raise AssertionError("eligibility must not open full-game or native capture")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_private_render_canary_eligibility_endpoint_exposes_not_ready_without_fake_success() -> (
+    None
+):
+    client = TestClient(app)
+    payload = client.get("/render-host/canary/eligibility").json()
+
+    if payload["schema_version"] != "private_render_canary_eligibility.v1":
+        raise AssertionError("mock worker must expose the eligibility artifact")
+    if payload["eligible"]:
+        raise AssertionError("mock worker must not fake real canary eligibility")
+    if payload["real_render_canary_allowed"]:
+        raise AssertionError("mock worker must not allow real canary execution")
+    if "real_render_host_not_configured" not in payload["blocking_reasons"]:
+        raise AssertionError("mock worker eligibility must explain missing real render host")
+    if payload["ordinary_ci_blocked"]:
+        raise AssertionError("explicit canary-not-ready artifact should not fail normal CI")
 
 
 @pytest.mark.layer_3b

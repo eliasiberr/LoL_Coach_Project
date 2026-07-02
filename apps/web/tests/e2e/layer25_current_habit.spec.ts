@@ -78,17 +78,31 @@ test("T-L4-E2E-001 T-L4-UX-006 Current Habit page carries the active Layer 4 hab
   await expect(habitShell).toHaveAttribute("data-habit-status", "active");
   await expect(habitShell).toHaveAttribute("data-evidence-count", "3");
   await expect(habitShell).toHaveAttribute(
-    "data-last-reviewed-moment",
-    "Bot lane tempo break at 18:42"
+    "data-habit-pattern-key",
+    "support_setup_vision_before_objective"
   );
-  await expect(page.getByRole("heading", { name: "Reset with support before dragon fights" })).toBeVisible();
-  await expect(page.locator('[data-ui="habit-cue"]')).toContainText("Dragon is spawning");
-  await expect(page.locator('[data-ui="habit-action"]')).toContainText("Recall with support");
+  await expect(habitShell).toHaveAttribute("data-role", "support");
+  await expect(habitShell).toHaveAttribute("data-rank-band", "gold_platinum_emerald");
+  await expect(habitShell).toHaveAttribute(
+    "data-coaching-depth",
+    "moderate_role_pattern_specificity"
+  );
+  await expect(habitShell).toHaveAttribute(
+    "data-last-reviewed-moment",
+    "Support objective setup break at 18:42"
+  );
+  await expect(page.getByRole("heading", { name: "Set first support vision before objective setup" })).toBeVisible();
+  await expect(page.locator('[data-ui="habit-cue"]')).toContainText("Dragon is spawning in 45 seconds");
+  await expect(page.locator('[data-ui="habit-action"]')).toContainText("place the safe river ward line");
   await expect(page.locator('[data-ui="habit-success-metric"]')).toContainText(
-    "same reset timer"
+    "before objective setup starts"
   );
   await expect(page.locator('[data-ui="last-reviewed-coach-card"]')).toContainText(
-    "Bot lane tempo break at 18:42"
+    "Support objective setup break at 18:42"
+  );
+  await expect(page.locator('[data-ui="current-habit-role-rank-depth"]')).toHaveAttribute(
+    "data-vod-source-boundary",
+    "replay_world_vod_not_player_pov"
   );
   await expect(page.locator('[data-ui="habit-attempt-ledger"]')).toHaveAttribute(
     "data-attempt-statuses",
@@ -109,7 +123,7 @@ test("T-L4-E2E-001 T-L4-UX-006 Current Habit page carries the active Layer 4 hab
   );
   await expect(page.locator('[data-ui="pattern-memory-card"]')).toContainText("Active focus");
   await expect(page.locator('[data-ui="recurring-strength"]')).toContainText(
-    "Protected slow-push"
+    "Coordinated base exit"
   );
   await expect(page.locator('[data-ui="provisional-review-unit-message"]')).toContainText(
     "not charged or consumed"

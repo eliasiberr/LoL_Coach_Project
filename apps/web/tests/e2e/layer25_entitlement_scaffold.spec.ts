@@ -33,10 +33,16 @@ test("T-L2.5-UT-014 T-L2.5-E2E-001 internal entitlement scaffold keeps the usefu
   const currentHabit = page.locator('[data-ui="current-habit-shell"]');
 
   await expect(coachCard).toBeVisible();
-  await expect(coachCard).toContainText("Bot lane tempo break");
-  await expect(coachCard).toContainText("You stayed for one extra wave");
+  await expect(coachCard).toContainText("Support objective setup break");
+  await expect(coachCard).toContainText("first river vision");
   await expect(coachCard).toContainText("Positive behavior");
   await expect(coachCard).toContainText("timeline_supported");
+  await expect(coachCard).toHaveAttribute("data-role", "support");
+  await expect(coachCard).toHaveAttribute("data-rank-band", "gold_platinum_emerald");
+  await expect(coachCard).toHaveAttribute(
+    "data-coaching-depth",
+    "moderate_role_pattern_specificity"
+  );
   await expect(currentHabit).toBeVisible();
 
   await expect(pageShell).toHaveAttribute(

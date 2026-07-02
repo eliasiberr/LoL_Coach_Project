@@ -123,10 +123,10 @@ Layer-to-head mapping must be explicit in code, fixtures, and docs. Use Alembic 
 | L1 | `l1_head` | Riot profiles/links, manual lookup sessions, matches, raw snapshots, participants, user match subjects, derived metrics, initial evidence/review windows | durable memory, private history chat, paid account history |
 | L2 | `l2_head` | reports, reviewed moments, coaching findings/claims, claim evidence refs, report quality checks | VOD/replay production tables, chat production tables, memory production tables |
 | L2.5 | `l2_5_head` | subscription entitlements, usage events, report entitlement snapshots | Stripe billing records, VOD credit ledger, private chat/share links unless explicitly shipped |
-| L3A | `l3a_head` | selected-window VOD assets/jobs/segments and fallback upload contract | native capture, full-game VOD, broad chat chunks |
+| L3A | `l3a_head` | selected-window VOD assets/jobs/segments and fallback upload contract | native capture, full-game VOD notebooks, broad chat chunks |
 | L3B | `l3b_head` | replay assets/render jobs, render worker health/capability contract | broad old-patch/full-game replay automation |
 | L4 | `l4_head` | practice habits, habit attempts, mistake patterns, occurrences, finding feedback | paid credits unless L5 active, native capture |
-| L5 | `l5_head` | review credits, VOD credit ledger, Stripe/billing records | native capture, full-game VOD, role expansion, full-history chat |
+| L5 | `l5_head` | review credits, VOD credit ledger, Stripe/billing records | native capture, full-game VOD notebooks, full-history chat |
 
 `T-L0-IT-900` is the empty-to-L0 migration gate. Later layer migration tests must repeat both presence and absence assertions so future tables cannot leak early.
 
@@ -134,7 +134,7 @@ Seed the minimal test graph before IT/E2E suites:
 
 ```bash
 uv run --directory services/api python -m tests.fixtures.seed_minimal \
-  --fixture verified_adc_subject \
+  --fixture verified_ranked_role_subject \
   --fixture manual_preview_subject \
   --fixture active_source_session \
   --fixture deleted_source_graph \
@@ -174,7 +174,7 @@ services/api/
   tests/unit/
   tests/integration/
   tests/migrations/
-  tests/fixtures/ranked_adc/
+  tests/fixtures/ranked_roles/
     match_detail.json
     timeline.json
     expected_derived_metrics.json
@@ -219,7 +219,7 @@ markers =
   layer_4: mistake memory and habit attempts
   layer_5: billing and credits
   layer_6: controlled follow-up chat
-  layer_7: role expansion
+  layer_7: role/rank selected-window coaching depth
   layer_8: optional native/local capture
   layer_9: full VOD upload review
   layer_10: full Ask-the-Coach chat
@@ -267,7 +267,7 @@ psql "$DATABASE_URL" -c 'select 1' >/dev/null && echo "[PASS] Postgres" || echo 
 
 | Fixture | Required Fields | Used By |
 |---|---|---|
-| verified_adc_subject | tenant, user, PUUID, Riot ID, ranked ADC match, rso_verified link | L1/L2/L4/L6 |
+| verified_ranked_role_subject | tenant, user, PUUID, Riot ID, ranked match, subject role, rank band, rso_verified link | L1/L2/L4/L6/L7 |
 | manual_preview_subject | manual lookup session, short retention, memory/chat/share flags false | FR-CC-005 |
 | active_source_session | states created/ingesting/unfinalized plus active_match_detected | FR-CC-001/006 |
 | deleted_source_graph | source -> snapshot -> metric -> evidence -> claim -> finding -> report -> chat chunk -> memory occurrence | FR-CC-004 |
@@ -277,7 +277,7 @@ psql "$DATABASE_URL" -c 'select 1' >/dev/null && echo "[PASS] Postgres" || echo 
 | low_alignment_vod | clip with alignment >7s error | timestamp alignment and support-label downgrade |
 | chat_scope_fixture | published chunks plus cross-user/deleted/active distractors | L6/L10 retrieval |
 
-Ranked ADC Riot payload fixtures live under `services/api/tests/fixtures/ranked_adc/`. They must include at least one death-before-objective case, one bad reset/unspent-gold case, one farm-drop case, one positive disciplined fight-entry case, and one ineligible non-ADC/non-ranked distractor.
+Ranked role Riot payload fixtures live under `services/api/tests/fixtures/ranked_roles/`. They must cover top, jungle, mid, ADC, and support; include low/mid/high rank-band examples; include at least one death-before-objective case, one bad reset/unspent-gold case, one farm-drop case, one positive disciplined fight-entry case, and one ineligible non-ranked distractor. Legacy `ranked_adc` fixtures may remain only as transitional source data until migrated; new tests should target `ranked_roles`.
 
 OpenAI cassette tapes live under `services/workers/tests/cassettes/openai/` and are keyed by `prompt_version`, `model_version`, `generator_version`, input schema version, and `input_digest`. Cassettes must never contain raw signed URLs, Riot API keys, private video URLs, chat secrets, or unredacted user content.
 

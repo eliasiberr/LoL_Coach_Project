@@ -168,7 +168,7 @@ A **web-first AI League of Legends coaching product** whose first shippable loop
 
 The initial wedge:
 
-> A web-first Reviewed Moment Coach for ranked ADC players: import one match, identify one decisive moment, render the user's downloaded `.rofl` replay into reviewable video when visual evidence is needed, receive one timestamped Coach Card, carry one habit into the next three games, and see whether that mistake repeats.
+> A web-first Reviewed Moment Coach for ranked players in top, jungle, mid, ADC, and support: import one match, identify one decisive moment, render the user's downloaded `.rofl` replay into reviewable video when visual evidence is needed, receive one timestamped Coach Card, carry one habit into the next three games, and see whether that mistake repeats.
 
 The product should feel like a serious post-game coach:
 
@@ -301,7 +301,7 @@ Rules:
 Build sequentially:
 
 1. **Layer 0:** Foundation, web shell, API shell, local Postgres/Redis, shared schemas, evidence spine.
-2. **Layer 1:** Focused Riot match import for ranked ADC games.
+2. **Layer 1:** Focused Riot match import for ranked games across all five roles.
 3. **Layer 2:** Timeline-supported Coach Card.
 4. **Layer 2.5:** Entitlements, Free Coach Memo, Current Habit shell, upgrade placeholders.
 5. **Layer 3:** Replay-rendered reviewed-moment VOD from `.rofl`, with manual video upload as fallback.

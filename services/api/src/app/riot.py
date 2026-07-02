@@ -1,6 +1,6 @@
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from hashlib import sha256
@@ -8,7 +8,7 @@ from hmac import compare_digest
 from http.client import HTTPException as HttpClientException
 from http.client import HTTPSConnection
 from time import perf_counter
-from typing import Protocol, cast
+from typing import Final, Protocol, cast
 from urllib.parse import quote, urlencode, urlsplit
 
 from app.settings import ApiSettings
@@ -171,11 +171,236 @@ L2_TIMELINE_EVIDENCE_SCHEMA_VERSION = "l2.evidence-ref.v1"
 L2_TIMELINE_QUALITY_CHECK_SCHEMA_VERSION = "l2.quality-check.v1"
 L2_TIMELINE_REPORT_GENERATOR_VERSION = "timeline-coach-card-deterministic.v1"
 
+ROLE_BY_RIOT_POSITION: Final[dict[str, str]] = {
+    "TOP": "top",
+    "JUNGLE": "jungle",
+    "MIDDLE": "mid",
+    "BOTTOM": "adc",
+    "UTILITY": "support",
+}
+RANK_BAND_BY_TIER: Final[dict[str, str]] = {
+    "iron": "iron_bronze_silver",
+    "bronze": "iron_bronze_silver",
+    "silver": "iron_bronze_silver",
+    "gold": "gold_platinum_emerald",
+    "platinum": "gold_platinum_emerald",
+    "emerald": "gold_platinum_emerald",
+    "diamond": "diamond_master",
+    "master": "diamond_master",
+    "grandmaster": "grandmaster_challenger",
+    "challenger": "grandmaster_challenger",
+}
+COACHING_DEPTH_PROFILES: Final[dict[str, dict[str, object]]] = {
+    "iron_bronze_silver": {
+        "profile_key": "single_fundamental_plain_language",
+        "rank_band": "iron_bronze_silver",
+        "candidate_selection": "Pick one observable fundamental mistake or repeatable strength.",
+        "model_context": "Use plain language, minimal theory, and avoid overload.",
+        "validation": "Block unsupported precision and require a clear next-game habit.",
+        "final_prose": "Short, concrete, and focused on one visible cue.",
+        "habit_generation": "One observable habit with a simple success metric.",
+        "memory_matching": "Match broad role pattern plus repeated outcome.",
+    },
+    "gold_platinum_emerald": {
+        "profile_key": "moderate_role_pattern_specificity",
+        "rank_band": "gold_platinum_emerald",
+        "candidate_selection": (
+            "Prefer timing, reset, objective, wave, vision, and fight-entry patterns."
+        ),
+        "model_context": "Use moderate role specificity and explain the tradeoff.",
+        "validation": "Require role/rank fit and evidence limits before publication.",
+        "final_prose": "Tie the moment to a role responsibility without sprawling.",
+        "habit_generation": "One role-specific habit that can be checked over three ranked games.",
+        "memory_matching": "Match role taxonomy, habit key, and selected-window outcome.",
+    },
+    "diamond_master": {
+        "profile_key": "high_precision_tempo_information_execution",
+        "rank_band": "diamond_master",
+        "candidate_selection": (
+            "Prefer tempo, matchup windows, information use, sequencing, and execution tradeoffs."
+        ),
+        "model_context": "Use precise League vocabulary only when the evidence supports it.",
+        "validation": "Block shallow generic advice and unsupported visual claims.",
+        "final_prose": "Be specific about timing, alternative, and consequence.",
+        "habit_generation": "One precise checkpoint that reduces repeat decision errors.",
+        "memory_matching": "Match fine-grained role taxonomy and rank-depth profile.",
+    },
+    "grandmaster_challenger": {
+        "profile_key": "intricate_evidence_backed_decision_tree",
+        "rank_band": "grandmaster_challenger",
+        "candidate_selection": (
+            "Prefer small high-leverage errors with strong evidence and explicit limits."
+        ),
+        "model_context": (
+            "Use decision-tree reasoning, but cite what is known, inferred, and unknown."
+        ),
+        "validation": "Require stronger support and visible uncertainty for intricate claims.",
+        "final_prose": "Precise, evidence-backed, and explicit about narrow alternatives.",
+        "habit_generation": "One high-signal habit linked to a repeat decision branch.",
+        "memory_matching": "Match exact role taxonomy, habit key, and evidence strength.",
+    },
+}
+SUPPORTED_RANK_CONTEXT_SOURCES: Final[frozenset[str]] = frozenset(
+    {"verified_riot_ranked_tier", "user_declared_unverified", "unknown", "test_fixture"}
+)
+DEFAULT_RANK_BAND: Final[str] = "gold_platinum_emerald"
+DEFAULT_COACHING_DEPTH: Final[str] = "moderate_role_pattern_specificity"
+UNKNOWN_RANK_VISIBLE_LIMIT: Final[str] = (
+    "Rank context is unknown; coaching uses conservative Gold-Platinum-Emerald depth and "
+    "must not infer exact rank."
+)
+USER_DECLARED_RANK_VISIBLE_LIMIT: Final[str] = (
+    "Rank tier was user-declared and unverified; it calibrates coaching language only and "
+    "does not unlock durable paid history, private profile, VOD ownership, or account claims."
+)
+ROLE_TAXONOMY_KEY_BY_ROLE: Final[dict[str, str]] = {
+    "top": "top_side_lane_pressure_objective_timing",
+    "jungle": "jungle_objective_crossmap_farm_tradeoff",
+    "mid": "mid_river_objective_jungle_entrance_skirmish",
+    "adc": "adc_farm_retention_cs_reset_item_spike",
+    "support": "support_vision_denial_objective_ward_timing",
+}
+HABIT_PATTERN_KEY_BY_ROLE: Final[dict[str, str]] = {
+    "top": "top_reset_or_hover_before_objective",
+    "jungle": "jungle_reset_before_spawn_timer",
+    "mid": "mid_reset_before_objective_timer",
+    "adc": "adc_reset_before_objective",
+    "support": "support_setup_vision_before_objective",
+}
+
 
 class RiotApiError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+def _coaching_depth_profile(rank_band: str) -> dict[str, object]:
+    try:
+        return dict(COACHING_DEPTH_PROFILES[rank_band])
+    except KeyError:
+        return dict(COACHING_DEPTH_PROFILES[DEFAULT_RANK_BAND])
+
+
+def _default_coaching_depth_profile() -> dict[str, object]:
+    return _coaching_depth_profile(DEFAULT_RANK_BAND)
+
+
+def _visible_limits_for_rank_context(
+    *,
+    rank_context_source: str,
+    rank_tier: str | None,
+) -> tuple[str, ...]:
+    limits: list[str] = []
+    if rank_context_source == "unknown":
+        limits.append(UNKNOWN_RANK_VISIBLE_LIMIT)
+    if rank_context_source == "user_declared_unverified":
+        limits.append(USER_DECLARED_RANK_VISIBLE_LIMIT)
+    if rank_tier is None:
+        limits.append("No exact ranked tier is available on the evidence spine.")
+    return tuple(dict.fromkeys(limits))
+
+
+def _rank_band_for_rank_tier(rank_tier: str | None) -> str:
+    if rank_tier is None:
+        return DEFAULT_RANK_BAND
+    normalized_tier = rank_tier.strip().lower().replace(" ", "_")
+    try:
+        return RANK_BAND_BY_TIER[normalized_tier]
+    except KeyError as exc:
+        raise RiotApiError(
+            "rank tier must be one of Iron, Bronze, Silver, Gold, Platinum, Emerald, "
+            "Diamond, Master, Grandmaster, or Challenger",
+            status_code=422,
+        ) from exc
+
+
+def _normalized_rank_context_source(
+    *,
+    rank_context_source: str | None,
+    rank_tier: str | None,
+    verification_level: RiotVerificationLevel,
+) -> str:
+    if rank_context_source is not None and rank_context_source.strip():
+        normalized_source = rank_context_source.strip().lower()
+    elif rank_tier is None:
+        normalized_source = "unknown"
+    elif verification_level is RiotVerificationLevel.MANUAL_PREVIEW:
+        normalized_source = "user_declared_unverified"
+    else:
+        normalized_source = "verified_riot_ranked_tier"
+
+    if normalized_source not in SUPPORTED_RANK_CONTEXT_SOURCES:
+        raise RiotApiError("rank context source is not supported", status_code=422)
+    if normalized_source == "verified_riot_ranked_tier" and rank_tier is None:
+        raise RiotApiError("verified Riot rank context requires rank_tier", status_code=422)
+    if normalized_source == "unknown" and rank_tier is not None:
+        raise RiotApiError("unknown rank context cannot include rank_tier", status_code=422)
+    return normalized_source
+
+
+def _normalized_rank_tier(rank_tier: str | None) -> str | None:
+    if rank_tier is None:
+        return None
+    normalized = rank_tier.strip().lower().replace(" ", "_")
+    if not normalized:
+        return None
+    _rank_band_for_rank_tier(normalized)
+    return normalized
+
+
+def _role_key_for_participant(participant: "NormalizedMatchParticipantRow") -> str:
+    subject_position = _ranked_subject_position(participant)
+    try:
+        return ROLE_BY_RIOT_POSITION[subject_position]
+    except KeyError as exc:
+        raise RiotApiError(
+            "subject participant is not mapped to a supported role",
+            status_code=422,
+        ) from exc
+
+
+def _role_taxonomy_key_for_context(*, role: str, window_type: str | None = None) -> str:
+    if role == "adc" and window_type == "death_before_objective":
+        return "adc_farm_retention_cs_reset_item_spike"
+    if role == "jungle" and window_type == "farm_drop":
+        return "jungle_clear_camp_tempo_recall"
+    return ROLE_TAXONOMY_KEY_BY_ROLE.get(role, "adc_farm_retention_cs_reset_item_spike")
+
+
+def _habit_pattern_key_for_role(role: str) -> str:
+    return HABIT_PATTERN_KEY_BY_ROLE.get(role, "adc_reset_before_objective")
+
+
+def _role_rank_context_payload(row: object) -> dict[str, object]:
+    rank_band = str(getattr(row, "rank_band", DEFAULT_RANK_BAND))
+    return {
+        "role": str(getattr(row, "role", "adc")),
+        "rank_band": rank_band,
+        "rank_context_source": str(getattr(row, "rank_context_source", "unknown")),
+        "rank_tier": getattr(row, "rank_tier", None),
+        "coaching_depth": getattr(row, "coaching_depth", DEFAULT_COACHING_DEPTH),
+        "coaching_depth_profile": dict(
+            cast(Mapping[str, object], getattr(row, "coaching_depth_profile", {}))
+            or _coaching_depth_profile(rank_band)
+        ),
+        "role_taxonomy_key": str(
+            getattr(row, "role_taxonomy_key", _role_taxonomy_key_for_context(role="adc"))
+        ),
+        "habit_pattern_key": str(
+            getattr(row, "habit_pattern_key", _habit_pattern_key_for_role("adc"))
+        ),
+        "visible_limits": list(cast(tuple[str, ...], getattr(row, "visible_limits", ()))),
+    }
+
+
+def _role_rank_context_value(
+    context: Mapping[str, object] | None,
+    key: str,
+) -> object | None:
+    if context is None:
+        return None
+    return context.get(key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -569,6 +794,17 @@ class NormalizedUserMatchSubjectRow:
     paid_history_allowed: bool
     share_profile_allowed: bool
     retention_expires_at: str | None
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -601,6 +837,17 @@ class DerivedMetricRow:
     window_end_ms: int | None
     value_json: Mapping[str, object]
     input_digest: str
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -618,6 +865,17 @@ class EvidenceItemRow:
     support_label: str
     summary: str
     payload: Mapping[str, object]
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
     retrieval_allowed: bool = True
     source_deleted_at: str | None = None
 
@@ -642,6 +900,17 @@ class ReviewWindowRow:
     selection_reason: str | None
     support_label: str
     evidence_scope: str
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
     source_mode: str = "riot_timeline"
     post_game_only: bool = True
     future_surfaces_enabled: tuple[str, ...] = ()
@@ -674,7 +943,7 @@ class DerivedMatchCandidate:
 
 
 @dataclass(frozen=True, slots=True)
-class RankedAdcMatchFilterDecision:
+class RankedRoleMatchFilterDecision:
     riot_match_id: str
     tenant_id: str
     user_id: str
@@ -684,6 +953,14 @@ class RankedAdcMatchFilterDecision:
     queue_scope: str
     subject_position: str
     champion_name: str
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
     post_game_only: bool = True
     claims_generated: bool = False
     report_generation_started: bool = False
@@ -710,6 +987,14 @@ class CompactEligibleMatchPick:
     candidate_window_count: int
     selection_score: int
     selection_reason: str
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -720,7 +1005,7 @@ class CompactEligibleMatchPickerResult:
     status: str
     eligible_matches: tuple[CompactEligibleMatchPick, ...]
     rejected_match_ids: tuple[str, ...]
-    filter_decisions: tuple[RankedAdcMatchFilterDecision, ...]
+    filter_decisions: tuple[RankedRoleMatchFilterDecision, ...]
     post_game_only: bool = True
     claims_generated: bool = False
     report_generation_started: bool = False
@@ -770,6 +1055,17 @@ class TimelineCandidateClaim:
     repeatable_cue: str | None
     data_limitations: tuple[str, ...]
     evidence_refs: tuple[TimelineCandidateClaimEvidenceRef, ...]
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
     requires_vod: bool = False
     requires_local_log: bool = False
     hidden_information_risk: bool = False
@@ -869,6 +1165,17 @@ class CoachingClaimRow:
     unknown: tuple[str, ...]
     evidence_ref_ids: tuple[str, ...]
     data_limitations: tuple[str, ...]
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
     memory_eligible: bool = False
     memory_occurrence_written: bool = False
 
@@ -896,6 +1203,17 @@ class CoachingFindingRow:
     known: tuple[str, ...]
     inferred: tuple[str, ...]
     unknown: tuple[str, ...]
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
     source_deleted_at: str | None = None
     memory_eligible: bool = False
     memory_occurrence_written: bool = False
@@ -920,6 +1238,17 @@ class ReviewedMomentRow:
     positive_finding_id: str
     primary_habit_id: str | None
     quality_status: str
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
     post_game_only: bool = True
     future_surfaces_enabled: tuple[str, ...] = ()
 
@@ -966,6 +1295,17 @@ class PlayerMatchReportRow:
     publication_status: str
     quality_status: str
     generator_version: str
+    role: str = "adc"
+    rank_band: str = DEFAULT_RANK_BAND
+    rank_context_source: str = "unknown"
+    rank_tier: str | None = None
+    coaching_depth: str = DEFAULT_COACHING_DEPTH
+    coaching_depth_profile: Mapping[str, object] = field(
+        default_factory=_default_coaching_depth_profile
+    )
+    role_taxonomy_key: str = "adc_farm_retention_cs_reset_item_spike"
+    habit_pattern_key: str = "adc_reset_before_objective"
+    visible_limits: tuple[str, ...] = (UNKNOWN_RANK_VISIBLE_LIMIT,)
     memory_written: bool = False
     chat_enabled: bool = False
     future_surfaces_enabled: tuple[str, ...] = ()
@@ -1877,9 +2217,26 @@ def build_user_match_subject_row(
     manual_lookup_session_id: str | None = None,
     riot_account_profile_id: str | None = None,
     riot_account_link_id: str | None = None,
+    rank_tier: str | None = None,
+    rank_context_source: str | None = None,
     requested_at: datetime | None = None,
 ) -> NormalizedUserMatchSubjectRow:
     timestamp = requested_at if requested_at is not None else datetime.now(UTC)
+    role = _role_key_for_participant(participant_row)
+    normalized_rank_tier = _normalized_rank_tier(rank_tier)
+    normalized_rank_context_source = _normalized_rank_context_source(
+        rank_context_source=rank_context_source,
+        rank_tier=normalized_rank_tier,
+        verification_level=verification_level,
+    )
+    rank_band = _rank_band_for_rank_tier(normalized_rank_tier)
+    coaching_depth_profile = _coaching_depth_profile(rank_band)
+    visible_limits = _visible_limits_for_rank_context(
+        rank_context_source=normalized_rank_context_source,
+        rank_tier=normalized_rank_tier,
+    )
+    role_taxonomy_key = _role_taxonomy_key_for_context(role=role)
+    habit_pattern_key = _habit_pattern_key_for_role(role)
     if verification_level is RiotVerificationLevel.MANUAL_PREVIEW:
         policy = ManualPreviewPolicy()
         subject_scope = UserMatchSubjectScope.MANUAL_PREVIEW_TARGET
@@ -1943,6 +2300,15 @@ def build_user_match_subject_row(
         paid_history_allowed=paid_history_allowed,
         share_profile_allowed=share_profile_allowed,
         retention_expires_at=retention_expires_at,
+        role=role,
+        rank_band=rank_band,
+        rank_context_source=normalized_rank_context_source,
+        rank_tier=normalized_rank_tier,
+        coaching_depth=str(coaching_depth_profile["profile_key"]),
+        coaching_depth_profile=coaching_depth_profile,
+        role_taxonomy_key=role_taxonomy_key,
+        habit_pattern_key=habit_pattern_key,
+        visible_limits=visible_limits,
     )
 
 
@@ -1957,6 +2323,8 @@ def normalize_match_detail_subject_rows(
     manual_lookup_session_id: str | None = None,
     riot_account_profile_id: str | None = None,
     riot_account_link_id: str | None = None,
+    rank_tier: str | None = None,
+    rank_context_source: str | None = None,
     requested_at: datetime | None = None,
 ) -> NormalizedMatchSubjectRowsResult:
     if not subject_puuid.strip():
@@ -1986,6 +2354,8 @@ def normalize_match_detail_subject_rows(
         manual_lookup_session_id=manual_lookup_session_id,
         riot_account_profile_id=riot_account_profile_id,
         riot_account_link_id=riot_account_link_id,
+        rank_tier=rank_tier,
+        rank_context_source=rank_context_source,
         requested_at=requested_at,
     )
     return NormalizedMatchSubjectRowsResult(
@@ -2182,7 +2552,21 @@ def _derived_metric_row(
     window_end_ms: int | None,
     value_json: Mapping[str, object],
 ) -> DerivedMetricRow:
-    input_digest = _metric_digest(value_json)
+    role_rank_context = _role_rank_context_payload(subject)
+    enriched_value_json = {
+        **value_json,
+        "role": subject.role,
+        "rank_band": subject.rank_band,
+        "rank_context_source": subject.rank_context_source,
+        "rank_tier": subject.rank_tier,
+        "coaching_depth": subject.coaching_depth,
+        "coaching_depth_profile": dict(subject.coaching_depth_profile),
+        "role_taxonomy_key": subject.role_taxonomy_key,
+        "habit_pattern_key": subject.habit_pattern_key,
+        "visible_limits": list(subject.visible_limits),
+        "role_rank_context": role_rank_context,
+    }
+    input_digest = _metric_digest(enriched_value_json)
     return DerivedMetricRow(
         id=normalized_row_id(
             "derived-metric",
@@ -2199,8 +2583,17 @@ def _derived_metric_row(
         metric_type=metric_type,
         window_start_ms=window_start_ms,
         window_end_ms=window_end_ms,
-        value_json=value_json,
+        value_json=enriched_value_json,
         input_digest=input_digest,
+        role=subject.role,
+        rank_band=subject.rank_band,
+        rank_context_source=subject.rank_context_source,
+        rank_tier=subject.rank_tier,
+        coaching_depth=subject.coaching_depth,
+        coaching_depth_profile=subject.coaching_depth_profile,
+        role_taxonomy_key=subject.role_taxonomy_key,
+        habit_pattern_key=subject.habit_pattern_key,
+        visible_limits=subject.visible_limits,
     )
 
 
@@ -2216,8 +2609,28 @@ def _evidence_item_row(
     summary: str,
     payload: Mapping[str, object],
 ) -> EvidenceItemRow:
+    role_rank_context = _role_rank_context_payload(subject)
+    enriched_payload = {
+        **payload,
+        "role": subject.role,
+        "rank_band": subject.rank_band,
+        "rank_context_source": subject.rank_context_source,
+        "rank_tier": subject.rank_tier,
+        "coaching_depth": subject.coaching_depth,
+        "coaching_depth_profile": dict(subject.coaching_depth_profile),
+        "role_taxonomy_key": subject.role_taxonomy_key,
+        "habit_pattern_key": subject.habit_pattern_key,
+        "visible_limits": list(subject.visible_limits),
+        "role_rank_context": role_rank_context,
+    }
     return EvidenceItemRow(
-        id=normalized_row_id("evidence-item", subject.id, evidence_type, support_label, payload),
+        id=normalized_row_id(
+            "evidence-item",
+            subject.id,
+            evidence_type,
+            support_label,
+            enriched_payload,
+        ),
         tenant_id=tenant_id,
         user_id=user_id,
         riot_match_id=match_row.riot_match_id,
@@ -2226,7 +2639,16 @@ def _evidence_item_row(
         evidence_type=evidence_type,
         support_label=support_label,
         summary=summary,
-        payload=payload,
+        payload=enriched_payload,
+        role=subject.role,
+        rank_band=subject.rank_band,
+        rank_context_source=subject.rank_context_source,
+        rank_tier=subject.rank_tier,
+        coaching_depth=subject.coaching_depth,
+        coaching_depth_profile=subject.coaching_depth_profile,
+        role_taxonomy_key=subject.role_taxonomy_key,
+        habit_pattern_key=subject.habit_pattern_key,
+        visible_limits=subject.visible_limits,
     )
 
 
@@ -2243,6 +2665,11 @@ def _review_window_row(
     selection_reason: str,
     support_label: str,
 ) -> ReviewWindowRow:
+    role_taxonomy_key = _role_taxonomy_key_for_context(
+        role=subject.role,
+        window_type=window_type,
+    )
+    habit_pattern_key = _habit_pattern_key_for_role(subject.role)
     return ReviewWindowRow(
         id=normalized_row_id(
             "review-window",
@@ -2266,6 +2693,15 @@ def _review_window_row(
         selection_reason=selection_reason,
         support_label=support_label,
         evidence_scope=L1EvidenceScope.RIOT_TIMELINE.value,
+        role=subject.role,
+        rank_band=subject.rank_band,
+        rank_context_source=subject.rank_context_source,
+        rank_tier=subject.rank_tier,
+        coaching_depth=subject.coaching_depth,
+        coaching_depth_profile=subject.coaching_depth_profile,
+        role_taxonomy_key=role_taxonomy_key,
+        habit_pattern_key=habit_pattern_key,
+        visible_limits=subject.visible_limits,
     )
 
 
@@ -2893,7 +3329,7 @@ def summarize_l1_cs_min_trend_by_champion_role(
             candidate.participants,
             candidate.user_match_subject.participant_id,
         )
-        subject_role = _ranked_adc_subject_position(subject).upper()
+        subject_role = _ranked_subject_position(subject).upper()
         if subject.champion_name.casefold() != requested_champion.casefold():
             continue
         if subject_role != requested_role:
@@ -3483,6 +3919,13 @@ def generate_l2_adc_win_condition_note(
 ) -> AdcWinConditionNoteResult:
     _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
     compatibility_decisions = l2_timeline_source_claim_compatibility_matrix()
+    if candidate.user_match_subject.role != "adc":
+        return AdcWinConditionNoteResult(
+            status="non_adc_not_applicable",
+            note_level="reviewed_moment_only",
+            note=None,
+            compatibility_decisions=compatibility_decisions,
+        )
     selected_windows = select_candidate_review_windows(candidate.derived_result.review_windows)
     if not selected_windows:
         return AdcWinConditionNoteResult(
@@ -3889,6 +4332,7 @@ def generate_timeline_candidate_claims(
         tenant_id=tenant_id,
         user_id=user_id,
         claims=tuple(claims),
+        expected_role_rank_context=_role_rank_context_payload(candidate.user_match_subject),
     )
     return TimelineCandidateClaimGenerationResult(
         status="candidate_claims_validated" if validation.ok else "candidate_claims_blocked",
@@ -3940,6 +4384,7 @@ def synthesize_timeline_coach_card_report(
         tenant_id=tenant_id,
         user_id=user_id,
         claims=claims,
+        expected_role_rank_context=_role_rank_context_payload(candidate.user_match_subject),
     )
     if not validation.ok:
         retry_actions.append(_quality_retry_action(validation.quality_checks))
@@ -4076,6 +4521,15 @@ def synthesize_timeline_coach_card_report(
                 unknown=claim.unknown,
                 evidence_ref_ids=tuple(ref.id for ref in evidence_ref_rows),
                 data_limitations=claim.data_limitations,
+                role=claim.role,
+                rank_band=claim.rank_band,
+                rank_context_source=claim.rank_context_source,
+                rank_tier=claim.rank_tier,
+                coaching_depth=claim.coaching_depth,
+                coaching_depth_profile=claim.coaching_depth_profile,
+                role_taxonomy_key=claim.role_taxonomy_key,
+                habit_pattern_key=claim.habit_pattern_key,
+                visible_limits=claim.visible_limits,
             )
         )
 
@@ -4100,6 +4554,15 @@ def synthesize_timeline_coach_card_report(
         known=primary_claim.known + positive_claim.known,
         inferred=primary_claim.inferred + positive_claim.inferred,
         unknown=tuple(dict.fromkeys(primary_claim.unknown + positive_claim.unknown)),
+        role=primary_claim.role,
+        rank_band=primary_claim.rank_band,
+        rank_context_source=primary_claim.rank_context_source,
+        rank_tier=primary_claim.rank_tier,
+        coaching_depth=primary_claim.coaching_depth,
+        coaching_depth_profile=primary_claim.coaching_depth_profile,
+        role_taxonomy_key=primary_claim.role_taxonomy_key,
+        habit_pattern_key=primary_claim.habit_pattern_key,
+        visible_limits=primary_claim.visible_limits,
     )
     review_window = _timeline_review_window_for_claim(
         candidate=candidate,
@@ -4207,6 +4670,15 @@ def write_vod_confirmed_claims_under_canonical_finding(
                 unknown=claim.unknown,
                 evidence_ref_ids=tuple(ref.id for ref in evidence_ref_rows),
                 data_limitations=claim.data_limitations,
+                role=claim.role,
+                rank_band=claim.rank_band,
+                rank_context_source=claim.rank_context_source,
+                rank_tier=claim.rank_tier,
+                coaching_depth=claim.coaching_depth,
+                coaching_depth_profile=claim.coaching_depth_profile,
+                role_taxonomy_key=claim.role_taxonomy_key,
+                habit_pattern_key=claim.habit_pattern_key,
+                visible_limits=claim.visible_limits,
                 memory_eligible=True,
             )
         )
@@ -4236,6 +4708,15 @@ def write_vod_confirmed_claims_under_canonical_finding(
         known=tuple(item for claim in claims for item in claim.known),
         inferred=tuple(item for claim in claims for item in claim.inferred),
         unknown=tuple(dict.fromkeys(item for claim in claims for item in claim.unknown)),
+        role=primary_claim.role,
+        rank_band=primary_claim.rank_band,
+        rank_context_source=primary_claim.rank_context_source,
+        rank_tier=primary_claim.rank_tier,
+        coaching_depth=primary_claim.coaching_depth,
+        coaching_depth_profile=primary_claim.coaching_depth_profile,
+        role_taxonomy_key=primary_claim.role_taxonomy_key,
+        habit_pattern_key=primary_claim.habit_pattern_key,
+        visible_limits=primary_claim.visible_limits,
         memory_eligible=True,
     )
     return VodConfirmedCanonicalFindingWriteResult(
@@ -4336,11 +4817,133 @@ def validate_vod_claim_evidence_compatibility(
     return tuple(decisions)
 
 
+def _structured_role_rank_mismatch_reasons(
+    claim: TimelineCandidateClaim,
+    *,
+    expected_role_rank_context: Mapping[str, object] | None,
+) -> tuple[str, ...]:
+    reasons: list[str] = []
+    supported_roles = frozenset(ROLE_BY_RIOT_POSITION.values())
+    if claim.role not in supported_roles:
+        reasons.append("Structured role metadata must use a supported ranked role.")
+
+    expected_role = _role_rank_context_value(expected_role_rank_context, "role")
+    if expected_role is not None and claim.role != expected_role:
+        reasons.append("Structured role metadata must match the selected ranked subject context.")
+
+    if claim.rank_band not in COACHING_DEPTH_PROFILES:
+        reasons.append("Structured rank-band metadata must use a supported rank band.")
+    else:
+        expected_depth = str(COACHING_DEPTH_PROFILES[claim.rank_band]["profile_key"])
+        if claim.coaching_depth != expected_depth:
+            reasons.append("Structured coaching depth must match the claim rank-band profile.")
+
+    expected_rank_band = _role_rank_context_value(expected_role_rank_context, "rank_band")
+    if expected_rank_band is not None and claim.rank_band != expected_rank_band:
+        reasons.append(
+            "Structured rank-band metadata must match the selected ranked subject context."
+        )
+
+    if claim.rank_context_source not in SUPPORTED_RANK_CONTEXT_SOURCES:
+        reasons.append("Structured rank context source is not supported.")
+
+    expected_rank_context_source = _role_rank_context_value(
+        expected_role_rank_context,
+        "rank_context_source",
+    )
+    if (
+        expected_rank_context_source is not None
+        and claim.rank_context_source != expected_rank_context_source
+    ):
+        reasons.append(
+            "Structured rank context source must match the selected ranked subject context."
+        )
+
+    expected_rank_tier = _role_rank_context_value(expected_role_rank_context, "rank_tier")
+    if expected_rank_tier is not None and claim.rank_tier != expected_rank_tier:
+        reasons.append(
+            "Structured rank tier metadata must match the selected ranked subject context."
+        )
+
+    if claim.rank_tier is not None:
+        try:
+            rank_tier_band = _rank_band_for_rank_tier(claim.rank_tier)
+        except RiotApiError:
+            reasons.append("Structured rank tier metadata must use a supported Riot tier.")
+        else:
+            if rank_tier_band != claim.rank_band:
+                reasons.append("Structured rank-band metadata must match the claim rank tier.")
+    elif claim.rank_context_source == "verified_riot_ranked_tier":
+        reasons.append("Verified rank context requires structured rank tier metadata.")
+
+    if claim.rank_context_source == "unknown" and claim.rank_tier is not None:
+        reasons.append("Unknown rank context cannot carry structured rank tier metadata.")
+
+    profile_rank_band = claim.coaching_depth_profile.get("rank_band")
+    profile_key = claim.coaching_depth_profile.get("profile_key")
+    if profile_rank_band is not None and profile_rank_band != claim.rank_band:
+        reasons.append("Structured coaching depth profile rank-band must match the claim.")
+    if profile_key is not None and profile_key != claim.coaching_depth:
+        reasons.append("Structured coaching depth profile key must match the claim depth.")
+
+    if not claim.role_taxonomy_key.startswith(f"{claim.role}_"):
+        reasons.append("Structured role taxonomy key must match the claim role.")
+    if not claim.habit_pattern_key.startswith(f"{claim.role}_"):
+        reasons.append("Structured habit pattern key must match the claim role.")
+
+    expected_coaching_depth = _role_rank_context_value(
+        expected_role_rank_context,
+        "coaching_depth",
+    )
+    if expected_coaching_depth is not None and claim.coaching_depth != expected_coaching_depth:
+        reasons.append("Structured coaching depth must match the selected ranked subject context.")
+
+    expected_role_taxonomy_key = _role_rank_context_value(
+        expected_role_rank_context,
+        "role_taxonomy_key",
+    )
+    if (
+        expected_role_taxonomy_key is not None
+        and claim.role_taxonomy_key != expected_role_taxonomy_key
+    ):
+        reasons.append(
+            "Structured role taxonomy key must match the selected reviewed-window context."
+        )
+
+    expected_habit_pattern_key = _role_rank_context_value(
+        expected_role_rank_context,
+        "habit_pattern_key",
+    )
+    if (
+        expected_habit_pattern_key is not None
+        and claim.habit_pattern_key != expected_habit_pattern_key
+    ):
+        reasons.append(
+            "Structured habit pattern key must match the selected reviewed-window context."
+        )
+
+    for evidence_ref in claim.evidence_refs:
+        compatibility = evidence_ref.compatibility
+        for key, claim_value in (
+            ("role", claim.role),
+            ("rank_band", claim.rank_band),
+            ("coaching_depth", claim.coaching_depth),
+        ):
+            compatibility_value = compatibility.get(key)
+            if compatibility_value is not None and compatibility_value != claim_value:
+                reasons.append(
+                    f"Structured evidence compatibility {key} must match the claim metadata."
+                )
+
+    return tuple(dict.fromkeys(reasons))
+
+
 def validate_timeline_candidate_claims(
     *,
     tenant_id: str,
     user_id: str,
     claims: tuple[TimelineCandidateClaim, ...],
+    expected_role_rank_context: Mapping[str, object] | None = None,
 ) -> TimelineCandidateClaimValidationResult:
     checks: list[TimelineCandidateClaimQualityCheck] = []
     for claim in claims:
@@ -4495,9 +5098,25 @@ def validate_timeline_candidate_claims(
                     gate_class="model_structured_output",
                     error_code="candidate_claim_role_rank_mismatch",
                     reason=(
-                        "Candidate claims for the ranked ADC wedge cannot assert another role "
-                        "or unsupported rank context."
+                        "Candidate claims for the ranked reviewed-moment wedge cannot assert an "
+                        "unsupported role or rank context."
                     ),
+                )
+            )
+
+        for mismatch_reason in _structured_role_rank_mismatch_reasons(
+            claim,
+            expected_role_rank_context=expected_role_rank_context,
+        ):
+            checks.append(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    claim_id=claim.id,
+                    check_id="T-L2-CC-021",
+                    gate_class="model_structured_output",
+                    error_code="candidate_claim_role_rank_mismatch",
+                    reason=mismatch_reason,
                 )
             )
 
@@ -4910,6 +5529,15 @@ def _timeline_reviewed_moment(
         positive_finding_id=positive_claim.finding_id,
         primary_habit_id=habit_id,
         quality_status="passed",
+        role=finding.role,
+        rank_band=finding.rank_band,
+        rank_context_source=finding.rank_context_source,
+        rank_tier=finding.rank_tier,
+        coaching_depth=finding.coaching_depth,
+        coaching_depth_profile=finding.coaching_depth_profile,
+        role_taxonomy_key=finding.role_taxonomy_key,
+        habit_pattern_key=finding.habit_pattern_key,
+        visible_limits=finding.visible_limits,
     )
 
 
@@ -4930,6 +5558,13 @@ def _timeline_player_match_report(
     habit = {
         "id": normalized_row_id("primary-next-game-habit", finding.id, primary_claim.id),
         "source_claim_id": primary_claim.id,
+        "role": finding.role,
+        "rank_band": finding.rank_band,
+        "rank_context_source": finding.rank_context_source,
+        "rank_tier": finding.rank_tier,
+        "coaching_depth": finding.coaching_depth,
+        "role_taxonomy_key": finding.role_taxonomy_key,
+        "habit_pattern_key": finding.habit_pattern_key,
         "habit_text": (
             "Before the next comparable objective timer, choose reset/fight timing that "
             "keeps you available."
@@ -4953,6 +5588,16 @@ def _timeline_player_match_report(
         "input_digest": input_digest,
         "supersedes_report_id": None,
         "analysis_level": "timeline_supported_coach_card",
+        "role": finding.role,
+        "rank_band": finding.rank_band,
+        "rank_context_source": finding.rank_context_source,
+        "rank_tier": finding.rank_tier,
+        "coaching_depth": finding.coaching_depth,
+        "coaching_depth_profile": dict(finding.coaching_depth_profile),
+        "role_taxonomy_key": finding.role_taxonomy_key,
+        "habit_pattern_key": finding.habit_pattern_key,
+        "visible_limits": list(finding.visible_limits),
+        "role_rank_context": _role_rank_context_payload(finding),
         "reviewed_moment_id": reviewed_moment.id,
         "review_window_id": review_window.id,
         "review_window": review_window.as_dict(),
@@ -4978,6 +5623,9 @@ def _timeline_player_match_report(
                 "evidence_ref_ids": list(positive_claim.evidence_ref_ids),
             },
             "primary_next_game_habit": habit,
+            "role_rank_context": _role_rank_context_payload(finding),
+            "role_taxonomy_key": finding.role_taxonomy_key,
+            "habit_pattern_key": finding.habit_pattern_key,
             "known": list(finding.known),
             "inferred": list(finding.inferred),
             "unknown": list(finding.unknown),
@@ -4986,6 +5634,8 @@ def _timeline_player_match_report(
             "evidence_used": [ref.evidence_item_id for ref in claim_evidence_refs],
             "evidence_missing": ["uploaded_player_pov_vod"],
             "limitations": list(finding.unknown),
+            "visible_limits": list(finding.visible_limits),
+            "rank_context_source": finding.rank_context_source,
             "source_object_ids": sorted(
                 {
                     ref.evidence_item_source_object_id
@@ -5024,6 +5674,15 @@ def _timeline_player_match_report(
         publication_status="published",
         quality_status="passed",
         generator_version=L2_TIMELINE_REPORT_GENERATOR_VERSION,
+        role=finding.role,
+        rank_band=finding.rank_band,
+        rank_context_source=finding.rank_context_source,
+        rank_tier=finding.rank_tier,
+        coaching_depth=finding.coaching_depth,
+        coaching_depth_profile=finding.coaching_depth_profile,
+        role_taxonomy_key=finding.role_taxonomy_key,
+        habit_pattern_key=finding.habit_pattern_key,
+        visible_limits=finding.visible_limits,
     )
 
 
@@ -5051,6 +5710,15 @@ def validate_timeline_report_schema(
         ("claim_evidence_ref_ids", list(report.claim_evidence_ref_ids)),
         ("publication_status", report.publication_status),
         ("quality_status", report.quality_status),
+        ("role", report.role),
+        ("rank_band", report.rank_band),
+        ("rank_context_source", report.rank_context_source),
+        ("rank_tier", report.rank_tier),
+        ("coaching_depth", report.coaching_depth),
+        ("role_taxonomy_key", report.role_taxonomy_key),
+        ("habit_pattern_key", report.habit_pattern_key),
+        ("visible_limits", list(report.visible_limits)),
+        ("role_rank_context", _role_rank_context_payload(report)),
         ("future_surfaces_enabled", list(report.future_surfaces_enabled)),
     )
     for key, expected in expected_pairs:
@@ -5069,6 +5737,8 @@ def validate_timeline_report_schema(
         errors.append("missing_input_digest")
     if report.supersedes_report_id is not None:
         errors.append("l2_timeline_report_must_not_mutate_prior_revision")
+    if payload.get("coaching_depth_profile") != dict(report.coaching_depth_profile):
+        errors.append("coaching_depth_profile_mismatch")
 
     data_receipt = payload.get("data_receipt")
     if not isinstance(data_receipt, Mapping):
@@ -5222,6 +5892,17 @@ def _validate_primary_next_game_habit_mapping(
         errors.append("primary_habit_attempt_window_mismatch")
     if habit.get("memory_written") is not False:
         errors.append("primary_habit_memory_written")
+    for key, expected in (
+        ("role", report.role),
+        ("rank_band", report.rank_band),
+        ("rank_context_source", report.rank_context_source),
+        ("rank_tier", report.rank_tier),
+        ("coaching_depth", report.coaching_depth),
+        ("role_taxonomy_key", report.role_taxonomy_key),
+        ("habit_pattern_key", report.habit_pattern_key),
+    ):
+        if habit.get(key) != expected:
+            errors.append(f"primary_habit_{key}_mismatch")
     if coach_card_primary_habit is None:
         errors.append("coach_card_primary_habit_missing")
     elif dict(coach_card_primary_habit) != dict(habit):
@@ -5245,6 +5926,14 @@ def _validate_reviewed_moment_mapping(
         ("source_mode", "timeline_supported_coach_card"),
         ("primary_finding_id", report.primary_finding_id),
         ("quality_status", report.quality_status),
+        ("role", report.role),
+        ("rank_band", report.rank_band),
+        ("rank_context_source", report.rank_context_source),
+        ("rank_tier", report.rank_tier),
+        ("coaching_depth", report.coaching_depth),
+        ("role_taxonomy_key", report.role_taxonomy_key),
+        ("habit_pattern_key", report.habit_pattern_key),
+        ("visible_limits", report.visible_limits),
     )
     for key, expected in expected_values:
         if reviewed_moment.get(key) != expected:
@@ -5284,6 +5973,14 @@ def _validate_review_window_mapping(
         ("source_mode", "riot_timeline"),
         ("evidence_scope", L1EvidenceScope.RIOT_TIMELINE.value),
         ("status", "candidate"),
+        ("role", report.role),
+        ("rank_band", report.rank_band),
+        ("rank_context_source", report.rank_context_source),
+        ("rank_tier", report.rank_tier),
+        ("coaching_depth", report.coaching_depth),
+        ("role_taxonomy_key", report.role_taxonomy_key),
+        ("habit_pattern_key", report.habit_pattern_key),
+        ("visible_limits", report.visible_limits),
     )
     for key, expected in expected_values:
         if review_window.get(key) != expected:
@@ -5415,6 +6112,15 @@ def _timeline_primary_improvement_claim(
                 ref_role="primary",
             ),
         ),
+        role=review_window.role,
+        rank_band=review_window.rank_band,
+        rank_context_source=review_window.rank_context_source,
+        rank_tier=review_window.rank_tier,
+        coaching_depth=review_window.coaching_depth,
+        coaching_depth_profile=review_window.coaching_depth_profile,
+        role_taxonomy_key=review_window.role_taxonomy_key,
+        habit_pattern_key=review_window.habit_pattern_key,
+        visible_limits=review_window.visible_limits,
     )
 
 
@@ -5453,6 +6159,7 @@ def _timeline_positive_behavior_claim(
         return None
 
     review_window_id = selected_windows[0].id if selected_windows else "match_summary"
+    role_context_source = selected_windows[0] if selected_windows else candidate.user_match_subject
     claim_id = normalized_row_id(
         "timeline-candidate-claim",
         candidate.user_match_subject.id,
@@ -5506,6 +6213,15 @@ def _timeline_positive_behavior_claim(
                 ref_role="primary",
             ),
         ),
+        role=role_context_source.role,
+        rank_band=role_context_source.rank_band,
+        rank_context_source=role_context_source.rank_context_source,
+        rank_tier=role_context_source.rank_tier,
+        coaching_depth=role_context_source.coaching_depth,
+        coaching_depth_profile=role_context_source.coaching_depth_profile,
+        role_taxonomy_key=role_context_source.role_taxonomy_key,
+        habit_pattern_key=role_context_source.habit_pattern_key,
+        visible_limits=role_context_source.visible_limits,
     )
 
 
@@ -5533,6 +6249,14 @@ def _timeline_candidate_claim_evidence_ref(
             "compatible": True,
             "support_label": evidence.support_label,
             "evidence_scope": "riot_timeline",
+            "role": evidence.role,
+            "rank_band": evidence.rank_band,
+            "rank_context_source": evidence.rank_context_source,
+            "rank_tier": evidence.rank_tier,
+            "coaching_depth": evidence.coaching_depth,
+            "role_taxonomy_key": evidence.role_taxonomy_key,
+            "habit_pattern_key": evidence.habit_pattern_key,
+            "visible_limits": list(evidence.visible_limits),
             "player_pov_required": False,
             "player_pov_available": False,
             "reason": "Riot timeline evidence can support timeline/stat candidate claims only.",
@@ -5738,10 +6462,10 @@ def pick_compact_eligible_matches(
 
     picks: list[CompactEligibleMatchPick] = []
     rejected_match_ids: list[str] = []
-    filter_decisions: list[RankedAdcMatchFilterDecision] = []
+    filter_decisions: list[RankedRoleMatchFilterDecision] = []
 
     for candidate in candidates:
-        filter_decision = filter_ranked_adc_match_candidate(
+        filter_decision = filter_ranked_role_match_candidate(
             tenant_id=tenant_id,
             user_id=user_id,
             candidate=candidate,
@@ -5794,8 +6518,16 @@ def pick_compact_eligible_matches(
                 selection_score=selection_score,
                 selection_reason=(
                     f"{primary_window.window_type} is the highest-signal L1 review window "
-                    "for this ranked bottom-lane match."
+                    f"for this ranked {filter_decision.subject_position.lower()} match."
                 ),
+                role=primary_window.role,
+                rank_band=primary_window.rank_band,
+                rank_context_source=primary_window.rank_context_source,
+                rank_tier=primary_window.rank_tier,
+                coaching_depth=primary_window.coaching_depth,
+                role_taxonomy_key=primary_window.role_taxonomy_key,
+                habit_pattern_key=primary_window.habit_pattern_key,
+                visible_limits=primary_window.visible_limits,
             )
         )
 
@@ -5817,58 +6549,88 @@ def pick_compact_eligible_matches(
     )
 
 
-def filter_ranked_adc_match_candidate(
+SUPPORTED_RANKED_ROLE_POSITIONS: Final[frozenset[str]] = frozenset(
+    {"TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"}
+)
+
+
+def filter_ranked_role_match_candidate(
     *,
     tenant_id: str,
     user_id: str,
     candidate: DerivedMatchCandidate,
-) -> RankedAdcMatchFilterDecision:
+) -> RankedRoleMatchFilterDecision:
     _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
 
     subject_participant = _subject_participant(
         candidate.participants,
         candidate.user_match_subject.participant_id,
     )
-    subject_position = _ranked_adc_subject_position(subject_participant)
+    subject_position = _ranked_subject_position(subject_participant)
+    subject = candidate.user_match_subject
     if candidate.match.queue_scope not in {
         MatchQueueScope.RANKED_SOLO_DUO.value,
         MatchQueueScope.RANKED_FLEX.value,
     }:
-        return RankedAdcMatchFilterDecision(
+        return RankedRoleMatchFilterDecision(
             riot_match_id=candidate.match.riot_match_id,
             tenant_id=tenant_id,
             user_id=user_id,
             eligible=False,
             reason_code="unsupported_queue",
-            reason="Only ranked solo/duo and ranked flex matches enter the L1 ADC picker.",
+            reason="Only ranked solo/duo and ranked flex matches enter the L1 role picker.",
             queue_scope=candidate.match.queue_scope,
             subject_position=subject_position,
             champion_name=subject_participant.champion_name,
+            role=subject.role,
+            rank_band=subject.rank_band,
+            rank_context_source=subject.rank_context_source,
+            rank_tier=subject.rank_tier,
+            coaching_depth=subject.coaching_depth,
+            role_taxonomy_key=subject.role_taxonomy_key,
+            habit_pattern_key=subject.habit_pattern_key,
+            visible_limits=subject.visible_limits,
         )
 
-    if subject_position != "BOTTOM":
-        return RankedAdcMatchFilterDecision(
+    if subject_position not in SUPPORTED_RANKED_ROLE_POSITIONS:
+        return RankedRoleMatchFilterDecision(
             riot_match_id=candidate.match.riot_match_id,
             tenant_id=tenant_id,
             user_id=user_id,
             eligible=False,
-            reason_code="subject_not_bottom",
-            reason="The selected participant is not the ranked bottom-lane subject.",
+            reason_code="unsupported_role_position",
+            reason="The selected participant is not mapped to a supported ranked role.",
             queue_scope=candidate.match.queue_scope,
             subject_position=subject_position,
             champion_name=subject_participant.champion_name,
+            role=subject.role,
+            rank_band=subject.rank_band,
+            rank_context_source=subject.rank_context_source,
+            rank_tier=subject.rank_tier,
+            coaching_depth=subject.coaching_depth,
+            role_taxonomy_key=subject.role_taxonomy_key,
+            habit_pattern_key=subject.habit_pattern_key,
+            visible_limits=subject.visible_limits,
         )
 
-    return RankedAdcMatchFilterDecision(
+    return RankedRoleMatchFilterDecision(
         riot_match_id=candidate.match.riot_match_id,
         tenant_id=tenant_id,
         user_id=user_id,
         eligible=True,
-        reason_code="eligible_ranked_adc",
-        reason="Ranked bottom-lane subject is eligible for the L1 ADC reviewed-moment picker.",
+        reason_code="eligible_ranked_role",
+        reason="Ranked subject role is eligible for the L1 reviewed-moment picker.",
         queue_scope=candidate.match.queue_scope,
         subject_position=subject_position,
         champion_name=subject_participant.champion_name,
+        role=subject.role,
+        rank_band=subject.rank_band,
+        rank_context_source=subject.rank_context_source,
+        rank_tier=subject.rank_tier,
+        coaching_depth=subject.coaching_depth,
+        role_taxonomy_key=subject.role_taxonomy_key,
+        habit_pattern_key=subject.habit_pattern_key,
+        visible_limits=subject.visible_limits,
     )
 
 
@@ -5908,9 +6670,11 @@ def _subject_participant(
     return subject_participant
 
 
-def _ranked_adc_subject_position(participant: NormalizedMatchParticipantRow) -> str:
-    if participant.team_position == "BOTTOM" or participant.individual_position == "BOTTOM":
-        return "BOTTOM"
+def _ranked_subject_position(participant: NormalizedMatchParticipantRow) -> str:
+    for position in (participant.team_position, participant.individual_position):
+        normalized = position.strip().upper()
+        if normalized in SUPPORTED_RANKED_ROLE_POSITIONS:
+            return normalized
     return participant.team_position or participant.individual_position or "UNKNOWN"
 
 
@@ -6400,7 +7164,7 @@ def l1_import_qa_gate() -> dict[str, object]:
         "layer": "L1",
         "status": "ready_for_import_qa",
         "post_game_only": True,
-        "vertical_goal": "import ranked matches and identify ranked ADC review windows",
+        "vertical_goal": "import ranked matches and identify role-specific review windows",
         "required_gate_ids": (
             "T-L1-UX-016",
             "T-L1-E2E-001",
@@ -6427,7 +7191,7 @@ def l1_import_qa_gate() -> dict[str, object]:
             "retry_after_header_respected": True,
             "rate_limit_types_preserved": True,
             "idempotency_scope": "tenant_user_puuid_route_start_count_queue",
-            "ranked_adc_filter_before_selection": True,
+            "ranked_role_filter_before_selection": True,
             "candidate_selector_order": "deterministic_weighted",
         },
         "claims_generated": False,

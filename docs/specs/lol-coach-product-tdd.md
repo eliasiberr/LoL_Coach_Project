@@ -2727,7 +2727,7 @@ Quality retries are state-machine-like flows. They must be integration tests whe
 |---|---|---|---|
 | Missing evidence refs retry then downgrade/remove | T-L2-IT-900 | FR-§9.8-055, FR-§9.8-070, FR-§9.8-077, FR-CC-007, FR-CC-009 | Seed a candidate claim without evidence refs; run the quality pipeline once and assert evidence attachment is retried. If the retry still lacks refs, assert the finding is downgraded or removed, the report can publish only without the unsupported claim, and persisted quality rows record both attempts. |
 | Missing positive observation searches same-match positives | T-L2-IT-901 | FR-§9.8-056, FR-§9.8-074, FR-CC-009 | Seed a reviewed match with and without evidenced positive candidates; assert the pipeline first searches same-match positives, selects an evidenced strength when present, and otherwise marks positive evidence as `limited_data` without inventing praise. |
-| Unsupported role/rank claim regenerates affected module | T-L2-IT-902 | FR-§9.8-057, FR-§9.8-072, FR-CC-009 | Seed an ADC report candidate containing an unsupported role/rank claim; assert only the affected module is regenerated with stricter role/rank context, old invalid prose is not published, and the persisted attempt chain links original and retry attempts. |
+| Unsupported role/rank claim regenerates affected module | T-L2-IT-902 | FR-§9.8-057, FR-§9.8-072, FR-CC-009 | Seed a role/rank report candidate containing unsupported advice for the target role or rank band; assert only the affected module is regenerated with stricter role/rank context, old invalid prose is not published, and the persisted attempt chain links original and retry attempts. |
 | Overlong report reranks and collapses | T-L2-IT-903 | FR-§9.8-058, FR-§9.8-075, FR-§9.8-076 | Seed too many candidate findings and an overlong final prose draft; assert rerank/collapse runs before publication, low-impact findings move to notes or suppress, and the primary habit remains unique. |
 | Live-advice violation fails closed | T-L2-IT-904 | FR-§9.8-059, FR-§9.8-060, FR-CC-001, FR-CC-006, FR-CC-009 | Seed a candidate containing live tactical advice, hidden-information claims, cross-user evidence, deleted-source evidence, or alternate-MMR language; assert report publication fails, no retry occurs until prompt/schema correction metadata is present, and no model output reaches report/chat/memory context. |
 
@@ -2900,14 +2900,14 @@ These append-only test IDs were added after the first whole-plan TDD pass to pin
 | Exhaustive not-yet-post-game compliance matrix | T-CC-CC-900 | FR-CC-001, FR-CC-006, FR-§1.0-008, FR-§1.0-009, FR-§3.5-004, FR-§9.8-060, FR-§9.9-023, FR-§14.3-025, FR-§14.6-013 | For `source_session.state in created, ingesting, unfinalized`, hit every coaching-capable endpoint and worker scheduler path: report generation, Coach Card rendering, evidence drawer, VOD/replay analysis scheduling, chat retrieval/answer, Current Habit mutation, memory promotion, share/export, and model-context assembly. Assert HTTP 4xx with `error_code=not_yet_post_game`; workers claim zero jobs; chat retrieval SQL excludes states outside `post_game_eligible`, `processing`, and `published`. |
 | Missing evidence retry/downgrade flow | T-L2-IT-900 | FR-§9.8-055, FR-§9.8-070, FR-§9.8-077, FR-CC-007, FR-CC-009 | Run the quality pipeline against a candidate claim missing evidence refs; assert evidence attachment retries once, persistent quality rows record both attempts, and unsupported claims are downgraded or removed before publication. |
 | Missing positive retry/limited-data flow | T-L2-IT-901 | FR-§9.8-056, FR-§9.8-074, FR-CC-009 | Run the quality pipeline with and without same-match evidenced positives; assert it uses evidenced strengths when present and marks limited_data without invented praise when absent. |
-| Unsupported role/rank retry flow | T-L2-IT-902 | FR-§9.8-057, FR-§9.8-072, FR-CC-009 | Run the quality pipeline on an ADC report candidate containing unsupported role/rank advice; assert only the affected module regenerates with stricter context and invalid prose cannot publish. |
+| Unsupported role/rank retry flow | T-L2-IT-902 | FR-§9.8-057, FR-§9.8-072, FR-CC-009 | Run the quality pipeline on a top/jungle/mid/ADC/support report candidate containing unsupported role/rank advice; assert only the affected module regenerates with stricter context and invalid prose cannot publish. |
 | Overlong report rerank/collapse flow | T-L2-IT-903 | FR-§9.8-058, FR-§9.8-075, FR-§9.8-076 | Run the quality pipeline on an overlong report; assert low-impact findings collapse before publication and one primary habit remains dominant. |
 | Live-advice fail-closed flow | T-L2-IT-904 | FR-§9.8-059, FR-§9.8-060, FR-CC-001, FR-CC-006, FR-CC-009 | Run the quality pipeline on live-advice/hidden-information/cross-user/deleted-source/alternate-MMR violations; assert fail-closed behavior and no retry until prompt/schema correction metadata exists. |
 | Primary habit publication constraint | T-L2-IT-905 | FR-§9.8-007, FR-§9.8-077, FR-CC-009 | Attempt report publication with zero primary habits and with multiple primary habits; assert transaction rollback, quality-check failure row, and no published report revision. |
 | Replay render alternate transition matrix | T-L3B-IT-900 | FR-§10.0-008, FR-§10.3-004, FR-§10.3-005, FR-§10.3-014, FR-§16-L3B-034 | Parametrize `leased -> failed_retryable`, `leased -> failed_final`, `* -> needs_supported_environment`, `* -> needs_user_fallback_video`, and `* -> cancel_requested -> cancelled`; assert retry, fallback, cancellation, credit, lease, and audit semantics for each state. |
 | Source-deleted transition from every state | T-L3A-IT-904 | FR-CC-004, FR-§7.1-014, FR-§10.0-008, FR-§10.1-034 | For every non-terminal state in all five VOD/replay machines, delete the source and assert synchronous retrieval disablement, worker lease cancellation, signed URL revocation, evidence/write suppression, and durable `source_deleted` or `deleted` state. |
 | State transition manifest sync | T-L3A-IT-905 | FR-§10.0-008 | Load the implementation transition manifest and compare it to PLAN.md §10.0 anchors; assert every transition string has one test ID and no implementation-only transition exists without a TDD row. |
-| Coach Card generation latency | T-L2-PERF-900 | FR-§1.4-008, FR-§9.8-049, FR-§16-L2-001 | Generate timeline-supported Coach Cards from seeded ranked ADC fixtures under cassette replay; record P50/P95 end-to-end job latency and fail if the configured interactive-beta budget is exceeded. |
+| Coach Card generation latency | T-L2-PERF-900 | FR-§1.4-008, FR-§9.8-049, FR-§16-L2-001 | Generate timeline-supported Coach Cards from seeded ranked role fixtures under cassette replay; record P50/P95 end-to-end job latency and fail if the configured interactive-beta budget is exceeded. |
 | Warm report page LCP | T-L2-UX-900 | FR-§12.4-018, FR-§16-L2-002 | With warm backend/cache and seeded report payload, run Playwright performance measurement and assert report-page LCP is under 2 seconds while verdict, positive behavior, and habit are visible. |
 | Primary habit first viewport | T-L2-UX-901 | FR-§9.8-007, FR-§9.8-032, FR-§16-L2-002 | Render the report page at mobile and desktop widths; assert the one primary next-game habit appears with verdict and positive behavior in the first viewport before secondary material. |
 | Riot 429 retry/idempotency | T-L1-IT-900 | FR-§4.2-004, FR-§14.2-006, FR-§16-L1-006 | Mock Riot 429 responses with retry headers; assert the importer backs off, preserves idempotency keys, stores one raw snapshot per payload hash, and never double-creates derived metrics or review windows. |
@@ -3291,7 +3291,7 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L5-CC-003 | L5 | CC | T1 | FR-§5.2-005 | Requirement acceptance: FR-§5.2-005 | Full post-game analysis from Riot match and timeline data. |
 | T-L5-IT-002 | L5 | IT | T2/T3 | FR-§5.2-006 | Requirement acceptance: FR-§5.2-006 | Unlimited match import. |
 | T-L5-PERF-002 | L5 | PERF | T4 | FR-§5.2-007 | Requirement acceptance: FR-§5.2-007 | Full AI Coach Cards and reports within a generous monthly fair-use cap. |
-| T-L5-UT-025 | L5 | UT | T1 | FR-§5.2-008 | Requirement acceptance: FR-§5.2-008 | Role-specific feedback, starting with ranked ADC. |
+| T-L5-UT-025 | L5 | UT | T1 | FR-§5.2-008 | Requirement acceptance: FR-§5.2-008 | Role-specific feedback for top, jungle, mid, ADC, and support. |
 | T-L5-UT-026 | L5 | UT | T1 | FR-§5.2-009 | Requirement acceptance: FR-§5.2-009 | Champion-specific benchmarks where evidence quality is high enough. |
 | T-L5-UT-027 | L5 | UT | T1 | FR-§5.2-010 | Requirement acceptance: FR-§5.2-010 | CS/min tracker by game phase and over time. |
 | T-L5-UX-019 | L5 | UX | T1 | FR-§5.2-011 | Requirement acceptance: FR-§5.2-011 | Build and rune notes only when they materially affect the reviewed moment, habit, matchup plan, or win-condition read. |
@@ -3650,20 +3650,20 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L0-UT-095 | L0 | UT | T1 | FR-§8.3-048 | Requirement acceptance: FR-§8.3-048 | Dense metrics belong in supporting shelves unless they directly explain the verdict. |
 | T-L0-UT-096 | L0 | UT | T1 | FR-§8.3-049 | Requirement acceptance: FR-§8.3-049 | Category tabs and filters should not be the main reading path for a single match report. |
 | T-L0-UT-097 | L0 | UT | T1 | FR-§8.3-050 | Requirement acceptance: FR-§8.3-050 | The user should be able to answer three questions within 20 seconds: what was the main verdict, what should I do differently next game, and what evidence supports it? |
-| T-L4-UT-001 | L4 | UT | T1 | FR-§8.4-001 | Requirement acceptance: FR-§8.4-001 | \`adc_death_before_objective\` |
-| T-L4-UT-002 | L4 | UT | T1 | FR-§8.4-002 | Requirement acceptance: FR-§8.4-002 | \`adc_unsafe_fight_entry\` |
-| T-L4-UT-003 | L4 | UT | T1 | FR-§8.4-003 | Requirement acceptance: FR-§8.4-003 | \`adc_farm_drop_after_lane\` |
-| T-L4-UT-004 | L4 | UT | T1 | FR-§8.4-004 | Requirement acceptance: FR-§8.4-004 | \`adc_bad_reset_before_fight\` |
-| T-L4-UT-005 | L4 | UT | T1 | FR-§8.4-005 | Requirement acceptance: FR-§8.4-005 | \`adc_disciplined_fight_entry_positive\` |
-| T-L4-UT-006 | L4 | UT | T1 | FR-§8.4-006 | Requirement acceptance: FR-§8.4-006 | \`death_before_objective\` |
-| T-L4-UT-007 | L4 | UT | T1 | FR-§8.4-007 | Requirement acceptance: FR-§8.4-007 | \`late_recall_before_objective\` |
-| T-L4-UT-008 | L4 | UT | T1 | FR-§8.4-008 | Requirement acceptance: FR-§8.4-008 | \`cs_drop_after_lane\` |
-| T-L4-UT-009 | L4 | UT | T1 | FR-§8.4-009 | Requirement acceptance: FR-§8.4-009 | \`wrong_side_pathing\` |
-| T-L4-UT-010 | L4 | UT | T1 | FR-§8.4-010 | Requirement acceptance: FR-§8.4-010 | \`bad_wave_roam\` |
-| T-L4-UT-011 | L4 | UT | T1 | FR-§8.4-011 | Requirement acceptance: FR-§8.4-011 | \`suboptimal_defensive_item_timing\` |
-| T-L4-UT-012 | L4 | UT | T1 | FR-§8.4-012 | Requirement acceptance: FR-§8.4-012 | \`poor_support_roam_timing\` |
-| T-L4-UT-013 | L4 | UT | T1 | FR-§8.4-013 | Requirement acceptance: FR-§8.4-013 | \`adc_frontline_positioning\` |
-| T-L4-UT-014 | L4 | UT | T1 | FR-§8.4-014 | Requirement acceptance: FR-§8.4-014 | \`good_reset_discipline\` |
+| T-L4-UT-001 | L4 | UT | T1 | FR-§8.4-001 | Requirement acceptance: FR-§8.4-001 | \`top_reset_or_hover_before_objective\` |
+| T-L4-UT-002 | L4 | UT | T1 | FR-§8.4-002 | Requirement acceptance: FR-§8.4-002 | \`top_trade_after_cooldown_check\` |
+| T-L4-UT-003 | L4 | UT | T1 | FR-§8.4-003 | Requirement acceptance: FR-§8.4-003 | \`jungle_reset_before_spawn_timer\` |
+| T-L4-UT-004 | L4 | UT | T1 | FR-§8.4-004 | Requirement acceptance: FR-§8.4-004 | \`jungle_check_lane_priority_before_crossing_river\` |
+| T-L4-UT-005 | L4 | UT | T1 | FR-§8.4-005 | Requirement acceptance: FR-§8.4-005 | \`mid_reset_before_objective_timer\` |
+| T-L4-UT-006 | L4 | UT | T1 | FR-§8.4-006 | Requirement acceptance: FR-§8.4-006 | \`mid_push_or_reset_before_roam\` |
+| T-L4-UT-007 | L4 | UT | T1 | FR-§8.4-007 | Requirement acceptance: FR-§8.4-007 | \`adc_reset_before_objective\` |
+| T-L4-UT-008 | L4 | UT | T1 | FR-§8.4-008 | Requirement acceptance: FR-§8.4-008 | \`adc_trade_only_with_support_sync\` |
+| T-L4-UT-009 | L4 | UT | T1 | FR-§8.4-009 | Requirement acceptance: FR-§8.4-009 | \`adc_wait_for_threat_before_damage_window\` |
+| T-L4-UT-010 | L4 | UT | T1 | FR-§8.4-010 | Requirement acceptance: FR-§8.4-010 | \`support_sync_reset_or_roam_timer\` |
+| T-L4-UT-011 | L4 | UT | T1 | FR-§8.4-011 | Requirement acceptance: FR-§8.4-011 | \`support_setup_vision_before_objective\` |
+| T-L4-UT-012 | L4 | UT | T1 | FR-§8.4-012 | Requirement acceptance: FR-§8.4-012 | \`support_choose_peel_or_engage_before_fight\` |
+| T-L4-UT-013 | L4 | UT | T1 | FR-§8.4-013 | Requirement acceptance: FR-§8.4-013 | \`top_enter_fight_after_team_ready\` |
+| T-L4-UT-014 | L4 | UT | T1 | FR-§8.4-014 | Requirement acceptance: FR-§8.4-014 | \`adc_play_front_to_back_until_threat_spent\` |
 | T-L4-UX-001 | L4 | UX | T1 | FR-§8.4-015 | Requirement acceptance: FR-§8.4-015 | A report or VOD review creates one or more evidence-backed \`coaching_claims\` inside a durable finding. |
 | T-L4-UT-015 | L4 | UT | T1 | FR-§8.4-016 | Requirement acceptance: FR-§8.4-016 | Memory promotion evaluates claim-level support labels, evidence refs, source lifecycle status, subject verification, and finding quality. |
 | T-L4-SEC-001 | L4 | SEC | T2/T3 | FR-§8.4-017 | Requirement acceptance: FR-§8.4-017 | The finding or claim is mapped to a normalized \`pattern_key\`. |
@@ -3881,8 +3881,8 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L2-UT-232 | L2 | UT | T1 | FR-§9.4-002 | Requirement acceptance: FR-§9.4-002 | Gold/Platinum: add tempo, resets, objective setup, side-lane decisions. |
 | T-L2-UT-233 | L2 | UT | T1 | FR-§9.4-003 | Requirement acceptance: FR-§9.4-003 | Emerald/Diamond: add matchup detail, wave manipulation, jungle tracking, fight selection. |
 | T-L2-CT-003 | L2 | CT | T2/T3 | FR-§9.4-004 | Requirement acceptance: FR-§9.4-004 | Master+: add small timing windows, comp identity, pressure conversion, high-confidence VOD-specific critique. |
-| T-L2-IT-014 | L2 | IT | T2/T3 | FR-§9.4-005 | Requirement acceptance: FR-§9.4-005 | The first coaching-quality target should be Gold through Emerald ranked solo queue, matching the initial ADC/bot carry segment. |
-| T-L2-UX-053 | L2 | UX | T1 | FR-§9.4-006 | Requirement acceptance: FR-§9.4-006 | Early reports may support all roles at a basic level, but the first high-quality heuristics, examples, quality gates, and report UI should focus on ADC/bot carry. Jungle becomes the second role after the reviewed-moment loop proves quality. |
+| T-L2-IT-014 | L2 | IT | T2/T3 | FR-§9.4-005 | Requirement acceptance: FR-§9.4-005 | The first coaching-quality target should include all ranked roles and all rank bands, with early QA weighted toward Gold-Emerald while preserving explicit low-rank and high-rank calibration fixtures. |
+| T-L2-UX-053 | L2 | UX | T1 | FR-§9.4-006 | Requirement acceptance: FR-§9.4-006 | Early reports must support top, jungle, mid, ADC, and support as first-class role contexts; deep VOD-style role/rank analysis is delivered through the selected-window role/rank depth track, not deferred as ADC-first expansion. |
 | T-L2-UT-234 | L2 | UT | T1 | FR-§9.4-007 | Requirement acceptance: FR-§9.4-007 | Master+ specificity should be explicitly marked as limited until VOD reasoning, high-quality matchup knowledge, and local-log timing are strong enough to avoid shallow advice. |
 | T-L2-UT-235 | L2 | UT | T1 | FR-§9.5-001 | Requirement acceptance: FR-§9.5-001 | Matchup identity: weak side, strong side, scaling, split-push, front-line, or carry. |
 | T-L2-UT-236 | L2 | UT | T1 | FR-§9.5-002 | Requirement acceptance: FR-§9.5-002 | Wave control: when to freeze, slow push, crash, proxy, or bounce. |
@@ -4338,7 +4338,7 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L0-PERF-003 | L0 | PERF | T4 | FR-§12.1-010 | Requirement acceptance: FR-§12.1-010 | Optional native/local capture. |
 | T-L2.5-UX-001 | L2.5 | UX | T1 | FR-§12.2-001 | Requirement acceptance: FR-§12.2-001 | Start Review. |
 | T-L2.5-CC-001 | L2.5 | CC | T1 | FR-§12.2-002 | Requirement acceptance: FR-§12.2-002 | Link account through RSO when available or use clearly labeled manual Riot ID lookup preview. |
-| T-L2.5-IT-001 | L2.5 | IT | T2/T3 | FR-§12.2-003 | Requirement acceptance: FR-§12.2-003 | Import the latest eligible ranked solo/duo ADC match by default. |
+| T-L2.5-IT-001 | L2.5 | IT | T2/T3 | FR-§12.2-003 | Requirement acceptance: FR-§12.2-003 | Import the latest eligible ranked solo/duo match for the user's detected role by default. |
 | T-L2.5-UX-002 | L2.5 | UX | T1 | FR-§12.2-004 | Requirement acceptance: FR-§12.2-004 | Let the system select the top decisive review window; the user may choose another only from a tiny candidate set. |
 | T-L2.5-UT-001 | L2.5 | UT | T1 | FR-§12.2-005 | Requirement acceptance: FR-§12.2-005 | Generate a timeline Coach Card immediately. |
 | T-L2.5-UT-002 | L2.5 | UT | T1 | FR-§12.2-006 | Requirement acceptance: FR-§12.2-006 | Show the data receipt and evidence limits on the Coach Card. |
@@ -4874,7 +4874,7 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L0-IT-053 | L0 | IT | T2/T3 | FR-ADR-013-009 | Requirement acceptance: FR-ADR-013-009 | Use Cloudflare R2 or Supabase Storage for \`.rofl\`, rendered video, clips, frames, and artifacts. |
 | T-L0-IT-054 | L0 | IT | T2/T3 | FR-ADR-013-010 | Requirement acceptance: FR-ADR-013-010 | Use OpenAI Responses API directly for MVP AI analysis and final synthesis; do not use Agents SDK as the core execution engine. |
 | T-L0-CT-020 | L0 | CT | T2/T3 | FR-ADR-013-011 | Requirement acceptance: FR-ADR-013-011 | Treat replay render execution as a specialized host concern unless Railway or another ordinary app host is proven to satisfy League client OS/GPU/display/client-version, Replay API, object-storage, isolation, and policy requirements. |
-| T-L0-IT-055 | L0 | IT | T2/T3 | FR-§16.0-001 | Requirement acceptance: FR-§16.0-001 | Focused ranked ADC match import. |
+| T-L0-IT-055 | L0 | IT | T2/T3 | FR-§16.0-001 | Requirement acceptance: FR-§16.0-001 | Focused ranked match import for top, jungle, mid, ADC, and support. |
 | T-L0-UX-054 | L0 | UX | T1 | FR-§16.0-002 | Requirement acceptance: FR-§16.0-002 | One selected review window. |
 | T-L0-UT-136 | L0 | UT | T1 | FR-§16.0-003 | Requirement acceptance: FR-§16.0-003 | One \`timeline_supported\` Coach Card. |
 | T-L0-UX-055 | L0 | UX | T1 | FR-§16.0-004 | Requirement acceptance: FR-§16.0-004 | Data receipt showing what was and was not reviewed. |
@@ -4888,18 +4888,18 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L0-UT-140 | L0 | UT | T1 | FR-§16.0-012 | Requirement acceptance: FR-§16.0-012 | Full dashboards. |
 | T-L0-UT-141 | L0 | UT | T1 | FR-§16.0-013 | Requirement acceptance: FR-§16.0-013 | Broad report libraries as a primary destination. |
 | T-L0-UX-057 | L0 | UX | T1 | FR-§16.0-014 | Requirement acceptance: FR-§16.0-014 | Full-game VOD review. |
-| T-L0-UT-142 | L0 | UT | T1 | FR-§16.0-015 | Requirement acceptance: FR-§16.0-015 | Multi-role expansion. |
+| T-L0-UT-142 | L0 | UT | T1 | FR-§16.0-015 | Requirement acceptance: FR-§16.0-015 | Role eligibility is limited to top, jungle, mid, ADC, and support; broad unsupported role analysis remains blocked. |
 | T-L0-UT-143 | L0 | UT | T1 | FR-§16.0-016 | Requirement acceptance: FR-§16.0-016 | Standalone coach chat. |
 | T-L0-PERF-007 | L0 | PERF | T4 | FR-§16.0-017 | Requirement acceptance: FR-§16.0-017 | Native/local capture. |
 | T-L0-CC-028 | L0 | CC | T1 | FR-§16.0-018 | Requirement acceptance: FR-§16.0-018 | Rune import, scouting, overlays, or live advice. |
 | T-L0-UX-058 | L0 | UX | T1 | FR-§16.0-019 | Requirement acceptance: FR-§16.0-019 | Visible paid packaging unless the beta is explicitly monetized. |
 | T-L0-UT-144 | L0 | UT | T1 | FR-§16.0-020 | Requirement acceptance: FR-§16.0-020 | Internal prototype: Layers 0 through 2 prove the evidence spine and one readable Coach Card. |
-| T-L0-CT-021 | L0 | CT | T2/T3 | FR-§16.0-021 | Requirement acceptance: FR-§16.0-021 | First external beta: Layers 0 through 4 prove review window selection, immediate habit commitment, Current Habit, thin habit attempts, selected-window VOD contract, and replay-rendered VOD confirmation where possible. |
+| T-L0-CT-021 | L0 | CT | T2/T3 | FR-§16.0-021 | Requirement acceptance: FR-§16.0-021 | First external beta: Layers 0 through 4 plus the role/rank VOD-depth feature track prove review window selection, immediate habit commitment, Current Habit, thin habit attempts, selected-window VOD contract, replay-rendered VOD confirmation where possible, and role/rank-calibrated selected-window coaching across all five roles. |
 | T-L0-SEC-040 | L0 | SEC | T2/T3 | FR-§16.0-022 | Requirement acceptance: FR-§16.0-022 | Monetized beta: Layer 5 adds entitlements, credits, billing, upgrade copy, and refund/limited-data policy. |
 | T-L0-UX-059 | L0 | UX | T1 | FR-§16.0-023 | Requirement acceptance: FR-§16.0-023 | Chat beta: Layer 6 adds controlled reviewed-moment follow-up, not broad generic chat. |
 | T-L0-PERF-008 | L0 | PERF | T4 | FR-§16.0-024 | Requirement acceptance: FR-§16.0-024 | Optional native/local capture beta: only after replay-rendered web VOD demand and local capture/log friction are proven. |
 | T-L0-UX-060 | L0 | UX | T1 | FR-§16.0-025 | Requirement acceptance: FR-§16.0-025 | Layers 0-5 are sufficient to build the coherent Reviewed Moment + Habit Beta plus monetized scoped review credits. |
-| T-L0-SEC-041 | L0 | SEC | T2/T3 | FR-§16.0-026 | Requirement acceptance: FR-§16.0-026 | Layers 0-5 may define schema stubs, copy placeholders, and quality gates for later capabilities, but must not implement native/local capture, full-game VOD review, full-history chat, broad dashboards, full replay automation, public share/export polish, or role |
+| T-L0-SEC-041 | L0 | SEC | T2/T3 | FR-§16.0-026 | Requirement acceptance: FR-§16.0-026 | Layers 0-5 and the role/rank VOD-depth feature track may define schema stubs, copy placeholders, and quality gates for later capabilities, but must not implement native/local capture, full-game VOD notebooks, full-history chat, broad dashboards, full replay automation, or public share/export polish. |
 | T-L0-SEC-042 | L0 | SEC | T2/T3 | FR-§16.0-027 | Requirement acceptance: FR-§16.0-027 | If a Layer 0-5 task does not improve the first reviewed moment, claim-level evidence, Current Habit, selected-window replay/VOD proof, thin habit attempts, privacy/deletion/account ownership, or scoped billing/credits, defer it. |
 | T-L0-UX-061 | L0 | UX | T1 | FR-§16.0-028 | Requirement acceptance: FR-§16.0-028 | Layer 5 monetization is allowed to package only review scopes that exist and pass quality/credit gates; it must not sell future native capture, full-game replay rendering, or full chat as available benefits. |
 | T-L0-IT-059 | L0 | IT | T2/T3 | FR-§16.0-029 | Requirement acceptance: FR-§16.0-029 | Coach Card completion: eligible match import to published Coach Card. |
@@ -4930,7 +4930,7 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L0-UT-151 | L0 | UT | T1 | FR-§16-L0-018 | Requirement acceptance: FR-§16-L0-018 | First Coach Card quality gate skeleton. |
 | T-L0-SEC-048 | L0 | SEC | T2/T3 | FR-§16-L0-019 | Requirement acceptance: FR-§16-L0-019 | Basic privacy/delete controls and a data-export request shell for generated reports; polished sharing/export surfaces wait until their layer explicitly ships. |
 | T-L0-CC-029 | L0 | CC | T1 | FR-§16-L0-020 | Requirement acceptance: FR-§16-L0-020 | Riot disclaimer visible in product surfaces used by the MVP. |
-| T-L1-UX-016 | L1 | UX | T1 | FR-§16-L1-001 | Requirement acceptance: FR-§16-L1-001 | Import ranked matches and identify ranked ADC review windows. |
+| T-L1-UX-016 | L1 | UX | T1 | FR-§16-L1-001 | Requirement acceptance: FR-§16-L1-001 | Import ranked matches and identify role-specific review windows for top, jungle, mid, ADC, and support. |
 | T-L1-CC-008 | L1 | CC | T1 | FR-§16-L1-002 | Requirement acceptance: FR-§16-L1-002 | Manual Riot ID lookup preview clearly labeled as unverified. |
 | T-L1-SEC-010 | L1 | SEC | T2/T3 | FR-§16-L1-003 | Requirement acceptance: FR-§16-L1-003 | Manual lookup sessions with short retention and no durable ownership claims. |
 | T-L1-CC-009 | L1 | CC | T1 | FR-§16-L1-004 | Requirement acceptance: FR-§16-L1-004 | Riot account profile table separated from user account link verification. |
@@ -4943,7 +4943,7 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L1-UT-075 | L1 | UT | T1 | FR-§16-L1-011 | Requirement acceptance: FR-§16-L1-011 | Narrow derived metrics for citation-worthy metrics, plus evidence items for deaths, objectives, item completions where available, and CS phase metrics. |
 | T-L1-UT-076 | L1 | UT | T1 | FR-§16-L1-012 | Requirement acceptance: FR-§16-L1-012 | Compact eligible match picker. |
 | T-L1-UX-018 | L1 | UX | T1 | FR-§16-L1-013 | Requirement acceptance: FR-§16-L1-013 | Supporting match detail drawer only where it helps explain the selected review window. |
-| T-L1-UT-077 | L1 | UT | T1 | FR-§16-L1-014 | Requirement acceptance: FR-§16-L1-014 | Ranked ADC match filter. |
+| T-L1-UT-077 | L1 | UT | T1 | FR-§16-L1-014 | Requirement acceptance: FR-§16-L1-014 | Ranked role match filter. |
 | T-L1-UX-019 | L1 | UX | T1 | FR-§16-L1-015 | Requirement acceptance: FR-§16-L1-015 | Candidate review-window selector for deaths, objective setup, resets, farm-drop windows, and major swings. |
 | T-L1-UT-078 | L1 | UT | T1 | FR-§16-L1-016 | Requirement acceptance: FR-§16-L1-016 | Prototype limits that prevent manual lookup from creating durable mistake memory, private chat, paid account history, or account-ownership claims. |
 | T-L2-CC-020 | L2 | CC | T1 | FR-§16-L2-001 | Requirement acceptance: FR-§16-L2-001 | Generate one evidence-backed Coach Card from Riot data that gives the user one specific next-game cue without pretending to see video. |
@@ -4955,7 +4955,7 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L2-UT-339 | L2 | UT | T1 | FR-§16-L2-007 | Requirement acceptance: FR-§16-L2-007 | Basic stat/timeline analysis. |
 | T-L2-UT-340 | L2 | UT | T1 | FR-§16-L2-008 | Requirement acceptance: FR-§16-L2-008 | CS/min phase tracker. |
 | T-L2-UX-083 | L2 | UX | T1 | FR-§16-L2-009 | Requirement acceptance: FR-§16-L2-009 | First build/rune/matchup notes only when they directly affect the reviewed moment. |
-| T-L2-IT-023 | L2 | IT | T2/T3 | FR-§16-L2-010 | Requirement acceptance: FR-§16-L2-010 | First short ADC job-to-be-done / win-condition note with confidence label. |
+| T-L2-IT-023 | L2 | IT | T2/T3 | FR-§16-L2-010 | Requirement acceptance: FR-§16-L2-010 | First short role-specific job-to-be-done / win-condition note with confidence label. |
 | T-L2-UT-341 | L2 | UT | T1 | FR-§16-L2-011 | Requirement acceptance: FR-§16-L2-011 | Deterministic timeline candidate claims before model synthesis. |
 | T-L2-CT-012 | L2 | CT | T2/T3 | FR-§16-L2-012 | Requirement acceptance: FR-§16-L2-012 | Claim-level schema and validator. |
 | T-L2-UT-342 | L2 | UT | T1 | FR-§16-L2-013 | Requirement acceptance: FR-§16-L2-013 | Source/claim compatibility matrix for timeline-only analysis. |
@@ -5085,11 +5085,11 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L3.5-UX-010 | L3.5 | UX | T1 | FR-§16-L3.5-018 | Requirement acceptance: FR-§16-L3.5-018 | Public VOD CTAs stay scoped to selected-window visual confirmation until render reliability, patch rollover, and cost gates support broader promises. |
 | T-L3.5-SEC-002 | L3.5 | SEC | T2/T3 | FR-§16-L3.5-019 | Requirement acceptance: FR-§16-L3.5-019 | Billing/Stripe integration and paid credit enforcement wait until Layer 5. |
 | T-L4-UT-126 | L4 | UT | T1 | FR-§16-L4-001 | Requirement acceptance: FR-§16-L4-001 | Make the product feel like a coach over repeated games by tracking one active habit across the next three ranked games. Full pattern promotion can mature after the attempt loop works. |
-| T-L4-UT-127 | L4 | UT | T1 | FR-§16-L4-002 | Requirement acceptance: FR-§16-L4-002 | Initial ranked ADC mistake categories. |
+| T-L4-UT-127 | L4 | UT | T1 | FR-§16-L4-002 | Requirement acceptance: FR-§16-L4-002 | Initial ranked role mistake categories. |
 | T-L4-IT-009 | L4 | IT | T2/T3 | FR-§16-L4-003 | Requirement acceptance: FR-§16-L4-003 | Thin habit assignment persistence. |
 | T-L4-UT-128 | L4 | UT | T1 | FR-§16-L4-004 | Requirement acceptance: FR-§16-L4-004 | Habit attempt status across the next three ranked games: \`not_observed\`, \`succeeded\`, \`repeated\`, \`unclear\`, \`needs_vod\`. |
 | T-L4-UT-129 | L4 | UT | T1 | FR-§16-L4-005 | Requirement acceptance: FR-§16-L4-005 | Basic finding feedback: \`useful\`, \`obvious\`, \`wrong\`, \`too_generic\`, \`needs_video\`, \`not_actionable\`. |
-| T-L4-UT-130 | L4 | UT | T1 | FR-§16-L4-006 | Requirement acceptance: FR-§16-L4-006 | Initial mistake pattern normalization for the five ADC beta patterns. |
+| T-L4-UT-130 | L4 | UT | T1 | FR-§16-L4-006 | Requirement acceptance: FR-§16-L4-006 | Initial mistake pattern normalization for role-specific beta patterns across top, jungle, mid, ADC, and support. |
 | T-L4-UT-131 | L4 | UT | T1 | FR-§16-L4-007 | Requirement acceptance: FR-§16-L4-007 | Pattern promotion only after evidence thresholds are met. |
 | T-L4-IT-010 | L4 | IT | T2/T3 | FR-§16-L4-008 | Requirement acceptance: FR-§16-L4-008 | Persistent \`practice_habits\`, \`habit_attempts\`, and \`user_feedback_on_findings\`. |
 | T-L4-UT-132 | L4 | UT | T1 | FR-§16-L4-009 | Requirement acceptance: FR-§16-L4-009 | Promotion of memory-eligible \`coaching_claims\`/\`coaching_findings\`, including timeline-only and \`vod_confirmed\` findings, into \`mistake_pattern_occurrences\` only after evidence thresholds pass. |
@@ -5134,8 +5134,8 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L6-CC-013 | L6 | CC | T1 | FR-§16-L6-014 | Requirement acceptance: FR-§16-L6-014 | Active-match lockout. |
 | T-L6-SEC-014 | L6 | SEC | T2/T3 | FR-§16-L6-015 | Requirement acceptance: FR-§16-L6-015 | Source-deletion-aware retrieval. |
 | T-L6-SEC-015 | L6 | SEC | T2/T3 | FR-§16-L6-016 | Requirement acceptance: FR-§16-L6-016 | Chat thread export and deletion. |
-| T-L7-SEC-001 | L7 | SEC | T2/T3 | FR-§16-L7-001 | Requirement acceptance: FR-§16-L7-001 | Expand from ADC to the next role only after the ADC loop proves quality, retention, and willingness to pay. |
-| T-L7-UX-001 | L7 | UX | T1 | FR-§16-L7-002 | Requirement acceptance: FR-§16-L7-002 | Jungle reviewed-moment taxonomy. |
+| T-L7-SEC-001 | L7 | SEC | T2/T3 | FR-§16-L7-001 | Requirement acceptance: FR-§16-L7-001 | Maintain role-specific and rank-calibrated reviewed-moment taxonomies, quality gates, VOD evidence rules, and habit patterns for all five roles without enabling live coaching or unsupported broad analysis. |
+| T-L7-UX-001 | L7 | UX | T1 | FR-§16-L7-002 | Requirement acceptance: FR-§16-L7-002 | Reviewed-moment taxonomy for top, jungle, mid, ADC, and support. |
 | T-L7-UT-001 | L7 | UT | T1 | FR-§16-L7-003 | Requirement acceptance: FR-§16-L7-003 | Role-specific quality gates. |
 | T-L7-UT-002 | L7 | UT | T1 | FR-§16-L7-004 | Requirement acceptance: FR-§16-L7-004 | Role-specific habit patterns. |
 | T-L7-UT-003 | L7 | UT | T1 | FR-§16-L7-005 | Requirement acceptance: FR-§16-L7-005 | Role/champion-specific analysis beyond ADC. |
@@ -5213,12 +5213,12 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L11-SEC-003 | L11 | SEC | T2/T3 | FR-§16-L11-009 | Requirement acceptance: FR-§16-L11-009 | Separate auto-record and auto-upload consent. |
 | T-L11-IT-003 | L11 | IT | T2/T3 | FR-§16-L11-010 | Requirement acceptance: FR-§16-L11-010 | Post-game-only upload/analysis gating. |
 | T-CC-CC-017 | CC | CC | T1 | FR-§17.1-001 | Requirement acceptance: FR-§17.1-001 | [ ]  Verify Riot policy position for server-side commercial replay-client automation before production. |
-| T-CC-IT-004 | CC | IT | T2/T3 | FR-§18.0-001 | Requirement acceptance: FR-§18.0-001 | Initial player segment: Gold II to Emerald IV ranked solo/duo ADC / bot carry mains who play at least 4 ranked games per week, usually queue again after losses, have 1-3 primary champions, and are willing to provide a downloaded \`.rofl\` replay or fallback se |
-| T-CC-UX-007 | CC | UX | T1 | FR-§18.0-002 | Requirement acceptance: FR-§18.0-002 | First role focus: ADC. Jungle should be the second role after the reviewed-moment loop and evidence quality gates work. |
+| T-CC-IT-004 | CC | IT | T2/T3 | FR-§18.0-001 | Requirement acceptance: FR-§18.0-001 | Initial player segment: ranked players in top, jungle, mid, ADC, or support across all rank bands, with early QA weighted toward Gold-Emerald but explicit acceptance for lower and higher ranks through rank-calibrated coaching. |
+| T-CC-UX-007 | CC | UX | T1 | FR-§18.0-002 | Requirement acceptance: FR-§18.0-002 | First role focus: all five ranked roles with selected-window depth; role-specific depth must not collapse into ADC heuristics with renamed labels. |
 | T-CC-CT-001 | CC | CT | T2/T3 | FR-§18.0-003 | Requirement acceptance: FR-§18.0-003 | First VOD shape: selected-window VOD contract first, replay-rendered reviewed-moment clips from \`.rofl\` where possible through the Layer 3B canary, fallback uploaded video for the same selected-window scope, selected-moment bundles and role-phase review late |
 | T-CC-UX-008 | CC | UX | T1 | FR-§18.0-004 | Requirement acceptance: FR-§18.0-004 | First chat shape: scoped reviewed-moment follow-up before broad match or cross-game chat. |
 | T-CC-UX-009 | CC | UX | T1 | FR-§18.0-005 | Requirement acceptance: FR-§18.0-005 | First paid moment: support both Core Habit Coach for habit continuity and a one-off VOD Review Pass for one serious reviewed moment. |
-| T-CC-UX-010 | CC | UX | T1 | FR-§18.0-006 | Requirement acceptance: FR-§18.0-006 | First beta name and promise: Reviewed Moment + Habit Beta; review one moment from the last ranked ADC game, leave with one cue for the next three games, and optionally use \`.rofl\` replay rendering to visually confirm the selected window where supported. |
+| T-CC-UX-010 | CC | UX | T1 | FR-§18.0-006 | Requirement acceptance: FR-§18.0-006 | First beta name and promise: Reviewed Moment + Habit Beta; review one moment from the last ranked game in the player's role, leave with one cue for the next three games, and optionally use \`.rofl\` replay rendering to visually confirm the selected window where supported. |
 | T-CC-UX-011 | CC | UX | T1 | FR-§18.0-007 | Requirement acceptance: FR-§18.0-007 | First login posture: saved reports, habits, memory, VOD uploads, and private follow-up require login; users can see a demo/mock Coach Card before account creation. |
 | T-CC-UX-012 | CC | UX | T1 | FR-§18.0-008 | Requirement acceptance: FR-§18.0-008 | VOD-required claim classes: wave state, spacing, target selection, cooldown trading, and mechanical execution require compatible visual evidence before becoming major findings, or must be clearly labeled as missing evidence. Camera/map-awareness, screen-attent |
 | T-CC-UX-013 | CC | UX | T1 | FR-§18.0-009 | Requirement acceptance: FR-§18.0-009 | First upgrade posture: visible upgrade prompts explain missing evidence, continuity, or controlled follow-up after a useful Coach Card and habit; they must not be the first memorable product outcome. |
@@ -5226,7 +5226,7 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-CC-CC-019 | CC | CC | T1 | FR-§18.0-011 | Requirement acceptance: FR-§18.0-011 | Claim-level evidence posture: durable \`coaching_findings\` remain the user-facing coaching unit, but mixed-strength assertions inside a finding live in \`coaching_claims\` and resolve through \`claim_evidence_refs\` to durable \`evidence_items\`. |
 | T-CC-UT-018 | CC | UT | T1 | FR-§18.0-012 | Requirement acceptance: FR-§18.0-012 | Source-of-truth posture: raw inputs, normalized facts, derived metrics, \`evidence_items\`, \`coaching_claims\`, and \`coaching_findings\` are the auditable truth path. Reports, mistake memory, and chat chunks may denormalize for UX or retrieval, but they must |
 | T-CC-SEC-025 | CC | SEC | T2/T3 | FR-§18.0-013 | Requirement acceptance: FR-§18.0-013 | Source lifecycle posture: retrieval disabling, share-link revocation, memory exclusion, report suppression/revision, and model-context exclusion happen synchronously when a source is deleted or disabled; hard deletion of objects, chunks/embeddings, generated c |
-| T-CC-SEC-026 | CC | SEC | T2/T3 | FR-§18.0-014 | Requirement acceptance: FR-§18.0-014 | Layer 0-5 posture: these layers are enough for a coherent Reviewed Moment + Habit Beta plus monetized scoped credits. Native/local capture, full-game VOD review, full-history chat, broad dashboards, public share/export polish, full replay automation, and role  |
+| T-CC-SEC-026 | CC | SEC | T2/T3 | FR-§18.0-014 | Requirement acceptance: FR-§18.0-014 | Layer 0-5 plus the role/rank VOD-depth feature track are enough for a coherent Reviewed Moment + Habit Beta plus monetized scoped credits. Native/local capture, full-game VOD notebooks, full-history chat, broad dashboards, public share/export polish, and full replay automation remain later gated capabilities. |
 | T-CC-UT-019 | CC | UT | T1 | FR-§19.0-001 | Requirement acceptance: FR-§19.0-001 | Evidence. |
 | T-CC-UT-020 | CC | UT | T1 | FR-§19.0-002 | Requirement acceptance: FR-§19.0-002 | Confidence. |
 | T-CC-UT-021 | CC | UT | T1 | FR-§19.0-003 | Requirement acceptance: FR-§19.0-003 | Impact level. |
@@ -5615,7 +5615,7 @@ This registry is intentionally verbose: downstream strategy and beads can refere
 | T-L3A-IT-900 | L3A | IT | T3 | FR-§10.0-008, FR-§10.1-024, FR-§10.1-025, FR-§16-L3B-038 | Completed partial without limited data | One optional/supporting window fails while required completed window is strong; assert completed_partial=true, limited_data=false, no failed-window claims, and partial-result credit policy. |
 | T-L3A-IT-901 | L3A | IT | T3 | FR-§10.0-008, FR-§10.1-024, FR-§10.3-018, FR-§16-L3B-038 | Limited data without completed partial | All windows complete but evidence/alignment is weak; assert completed_partial=false, limited_data=true, decisive claims downgrade/block, and copy explains weak evidence. |
 | T-L3A-IT-902 | L3A | IT | T3 | FR-§10.0-008, FR-§10.1-024, FR-§10.1-025, FR-§16-L3B-038 | Completed partial plus limited data | Some windows fail and completed evidence is weak; assert both conditions are represented independently and credits consume only after explicit user acceptance. |
-| T-L5-IT-900 | L5 | IT | T2/T3 | FR-§16.0-025, FR-§16.0-026, FR-§16.0-027, FR-§16.0-028, FR-§18.0-014 | Layer 0-5 coherence gate | At L5, introspect migrations/routes/flags and assert native/local capture, full-game VOD/replay automation, full-history chat, role expansion, and broad dashboard production paths are absent or disabled. |
+| T-L5-IT-900 | L5 | IT | T2/T3 | FR-§16.0-025, FR-§16.0-026, FR-§16.0-027, FR-§16.0-028, FR-§18.0-014 | Layer 0-5 coherence gate | At L5, introspect migrations/routes/flags and assert native/local capture, full-game VOD/replay automation, full-history chat, and broad dashboard production paths are absent or disabled while the all-role/rank selected-window depth track is represented. |
 | T-L5-UT-900 | L5 | UT | T1 | FR-§9.2-015, FR-§5.1-010, FR-§5.1-030, FR-§5.1-031 | Free report cap | Generate Free Coach Memo with many candidates; assert exactly one primary finding, one positive behavior, one habit, and no competing secondary material. |
 | T-L5-UT-901 | L5 | UT | T1 | FR-§9.2-016, FR-§5.2-039, FR-§5.2-043, FR-§5.2-044 | Core report cap | Generate Core report with enough evidence for more findings; assert 3-6 findings at most and one primary habit stays dominant. |
 | T-L5-UT-902 | L5 | UT | T1 | FR-§9.2-018, FR-§5.3-002, FR-§5.3-017, FR-§5.3-020 | Selected-moment Pro/VOD cap | Generate selected-moment Pro/VOD review; assert one primary clip-linked Coach Card plus supporting notes tied to the same habit, with no full-game expansion. |

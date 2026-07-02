@@ -107,13 +107,15 @@ def test_derived_review_windows_endpoint_returns_l1_rows__T_L1_UX_019() -> None:
         "/riot/derived-review-windows",
         headers={"x-tenant-id": "tenant-1", "x-user-id": "user-1"},
         json={
-            "match_detail_payload": match_detail_payload(),
+            "match_detail_payload": match_detail_payload(subject_position="MIDDLE"),
             "timeline_payload": timeline_payload(),
             "platform_route": "na1",
             "subject_puuid": "subject-puuid",
             "source_session_id": "source-session-1",
             "source_session_state": "post_game_eligible",
             "source_object_id": "timeline-source-1",
+            "rank_tier": "silver",
+            "rank_context_source": "user_declared_unverified",
         },
     )
     payload = response.json()
@@ -130,6 +132,23 @@ def test_derived_review_windows_endpoint_returns_l1_rows__T_L1_UX_019() -> None:
         raise AssertionError("derived review-window endpoint must return evidence item rows")
     if not payload["review_windows"]:
         raise AssertionError("derived review-window endpoint must return candidate review windows")
+    subject = payload["normalized_rows"]["user_match_subject"]
+    if subject["role"] != "mid":
+        raise AssertionError("derived review-window endpoint must expose normalized role context")
+    if subject["rank_band"] != "iron_bronze_silver":
+        raise AssertionError("derived review-window endpoint must calibrate rank band")
+    if subject["rank_context_source"] != "user_declared_unverified":
+        raise AssertionError("derived review-window endpoint must preserve rank provenance")
+    if subject["coaching_depth"] != "single_fundamental_plain_language":
+        raise AssertionError("derived review-window endpoint must calibrate coaching depth")
+    evidence_context = payload["evidence_items"][0]["payload"]["role_rank_context"]
+    if evidence_context["role"] != "mid" or evidence_context["rank_band"] != "iron_bronze_silver":
+        raise AssertionError("evidence payloads must carry role/rank context")
+    first_window = payload["review_windows"][0]
+    if first_window["role"] != "mid" or first_window["rank_band"] != "iron_bronze_silver":
+        raise AssertionError("review windows must carry role/rank context")
+    if first_window["habit_pattern_key"] != "mid_reset_before_objective_timer":
+        raise AssertionError("review windows must carry role-scoped habit keys")
     window_types = {window["window_type"] for window in payload["review_windows"]}
     if "objective_setup" not in window_types:
         raise AssertionError("derived review-window endpoint must expose objective setup windows")
@@ -207,12 +226,12 @@ def test_eligible_match_picker_returns_compact_l1_picks__T_L1_UT_076() -> None:
     if "derived_metrics" in pick or "evidence_items" in pick or "review_windows" in pick:
         raise AssertionError("eligible match pick must stay compact and avoid raw row dumps")
     if pick["primary_window_type"] != "death_before_objective":
-        raise AssertionError("eligible match picker must identify ranked ADC review windows")
+        raise AssertionError("eligible match picker must identify ranked role review windows")
     filter_decisions = payload["filter_decisions"]
     if len(filter_decisions) != 1:
-        raise AssertionError("eligible match picker must expose one ranked ADC filter decision")
-    if filter_decisions[0]["reason_code"] != "eligible_ranked_adc":
-        raise AssertionError("eligible match picker must confirm the ranked ADC filter reason")
+        raise AssertionError("eligible match picker must expose one ranked role filter decision")
+    if filter_decisions[0]["reason_code"] != "eligible_ranked_role":
+        raise AssertionError("eligible match picker must confirm the ranked role filter reason")
     if payload["claims_generated"] is not False:
         raise AssertionError("eligible match picker must not generate coaching claims")
     if payload["report_generation_started"] is not False:
@@ -243,7 +262,7 @@ def test_l1_vertical_import_smoke__T_L1_E2E_001_T_L1_UX_016() -> None:
     normalized_payload = normalized_response.json()
 
     if normalized_response.status_code != 202:
-        raise AssertionError("L1 vertical smoke must normalize a scoped ranked ADC match")
+        raise AssertionError("L1 vertical smoke must normalize a scoped ranked role match")
     if normalized_payload["match"]["queue_scope"] != "ranked_solo_duo":
         raise AssertionError("L1 vertical smoke must preserve ranked queue scope")
     if normalized_payload["user_match_subject"]["subject_scope"] != "manual_preview_target":
@@ -309,13 +328,13 @@ def test_l1_vertical_import_smoke__T_L1_E2E_001_T_L1_UX_016() -> None:
     if pick_response.status_code != 202:
         raise AssertionError("L1 vertical smoke must pick compact eligible matches")
     if len(pick_payload["eligible_matches"]) != 1:
-        raise AssertionError("L1 vertical smoke must return one eligible ranked ADC pick")
+        raise AssertionError("L1 vertical smoke must return one eligible ranked role pick")
     if pick_payload["eligible_matches"][0]["riot_match_id"] != "NA1_vertical":
         raise AssertionError("L1 vertical smoke picked the wrong match")
     if pick_payload["eligible_matches"][0]["primary_window_type"] != "death_before_objective":
         raise AssertionError("L1 vertical smoke must carry the decisive reviewed window")
-    if pick_payload["filter_decisions"][0]["reason_code"] != "eligible_ranked_adc":
-        raise AssertionError("L1 vertical smoke must expose ranked ADC filter acceptance")
+    if pick_payload["filter_decisions"][0]["reason_code"] != "eligible_ranked_role":
+        raise AssertionError("L1 vertical smoke must expose ranked role filter acceptance")
     if pick_payload["claims_generated"] is not False:
         raise AssertionError("L1 vertical smoke must not generate claims during picking")
     if pick_payload["report_generation_started"] is not False:
@@ -326,7 +345,7 @@ def test_l1_vertical_import_smoke__T_L1_E2E_001_T_L1_UX_016() -> None:
         raise AssertionError("L1 vertical smoke must report no secret exposure")
 
 
-def test_eligible_match_picker_rejects_non_adc_subject__T_L1_UT_077() -> None:
+def test_eligible_match_picker_accepts_non_adc_subject__T_L1_UT_077() -> None:
     response = TestClient(app).post(
         "/riot/eligible-match-picks",
         headers={"x-tenant-id": "tenant-1", "x-user-id": "user-1"},
@@ -352,15 +371,17 @@ def test_eligible_match_picker_rejects_non_adc_subject__T_L1_UT_077() -> None:
 
     if response.status_code != 202:
         raise AssertionError("eligible match picker endpoint must accept scoped filter requests")
-    if payload["eligible_matches"] != []:
-        raise AssertionError("non-ADC subjects must not enter compact eligible picks")
-    if payload["rejected_match_ids"] != ["NA1_mid"]:
-        raise AssertionError("non-ADC subjects must be auditable as rejected match IDs")
+    if len(payload["eligible_matches"]) != 1:
+        raise AssertionError("non-ADC subjects must enter compact eligible picks")
+    if payload["rejected_match_ids"] != []:
+        raise AssertionError("non-ADC subjects must not be rejected by role")
     filter_decisions = payload["filter_decisions"]
     if len(filter_decisions) != 1:
-        raise AssertionError("eligible match picker must expose the ranked ADC filter decision")
-    if filter_decisions[0]["reason_code"] != "subject_not_bottom":
-        raise AssertionError("eligible match picker must explain non-ADC rejection")
+        raise AssertionError("eligible match picker must expose the ranked role filter decision")
+    if filter_decisions[0]["reason_code"] != "eligible_ranked_role":
+        raise AssertionError("eligible match picker must explain non-ADC acceptance")
+    if filter_decisions[0]["subject_position"] != "MIDDLE":
+        raise AssertionError("eligible match picker must preserve the reviewed subject role")
 
 
 def test_eligible_match_picker_requires_tenant_scope__T_L1_CC_012() -> None:

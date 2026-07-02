@@ -19,7 +19,11 @@ The product should help a player import one ranked game, review one high-impact 
 
 Initial wedge:
 
-> A web-first Reviewed Moment Coach for ranked ADC players: import one painful ranked match, identify one decisive moment, render the user's downloaded `.rofl` replay into reviewable video when visual evidence is needed, receive one timestamped Coach Card, commit to one next-three-games habit, and see whether that habit repeated, improved, or could not be judged.
+> A web-first Reviewed Moment Coach for ranked players in all five roles: import one painful ranked match, identify one decisive moment, render the user's downloaded `.rofl` replay into reviewable video when visual evidence is needed, receive one timestamped Coach Card, commit to one next-three-games habit, and see whether that habit repeated, improved, or could not be judged.
+
+Depth decision:
+
+> The MVP coaching ambition is not "ADC plus shallow role labels." The product must grow into an in-depth VOD-review-style game analysis system for top, jungle, mid, ADC, and support across every ranked skill band. Higher ranks require sharper, more specific analysis; lower ranks require clearer prioritization and less cognitive overload. Every role/rank expansion must preserve the evidence spine, post-game-only boundary, and one-habit reviewed-moment wedge.
 
 The web app is the primary product surface. The first beta should be specified as sequential slices: onboarding, verified Riot account linking when available or manual Riot ID lookup preview during prototype, ranked match import, selected review-window detection, focused Coach Cards, entitlement/review-unit scaffolding, `.rofl` replay upload or selection with in-house replay rendering for one reviewed moment, optional fallback video upload for the same selected-window scope, and then persistent mistake memory with habit attempts.
 
@@ -36,6 +40,9 @@ The product should not be a generic stat tracker. It should behave like a seriou
 - **[FR-§1.0-005]** Turn the review into one next-game habit.
 - **[FR-§1.0-006]** Track whether that habit improves across later matches.
 - **[FR-§1.0-007]** Offer richer analysis only after the reviewed-moment habit loop is working.
+- **[FR-§1.0-043]** Support top, jungle, mid, ADC, and support as first-class coaching roles, not as cosmetic filters over ADC heuristics.
+- **[FR-§1.0-044]** Calibrate coaching depth, terminology, and actionability by rank band so Iron/Bronze/Silver, Gold/Platinum/Emerald, Diamond/Master, and Grandmaster/Challenger players do not receive flattened advice.
+- **[FR-§1.0-045]** Use the maximum available game-understanding depth only when the evidence can support it; otherwise downgrade, qualify, or ask for VOD/player-POV evidence instead of hallucinating precision.
 
 The most important product principles are:
 
@@ -280,12 +287,12 @@ Full reports, VOD reviews, progress pages, and coach chat should all compose aro
 
 The first target segment is:
 
-> Gold II to Emerald IV ranked solo/duo ADC / bot carry mains who play at least 4 ranked games per week, usually queue again after losses, have 1-3 primary champions, and are willing to upload a recent `.rofl` replay or fallback selected-window video for one painful ranked game.
+> Ranked players in top, jungle, mid, ADC, or support who want serious post-game improvement, from low-rank fundamentals through high-rank optimization. Early QA should emphasize Gold through Emerald because it is the broadest coaching wedge, but the product contract must not reject a ranked player solely because their rank is lower or higher.
 
 First external beta exclusions:
 
-- **[FR-§2.0-016]** Jungle, support, mid, top, ARAM, normals, flex queue, and Clash as primary supported experiences.
-- **[FR-§2.0-017]** Master+ players who require high-specificity VOD reasoning immediately.
+- **[FR-§2.0-016]** ARAM, normals, Clash, and full-game VOD review as primary supported experiences.
+- **[FR-§2.0-017]** Rank-flattened coaching that gives the same advice shape to low-rank, mid-rank, Diamond/Master, and GM/Challenger players.
 - **[FR-§2.0-018]** Users primarily seeking builds, runes, scouting, overlays, or live help.
 - **[FR-§2.0-019]** Users who want full-game VOD review as the first experience.
 - **[FR-§2.0-020]** Users whose main comparison point is a general League chatbot.
@@ -298,7 +305,18 @@ The first reviewed-moment taxonomy should stay narrow:
 - **[FR-§2.0-024]** Bad reset or unspent gold before a fight.
 - **[FR-§2.0-025]** Positive disciplined fight entry.
 
-The product can technically import other matches during prototyping, but the first marketing, examples, heuristics, quality gates, and report UI should be optimized for ranked ADC review.
+The product should support top, jungle, mid, ADC, and support in the first ranked reviewed-moment loop. Role-specific heuristics and examples may start with selected-window Coach Cards, but eligibility, habit contracts, QA gates, and VOD analysis must not reject a ranked role solely because it is not ADC.
+
+Role/rank coaching contract:
+
+- **[FR-§2.0-026]** Every reviewed moment must carry normalized role and rank-band context into candidate selection, model context, quality gates, report rendering, habit assignment, memory matching, and follow-up retrieval.
+- **[FR-§2.0-027]** Top coaching must understand lane-state and matchup fundamentals, wave control, reset timing, side-lane pressure, Teleport/objective timing, flank/frontline choice, and when VOD is required for wave, spacing, or fight-entry claims.
+- **[FR-§2.0-028]** Jungle coaching must understand pathing, camp sequencing, tempo, lane states, gank windows, counter-gank/cover logic, invade conditions, objective setup, tracking limits, and when hidden-information or VOD limits require qualification.
+- **[FR-§2.0-029]** Mid coaching must understand prio, wave crash/roam timing, skirmish setup, recall tempo, matchup windows, vision around river/objectives, side-lane transition, and VOD-required spacing/cooldown/trade claims.
+- **[FR-§2.0-030]** ADC coaching must understand farm retention, reset/item-spike timing, lane trading, damage-window selection, spacing, target access, teamfight threat mapping, and when replay-world VOD is insufficient for player-POV awareness.
+- **[FR-§2.0-031]** Support coaching must understand lane pressure, roam timing, vision setup/denial, engage/disengage discipline, peel/enchanter spacing, objective setup, recall sync, and VOD-required positioning or target-selection claims.
+- **[FR-§2.0-032]** Rank-band calibration must change the coaching target: low ranks emphasize one concrete fundamental; mid ranks emphasize repeatable timing and map-state habits; high ranks emphasize small tempo, matchup, information, and execution edges with tighter evidence requirements.
+- **[FR-§2.0-033]** Role/rank quality gates must block publication when advice uses the wrong role model, overfits high-rank complexity onto low-rank users, under-explains high-rank mistakes, or makes VOD-only claims from timeline-only evidence.
 
 ### 2.1 VOD Review System
 
@@ -318,8 +336,13 @@ The long-term VOD system analyzes replay-rendered, uploaded, or locally recorded
 - **[FR-§2.1-010]** Positive feedback for good play.
 - **[FR-§2.1-011]** Improvement priorities.
 - **[FR-§2.1-012]** Exportable coaching report.
+- **[FR-§2.1-017]** Role-specific VOD observation maps for top, jungle, mid, ADC, and support.
+- **[FR-§2.1-018]** Rank-calibrated VOD analysis depth: the same visual event may produce different explanations, standards, and next habits depending on the player's rank band.
+- **[FR-§2.1-019]** Evidence-compatible micro review: spacing, wave state, cooldown trading, target selection, fight entry, camera/screen attention, and mechanical execution require the correct visual source before becoming major claims.
+- **[FR-§2.1-020]** High-rank reviews must be allowed to be more intricate when evidence supports it, including small tempo losses, matchup-specific windows, objective setup sequencing, and decision trees.
+- **[FR-§2.1-021]** Low-rank reviews must not bury the user in advanced theory; they should choose the highest-leverage fundamental habit while still preserving accurate game understanding behind the scenes.
 
-Layer 3 must not attempt this full list. The Layer 3 proof is one selected review window, one replay-rendered or fallback-uploaded clip, one visually supported or honestly limited Coach Card, and one next-game habit.
+Layer 3 must not attempt full-game notebooks. The Layer 3 proof is one selected review window, one replay-rendered or fallback-uploaded clip, one visually supported or honestly limited Coach Card, and one next-game habit. Within that selected window, role/rank depth is in scope when supported by evidence; breadth across the whole game waits for full-game review.
 
 VOD evidence must be precise about source modality. Replay-rendered `.rofl` footage is usually world/spectator evidence: it can support visible wave state, positioning, spacing, and fight execution when the render shows them. It is not the same as player POV and must not be used to claim what the player saw, where their camera was, what their cursor did, what they intended, or what they heard in comms. Uploaded player-POV video can support camera/screen/cursor claims only when those details are actually visible.
 
@@ -338,7 +361,7 @@ This is the scalable daily-use product, but it should not be the emotional wedge
 
 It uses Riot match data, timeline data, champion metadata, and user history to generate automatic post-game reports.
 
-For the first wedge, focus on ranked ADC games and only analyze the signals required for high-confidence Coach Cards:
+For the first wedge, focus on ranked games across all five roles and only analyze the signals required for high-confidence Coach Cards:
 
 - **[FR-§2.2-001]** Deaths before objective setup.
 - **[FR-§2.2-002]** Unspent gold before key fights.
@@ -874,7 +897,7 @@ Features:
 - **[FR-§5.2-005]** Full post-game analysis from Riot match and timeline data.
 - **[FR-§5.2-006]** Unlimited match import.
 - **[FR-§5.2-007]** Full AI Coach Cards and reports within a generous monthly fair-use cap.
-- **[FR-§5.2-008]** Role-specific feedback, starting with ranked ADC.
+- **[FR-§5.2-008]** Role-specific feedback for top, jungle, mid, ADC, and support.
 - **[FR-§5.2-009]** Champion-specific benchmarks where evidence quality is high enough.
 - **[FR-§5.2-010]** CS/min tracker by game phase and over time.
 - **[FR-§5.2-011]** Build and rune notes only when they materially affect the reviewed moment, habit, matchup plan, or win-condition read.
@@ -2604,20 +2627,20 @@ The product should not treat each report as isolated. It should convert repeated
 
 Pattern examples:
 
-- **[FR-§8.4-001]** `adc_death_before_objective`
-- **[FR-§8.4-002]** `adc_unsafe_fight_entry`
-- **[FR-§8.4-003]** `adc_farm_drop_after_lane`
-- **[FR-§8.4-004]** `adc_bad_reset_before_fight`
-- **[FR-§8.4-005]** `adc_disciplined_fight_entry_positive`
-- **[FR-§8.4-006]** `death_before_objective`
-- **[FR-§8.4-007]** `late_recall_before_objective`
-- **[FR-§8.4-008]** `cs_drop_after_lane`
-- **[FR-§8.4-009]** `wrong_side_pathing`
-- **[FR-§8.4-010]** `bad_wave_roam`
-- **[FR-§8.4-011]** `suboptimal_defensive_item_timing`
-- **[FR-§8.4-012]** `poor_support_roam_timing`
-- **[FR-§8.4-013]** `adc_frontline_positioning`
-- **[FR-§8.4-014]** `good_reset_discipline`
+- **[FR-§8.4-001]** `top_reset_or_hover_before_objective`
+- **[FR-§8.4-002]** `top_trade_after_cooldown_check`
+- **[FR-§8.4-003]** `jungle_reset_before_spawn_timer`
+- **[FR-§8.4-004]** `jungle_check_lane_priority_before_crossing_river`
+- **[FR-§8.4-005]** `mid_reset_before_objective_timer`
+- **[FR-§8.4-006]** `mid_push_or_reset_before_roam`
+- **[FR-§8.4-007]** `adc_reset_before_objective`
+- **[FR-§8.4-008]** `adc_trade_only_with_support_sync`
+- **[FR-§8.4-009]** `adc_wait_for_threat_before_damage_window`
+- **[FR-§8.4-010]** `support_sync_reset_or_roam_timer`
+- **[FR-§8.4-011]** `support_setup_vision_before_objective`
+- **[FR-§8.4-012]** `support_choose_peel_or_engage_before_fight`
+- **[FR-§8.4-013]** `top_enter_fight_after_team_ready`
+- **[FR-§8.4-014]** `adc_play_front_to_back_until_threat_spent`
 
 Pattern lifecycle:
 
@@ -5176,15 +5199,15 @@ Layers 0 through 2 prove that the product can produce one honest, evidence-backe
 
 The first external beta is the Reviewed Moment + Habit Beta:
 
-> A Gold-to-Emerald ranked ADC imports one painful ranked game, receives one evidence-calibrated reviewed moment, commits to one next-three-games habit, can upload a `.rofl` replay for selected-window visual confirmation where supported, and later sees whether that habit repeated, improved, or could not be judged.
+> A ranked player in any of the five roles imports one painful ranked game, receives one evidence-calibrated and rank-calibrated reviewed moment, commits to one next-three-games habit, can upload a `.rofl` replay for selected-window visual confirmation where supported, and later sees whether that habit repeated, improved, or could not be judged.
 
 The first external beta must feel like a coach assignment, not a dashboard, report library, VOD platform, chat app, or companion utility.
 
 First external beta includes:
 
-- **[FR-§16.0-001]** Focused ranked ADC match import.
+- **[FR-§16.0-001]** Focused ranked match import for top, jungle, mid, ADC, and support.
 - **[FR-§16.0-002]** One selected review window.
-- **[FR-§16.0-003]** One `timeline_supported` Coach Card.
+- **[FR-§16.0-003]** One role/rank-calibrated Coach Card that is `timeline_supported`, `vod_confirmed`, or explicitly limited according to available evidence.
 - **[FR-§16.0-004]** Data receipt showing what was and was not reviewed.
 - **[FR-§16.0-005]** One positive behavior.
 - **[FR-§16.0-006]** One primary next-three-games habit.
@@ -5193,13 +5216,15 @@ First external beta includes:
 - **[FR-§16.0-009]** Server-side `.rofl` rendering for one selected window where supported.
 - **[FR-§16.0-010]** Manual video fallback for render failures or unsupported patches.
 - **[FR-§16.0-011]** Explicit limited-data and render-failure states.
+- **[FR-§16.0-037]** In-depth selected-window role analysis for top, jungle, mid, ADC, and support, with taxonomy, quality gates, evidence requirements, and habit patterns for each role.
+- **[FR-§16.0-038]** Rank-band calibrated coaching depth for every published Coach Card and VOD-backed reviewed moment.
 
 First external beta excludes:
 
 - **[FR-§16.0-012]** Full dashboards.
 - **[FR-§16.0-013]** Broad report libraries as a primary destination.
-- **[FR-§16.0-014]** Full-game VOD review.
-- **[FR-§16.0-015]** Multi-role expansion.
+- **[FR-§16.0-014]** Full-game VOD notebooks as the first experience.
+- **[FR-§16.0-015]** Role eligibility beyond top, jungle, mid, ADC, support, or role-specific broad analysis that is not evidence-backed.
 - **[FR-§16.0-016]** Standalone coach chat.
 - **[FR-§16.0-017]** Native/local capture.
 - **[FR-§16.0-018]** Rune import, scouting, overlays, or live advice.
@@ -5210,7 +5235,7 @@ Public paid expansion should wait for Subscription Packaging And Credits. Native
 Shipping gates:
 
 - **[FR-§16.0-020]** Internal prototype: Layers 0 through 2 prove the evidence spine and one readable Coach Card.
-- **[FR-§16.0-021]** First external beta: Layers 0 through 4 prove review window selection, immediate habit commitment, Current Habit, thin habit attempts, selected-window VOD contract, and replay-rendered VOD confirmation where possible.
+- **[FR-§16.0-021]** First external beta: Layers 0 through 4 plus the role/rank VOD-depth feature track prove review window selection, immediate habit commitment, Current Habit, thin habit attempts, selected-window VOD contract, replay-rendered VOD confirmation where possible, and role/rank-calibrated selected-window coaching across all five roles.
 - **[FR-§16.0-022]** Monetized beta: Layer 5 adds entitlements, credits, billing, upgrade copy, and refund/limited-data policy.
 - **[FR-§16.0-023]** Chat beta: Layer 6 adds controlled reviewed-moment follow-up, not broad generic chat.
 - **[FR-§16.0-024]** Optional native/local capture beta: only after replay-rendered web VOD demand and local capture/log friction are proven.
@@ -5218,7 +5243,7 @@ Shipping gates:
 Layer 0-5 coherence gate:
 
 - **[FR-§16.0-025]** Layers 0-5 are sufficient to build the coherent Reviewed Moment + Habit Beta plus monetized scoped review credits.
-- **[FR-§16.0-026]** Layers 0-5 may define schema stubs, copy placeholders, and quality gates for later capabilities, but must not implement native/local capture, full-game VOD review, full-history chat, broad dashboards, full replay automation, public share/export polish, or role expansion beyond the active ADC scope.
+- **[FR-§16.0-026]** Layers 0-5 and the role/rank VOD-depth feature track may define schema stubs, copy placeholders, and quality gates for later capabilities, but must not implement native/local capture, full-game VOD notebooks, full-history chat, broad dashboards, full replay automation, or public share/export polish.
 - **[FR-§16.0-027]** If a Layer 0-5 task does not improve the first reviewed moment, claim-level evidence, Current Habit, selected-window replay/VOD proof, thin habit attempts, privacy/deletion/account ownership, or scoped billing/credits, defer it.
 - **[FR-§16.0-028]** Layer 5 monetization is allowed to package only review scopes that exist and pass quality/credit gates; it must not sell future native capture, full-game replay rendering, or full chat as available benefits.
 
@@ -5226,13 +5251,14 @@ Recommended sequence:
 
 ```text
 Layer 0: Foundation and evidence spine
-Layer 1: Focused ranked ADC import
+Layer 1: Focused ranked role import
 Layer 2: Timeline Coach Card + report-embedded habit + Current Habit handoff
 Layer 2.5a: Internal usage/entitlement scaffolding, no visible paywall emphasis
 Layer 3A: Selected-window VOD contract and fallback video pipeline
 Layer 3B: Narrow current-patch replay-render canary
 Layer 3.5: Missing-evidence upgrade copy and locked previews backed by real VOD states
 Layer 4: Thin persistent habit attempts for first external beta
+Layer 4.5: In-depth selected-window role/rank coaching for top, jungle, mid, ADC, and support
 Layer 5: Monetized packaging and credits
 ```
 
@@ -5283,7 +5309,7 @@ Deliverables:
 
 Goal:
 
-- **[FR-§16-L1-001]** Import ranked matches and identify ranked ADC review windows.
+- **[FR-§16-L1-001]** Import ranked matches and identify role-specific review windows for top, jungle, mid, ADC, and support.
 
 Deliverables:
 
@@ -5299,7 +5325,7 @@ Deliverables:
 - **[FR-§16-L1-011]** Narrow derived metrics for citation-worthy metrics, plus evidence items for deaths, objectives, item completions where available, and CS phase metrics.
 - **[FR-§16-L1-012]** Compact eligible match picker.
 - **[FR-§16-L1-013]** Supporting match detail drawer only where it helps explain the selected review window.
-- **[FR-§16-L1-014]** Ranked ADC match filter.
+- **[FR-§16-L1-014]** Ranked role match filter.
 - **[FR-§16-L1-015]** Candidate review-window selector for deaths, objective setup, resets, farm-drop windows, and major swings.
 - **[FR-§16-L1-016]** Prototype limits that prevent manual lookup from creating durable mistake memory, private chat, paid account history, or account-ownership claims.
 
@@ -5521,7 +5547,7 @@ Goal:
 
 Deliverables:
 
-- **[FR-§16-L4-002]** Initial ranked ADC mistake categories.
+- **[FR-§16-L4-002]** Initial ranked role mistake categories.
 - **[FR-§16-L4-003]** Thin habit assignment persistence.
 - **[FR-§16-L4-004]** Habit attempt status across the next three ranked games: `not_observed`, `succeeded`, `repeated`, `unclear`, `needs_vod`.
 - **[FR-§16-L4-005]** Basic finding feedback: `useful`, `obvious`, `wrong`, `too_generic`, `needs_video`, `not_actionable`.
@@ -5591,15 +5617,17 @@ Deliverables:
 
 Goal:
 
-- **[FR-§16-L7-001]** Expand from ADC to the next role only after the ADC loop proves quality, retention, and willingness to pay.
+- **[FR-§16-L7-001]** Maintain role-specific and rank-calibrated reviewed-moment taxonomies, quality gates, VOD evidence rules, and habit patterns for top, jungle, mid, ADC, and support without enabling live coaching or unsupported broad analysis. This is no longer an ADC-to-jungle expansion; it is the depth track that makes the all-role MVP real.
 
 Deliverables:
 
-- **[FR-§16-L7-002]** Jungle reviewed-moment taxonomy.
-- **[FR-§16-L7-003]** Role-specific quality gates.
-- **[FR-§16-L7-004]** Role-specific habit patterns.
-- **[FR-§16-L7-005]** Role/champion-specific analysis beyond ADC.
-- **[FR-§16-L7-006]** Broader matchup, win condition, pathing, build, and rune modules where evidence quality supports them.
+- **[FR-§16-L7-002]** Reviewed-moment taxonomy for all five ranked roles.
+- **[FR-§16-L7-003]** Role-specific and rank-band-specific quality gates.
+- **[FR-§16-L7-004]** Role-specific habit patterns with rank-calibrated complexity and success metrics.
+- **[FR-§16-L7-005]** Role/champion-specific selected-window analysis for top, jungle, mid, ADC, and support.
+- **[FR-§16-L7-006]** Matchup, win-condition, pathing, wave, vision, build, and rune modules where they materially affect the reviewed moment and evidence quality supports them.
+- **[FR-§16-L7-007]** VOD-required claim maps per role, including which claims can be confirmed by replay-world VOD and which require uploaded player-POV evidence.
+- **[FR-§16-L7-008]** High-rank depth gates that permit intricate tempo, matchup, and decision-tree coaching only when evidence and role context are strong enough.
 
 ### Layer 8: Optional Native Capture And Local Logs
 
@@ -5769,7 +5797,7 @@ Deliverables:
 - [ ] Build first-run "Start your first review" flow.
 - [ ] Add manual Riot ID lookup preview disclosure in onboarding.
 - [ ] Add compact match picker and empty/sample Coach Card state.
-- [ ] Enforce the first-session journey: Start Review -> account lookup/link -> latest eligible ranked ADC match -> system-selected review window -> timeline Coach Card -> data receipt -> habit commitment -> Current Habit.
+- [ ] Enforce the first-session journey: Start Review -> account lookup/link -> latest eligible ranked match in the player's role -> system-selected review window -> timeline Coach Card -> data receipt -> habit commitment -> Current Habit.
 - [ ] Keep `.rofl` replay upload after the first useful Coach Card and habit commitment unless the user explicitly starts with VOD Review Pass.
 - [ ] Render Coach Card with verdict, habit, top finding, evidence-backed positive behavior, support label, and data receipt above optional detail shelves.
 - [ ] Build Current Habit page shell with cue, success metric, evidence count placeholder, and last reviewed moment; persistent habit attempts wait until Mistake Memory MVP.
@@ -5821,7 +5849,7 @@ Deliverables:
 - [ ] Implement CS/min phase tracker.
 - [ ] Implement only build/rune/matchup notes that directly affect the reviewed moment.
 - [ ] Implement one short ADC job-to-be-done / win-condition note with confidence label.
-- [ ] Implement review-window selection for ranked ADC games.
+- [ ] Implement review-window selection for ranked games across top, jungle, mid, ADC, and support.
 - [ ] Implement deterministic candidate claim generation for Layer 2 timeline Coach Cards.
 - [ ] Implement claim-level validators before final Coach Card synthesis.
 - [ ] Implement death timing heuristics.
@@ -5923,12 +5951,12 @@ Deliverables:
 
 ### Settled Product Decisions
 
-- **[FR-§18.0-001]** Initial player segment: Gold II to Emerald IV ranked solo/duo ADC / bot carry mains who play at least 4 ranked games per week, usually queue again after losses, have 1-3 primary champions, and are willing to provide a downloaded `.rofl` replay or fallback selected-window video after one painful ranked game.
-- **[FR-§18.0-002]** First role focus: ADC. Jungle should be the second role after the reviewed-moment loop and evidence quality gates work.
+- **[FR-§18.0-001]** Initial player segment: ranked players in top, jungle, mid, ADC, or support across all rank bands, with early QA weighted toward Gold-Emerald but explicit acceptance for lower and higher ranks through rank-calibrated coaching.
+- **[FR-§18.0-002]** First role focus: all five ranked roles. Role-specific depth is required for the selected-window MVP and must not collapse into ADC heuristics with renamed labels.
 - **[FR-§18.0-003]** First VOD shape: selected-window VOD contract first, replay-rendered reviewed-moment clips from `.rofl` where possible through the Layer 3B canary, fallback uploaded video for the same selected-window scope, selected-moment bundles and role-phase review later, full-game VOD later still.
 - **[FR-§18.0-004]** First chat shape: scoped reviewed-moment follow-up before broad match or cross-game chat.
 - **[FR-§18.0-005]** First paid moment: support both Core Habit Coach for habit continuity and a one-off VOD Review Pass for one serious reviewed moment.
-- **[FR-§18.0-006]** First beta name and promise: Reviewed Moment + Habit Beta; review one moment from the last ranked ADC game, leave with one cue for the next three games, and optionally use `.rofl` replay rendering to visually confirm the selected window where supported.
+- **[FR-§18.0-006]** First beta name and promise: Reviewed Moment + Habit Beta; review one moment from the last ranked game in the player's role, leave with one cue for the next three games, and optionally use `.rofl` replay rendering to visually confirm the selected window where supported.
 - **[FR-§18.0-007]** First login posture: saved reports, habits, memory, VOD uploads, and private follow-up require login; users can see a demo/mock Coach Card before account creation.
 - **[FR-§18.0-008]** VOD-required claim classes: wave state, spacing, target selection, cooldown trading, and mechanical execution require compatible visual evidence before becoming major findings, or must be clearly labeled as missing evidence. Camera/map-awareness, screen-attention, cursor-visible mechanics, and player-POV UI claims specifically require uploaded player-POV evidence or a future source that captures camera state; replay-rendered world VOD is insufficient.
 - **[FR-§18.0-009]** First upgrade posture: visible upgrade prompts explain missing evidence, continuity, or controlled follow-up after a useful Coach Card and habit; they must not be the first memorable product outcome.
@@ -5936,7 +5964,7 @@ Deliverables:
 - **[FR-§18.0-011]** Claim-level evidence posture: durable `coaching_findings` remain the user-facing coaching unit, but mixed-strength assertions inside a finding live in `coaching_claims` and resolve through `claim_evidence_refs` to durable `evidence_items`.
 - **[FR-§18.0-012]** Source-of-truth posture: raw inputs, normalized facts, derived metrics, `evidence_items`, `coaching_claims`, and `coaching_findings` are the auditable truth path. Reports, mistake memory, and chat chunks may denormalize for UX or retrieval, but they must cite upstream records and cannot become independent model memory.
 - **[FR-§18.0-013]** Source lifecycle posture: retrieval disabling, share-link revocation, memory exclusion, report suppression/revision, and model-context exclusion happen synchronously when a source is deleted or disabled; hard deletion of objects, chunks/embeddings, generated clips, report JSON revisions, and model artifact redaction may complete through auditable background jobs.
-- **[FR-§18.0-014]** Layer 0-5 posture: these layers are enough for a coherent Reviewed Moment + Habit Beta plus monetized scoped credits. Native/local capture, full-game VOD review, full-history chat, broad dashboards, public share/export polish, full replay automation, and role expansion are explicitly later than the first reviewed-moment loop.
+- **[FR-§18.0-014]** Layer 0-5 plus the role/rank VOD-depth feature track are enough for a coherent Reviewed Moment + Habit Beta plus monetized scoped credits. Native/local capture, full-game VOD notebooks, full-history chat, broad dashboards, public share/export polish, and full replay automation are explicitly later than the first reviewed-moment loop.
 
 ### Remaining Product Open Questions
 
@@ -6218,7 +6246,7 @@ Recommended next action:
 
 Suggested first build target:
 
-> A web app that starts with "Review a Game", imports a ranked ADC match by Riot ID, selects one high-impact review window, generates one evidence-backed Coach Card from match/timeline data, and routes the user immediately into Current Habit with a committed next-three-games cue. Then layer in the selected-window VOD contract, `.rofl` replay rendering through portable server-side render workers for optional VOD confirmation, fallback video upload for the same selected-window scope, thin habit-attempt persistence on the Current Habit page, and paid-depth gates through clear entitlements, review-unit holds, partial-result acceptance, and review credits only after VOD proof is trustworthy.
+> A web app that starts with "Review a Game", imports a ranked match for top, jungle, mid, ADC, or support by Riot ID, selects one high-impact review window, generates one evidence-backed Coach Card from match/timeline data, and routes the user immediately into Current Habit with a committed next-three-games cue. Then layer in the selected-window VOD contract, `.rofl` replay rendering through portable server-side render workers for optional VOD confirmation, fallback video upload for the same selected-window scope, thin habit-attempt persistence on the Current Habit page, and paid-depth gates through clear entitlements, review-unit holds, partial-result acceptance, and review credits only after VOD proof is trustworthy.
 
 ---
 
@@ -6269,7 +6297,7 @@ Total layer count: 15 (L0, L1, L2, L2.5, L3A, L3B, L3.5, L4, L5, L6, L7, L8, L9,
 | Layer | Goal | FR-IDs | Depends on | Cross-cutting FRs to enforce at boundary |
 |---|---|---|---|---|
 | L0 | Foundation + evidence schema | FR-§16-L0-* | — | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
-| L1 | Riot match import (ranked ADC) | FR-§16-L1-* | L0 | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
+| L1 | Riot match import (ranked roles) | FR-§16-L1-* | L0 | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
 | L2 | Timeline Coach Card | FR-§16-L2-* | L0, L1 | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
 | L2.5 | Internal entitlements + habit shell | FR-§16-L2.5-* | L0, L2 | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
 | L3A | Selected-window VOD contract | FR-§16-L3A-* | L0, L2 | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
@@ -6278,7 +6306,7 @@ Total layer count: 15 (L0, L1, L2, L2.5, L3A, L3B, L3.5, L4, L5, L6, L7, L8, L9,
 | L4 | Mistake memory + habit attempts | FR-§16-L4-* | L0, L1, L2 | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
 | L5 | Subscription packaging | FR-§16-L5-* | L2.5, L3.5 | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
 | L6 | Controlled reviewed-moment chat | FR-§16-L6-* | L0, L2, L4 | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
-| L7 | Role expansion (jungle next) | FR-§16-L7-* | L4 stability; L6 if chat parity expands with role scope | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
+| L7 | Role/rank selected-window coaching depth | FR-§16-L7-* | L4 stability; L6 if chat parity expands with role scope | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
 | L8 | Optional native capture | FR-§16-L8-* | L0 source-session gates, L3B render outcomes, L4 habit/memory outcomes | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
 | L9 | Full VOD upload review | FR-§16-L9-* | L3A, L3B; L5 if monetized full-VOD credits are exposed | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |
 | L10 | Full Ask-the-Coach chat | FR-§16-L10-* | L6, L4; L9 for VOD-wide chat scope | FR-CC-001, FR-CC-002, FR-CC-003, FR-CC-004, FR-CC-005, FR-CC-006, FR-CC-007, FR-CC-008, FR-CC-009, FR-CC-010 |

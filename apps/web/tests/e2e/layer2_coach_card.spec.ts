@@ -91,23 +91,44 @@ test("T-L2-UX-081 T-L2-UX-085 Coach Card page leads with verdict habit positive 
   await expect(page.locator('[data-ui="coach-card"]')).toHaveCount(1);
   await expect(
     page.locator('[data-ui="coach-card-report"]').getByRole("heading", {
-      name: "Bot lane tempo break"
+      name: "Support objective setup break"
     })
   ).toBeVisible();
   await expect(page.locator('[data-ui="coach-verdict"]')).toContainText(
-    "support reset"
+    "first river vision"
   );
   await expect(page.locator('[data-ui="primary-next-game-habit"]')).toContainText(
     "next 3 ranked games"
   );
   await expect(page.locator('[data-ui="positive-behavior"]')).toContainText(
-    "protected the slow push"
+    "left base with your lane partner"
   );
   await expect(page.locator('[data-ui="support-and-limitations"]')).toContainText(
     "timeline_supported"
   );
   await expect(page.locator('[data-ui="support-and-limitations"]')).toContainText(
     "Wave state"
+  );
+  await expect(page.locator('[data-ui="coach-card"]')).toHaveAttribute("data-role", "support");
+  await expect(page.locator('[data-ui="coach-card"]')).toHaveAttribute(
+    "data-rank-band",
+    "gold_platinum_emerald"
+  );
+  await expect(page.locator('[data-ui="coach-card"]')).toHaveAttribute(
+    "data-rank-context-source",
+    "verified_riot_ranked_tier"
+  );
+  await expect(page.locator('[data-ui="coach-card"]')).toHaveAttribute(
+    "data-coaching-depth",
+    "moderate_role_pattern_specificity"
+  );
+  await expect(page.locator('[data-ui="coach-card"]')).toHaveAttribute(
+    "data-role-taxonomy-key",
+    "support_vision_denial_objective_ward_timing"
+  );
+  await expect(page.locator('[data-ui="coach-card"]')).toHaveAttribute(
+    "data-habit-pattern-key",
+    "support_setup_vision_before_objective"
   );
   await expectReportBeforeSecondaryMaterial(page);
 });
@@ -130,8 +151,14 @@ test("T-L2-UX-084 T-L2-IT-024 T-L2-UX-901 habit CTA targets Current Habit shell"
   await expect(cta).toHaveAttribute("href", "/current-habit");
   await expect(currentHabit).toHaveCount(1);
   await expect(currentHabit).toContainText(
-    "For the next 3 ranked games, before contesting dragon"
+    "For the next 3 ranked games as support, 45 seconds before dragon"
   );
+  await expect(currentHabit).toHaveAttribute(
+    "data-habit-pattern-key",
+    "support_setup_vision_before_objective"
+  );
+  await expect(currentHabit).toHaveAttribute("data-role", "support");
+  await expect(currentHabit).toHaveAttribute("data-rank-band", "gold_platinum_emerald");
 
   const coachCardBox = await coachCard.boundingBox();
   const currentHabitBox = await currentHabit.boundingBox();
@@ -150,7 +177,7 @@ test("T-L2-UX-084 T-L2-IT-024 T-L2-UX-901 habit CTA targets Current Habit shell"
   await expect(page).toHaveURL(/\/current-habit$/);
   await expect(page.locator('[data-ui="current-habit-page"]')).toBeVisible();
   await expect(page.locator('[data-ui="current-habit-shell"]')).toContainText(
-    "For the next 3 ranked games, before contesting dragon"
+    "For the next 3 ranked games as support, 45 seconds before dragon"
   );
 });
 
@@ -168,8 +195,67 @@ test("T-L2-IT-024 T-L2-UX-010 Current Habit shell uses report-embedded habit", a
   );
   await expect(currentHabit).toHaveAttribute("data-persistent-attempts", "not_started");
   await expect(currentHabit).toHaveAttribute("data-habit-id", /report-habit-/);
+  await expect(currentHabit).toHaveAttribute(
+    "data-habit-pattern-key",
+    "support_setup_vision_before_objective"
+  );
+  await expect(currentHabit).toHaveAttribute(
+    "data-coaching-depth",
+    "moderate_role_pattern_specificity"
+  );
   await expect(currentHabit.locator(".habit-text")).toHaveText(await reportHabit.innerText());
   await expect(page.getByText(/attempt 1|attempt 2|attempt 3/i)).toHaveCount(0);
+});
+
+test("T-L2-UX-091 ranked role detail stays below the primary habit without becoming the card", async ({
+  page
+}) => {
+  await page.goto("/");
+
+  const habit = page.locator('[data-ui="primary-next-game-habit"]');
+  const positive = page.locator('[data-ui="positive-behavior"]');
+  const roleRankDetail = page.locator('[data-ui="role-rank-depth-detail"]');
+  const secondary = page.getByRole("heading", {
+    name: "One painful match. One Coach Card. One habit."
+  });
+
+  await expect(roleRankDetail).toHaveAttribute("data-placement-state", "below_primary_habit_and_positive_behavior");
+  await expect(roleRankDetail).toHaveAttribute("data-role", "support");
+  await expect(roleRankDetail).toHaveAttribute("data-rank-band", "gold_platinum_emerald");
+  await expect(roleRankDetail).toHaveAttribute(
+    "data-rank-context-source",
+    "verified_riot_ranked_tier"
+  );
+  await expect(roleRankDetail).toContainText("Replay-world VOD");
+  await expect(roleRankDetail).toContainText("not player camera");
+  await expect(roleRankDetail.getByText(/player-POV evidence/i)).toHaveCount(0);
+  await expect(page.locator('[data-ui="role-coverage-example"]')).toHaveCount(5);
+  await expect(page.locator('[data-ui="rank-calibration-state"]')).toHaveCount(6);
+
+  for (const role of ["top", "jungle", "mid", "adc", "support"]) {
+    await expect(page.locator(`[data-ui="role-coverage-example"][data-role="${role}"]`)).toHaveCount(1);
+  }
+  for (const rankContextSource of [
+    "verified_riot_ranked_tier",
+    "unknown",
+    "user_declared_unverified"
+  ]) {
+    await expect(
+      page.locator(`[data-ui="rank-calibration-state"][data-rank-context-source="${rankContextSource}"]`)
+    ).not.toHaveCount(0);
+  }
+
+  const habitBox = await habit.boundingBox();
+  const positiveBox = await positive.boundingBox();
+  const roleRankBox = await roleRankDetail.boundingBox();
+  const secondaryBox = await secondary.boundingBox();
+  expect(habitBox).not.toBeNull();
+  expect(positiveBox).not.toBeNull();
+  expect(roleRankBox).not.toBeNull();
+  expect(secondaryBox).not.toBeNull();
+  expect(roleRankBox?.y ?? 0).toBeGreaterThan(habitBox?.y ?? 0);
+  expect(roleRankBox?.y ?? 0).toBeGreaterThan(positiveBox?.y ?? 0);
+  expect(roleRankBox?.y ?? 0).toBeLessThan(secondaryBox?.y ?? 0);
 });
 
 test("T-L2-UX-090 keyboard order reaches Coach Card essentials before secondary shelves", async ({

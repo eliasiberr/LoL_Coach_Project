@@ -24,3 +24,6 @@ __pycache__/
 # Local service data
 infra/docker/data/
 *.log
+
+# macOS
+.DS_Store

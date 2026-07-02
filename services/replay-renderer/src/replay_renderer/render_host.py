@@ -107,6 +107,15 @@ RENDERED_OUTPUT_STORAGE_BUCKET = "rendered-assets"
 RENDERED_OUTPUT_CONTENT_TYPES = {"video/webm": "webm", "video/mp4": "mp4"}
 REAL_CANARY_DURATION_TOLERANCE_MS = 1000
 MINIMUM_REAL_CANARY_ALIGNMENT_CONFIDENCE = 0.75
+PREFLIGHT_FAILURE_CODE_BY_REASON: dict[str, RenderFailureCode] = {
+    "replay_control_disabled": RenderFailureCode.REPLAY_API_DISABLED,
+    "replay_api_unreachable": RenderFailureCode.REPLAY_API_UNAVAILABLE,
+    "replay_api_schema_changed": RenderFailureCode.REPLAY_API_SCHEMA_CHANGED,
+    "playback_state_detection_unsupported": RenderFailureCode.REPLAY_API_SCHEMA_CHANGED,
+    "seek_to_timestamp_unsupported": RenderFailureCode.REPLAY_SEEK_FAILED,
+    "camera_render_settings_unsupported": RenderFailureCode.REPLAY_API_SCHEMA_CHANGED,
+    "recording_path_not_writable": RenderFailureCode.RECORDING_OUTPUT_MISSING,
+}
 
 
 class RenderProfile(BaseModel):
@@ -144,6 +153,25 @@ class ReplayControlPreflight(BaseModel):
             and self.camera_render_settings_supported
             and self.recording_path_writable
         )
+
+    @property
+    def not_ready_reasons(self) -> tuple[str, ...]:
+        reasons: list[str] = []
+        if not self.replay_control_enabled:
+            reasons.append("replay_control_disabled")
+        if not self.replay_api_reachable:
+            reasons.append("replay_api_unreachable")
+        if not self.replay_api_schema_compatible:
+            reasons.append("replay_api_schema_changed")
+        if not self.playback_state_detection_supported:
+            reasons.append("playback_state_detection_unsupported")
+        if not self.seek_to_timestamp_supported:
+            reasons.append("seek_to_timestamp_unsupported")
+        if not self.camera_render_settings_supported:
+            reasons.append("camera_render_settings_unsupported")
+        if not self.recording_path_writable:
+            reasons.append("recording_path_not_writable")
+        return tuple(reasons)
 
 
 class RenderHostCapabilities(BaseModel):
@@ -243,6 +271,10 @@ class RenderLeasePreview(BaseModel):
     expires_at: datetime | None
     blocked_reason: str | None
     fallback_options: tuple[FallbackOption, ...]
+    status: str
+    failure_code: RenderFailureCode | None = None
+    preflight_not_ready_reasons: tuple[str, ...] = ()
+    retry_on_different_worker: bool = False
 
 
 class RenderLeaseExpiryDecision(BaseModel):
@@ -504,6 +536,65 @@ class RenderCanaryMonitoringArtifact(BaseModel):
     live_client_control_allowed: bool = False
 
 
+class PrivateRenderCanaryEligibilityArtifact(BaseModel):
+    schema_version: Literal["private_render_canary_eligibility.v1"] = (
+        "private_render_canary_eligibility.v1"
+    )
+    layer: Literal["L3B"] = "L3B"
+    evaluated_at: datetime
+    eligible: bool
+    real_render_canary_allowed: bool
+    blocking_reasons: tuple[str, ...]
+    capability_reason: str | None
+    active_environment_family: str
+    active_environment_image: str
+    active_environment_version: str
+    render_profile_id: str
+    render_profile_resolution: str
+    render_profile_fps: int
+    render_profile_codec: str
+    render_profile_audio_enabled: bool
+    max_selected_window_seconds: int
+    target_participant_count: int
+    active_render_jobs: int
+    hard_concurrency_cap: int
+    capacity_available: bool
+    fallback_options: tuple[FallbackOption, ...]
+    readiness_gate_passed: bool
+    readiness_blockers: tuple[str, ...]
+    riot_policy_reviewed: bool
+    account_session_model_verified: bool
+    real_render_host_configured: bool
+    host_os_gpu_display_ready: bool
+    tpm_requirement_satisfied: bool
+    replay_api_ready: bool
+    codec_recording_ready: bool
+    camera_targeting_ready: bool
+    private_storage_ready: bool
+    tdd_ids: tuple[str, ...]
+    compliance_constraints: tuple[str, ...]
+    current_patch_only: bool = True
+    selected_window_only: bool = True
+    one_target_participant_only: bool = True
+    one_render_profile_only: bool = True
+    ordinary_ci_blocked: bool = False
+    post_game_only: bool = True
+    server_side_only: bool = True
+    review_unit_consumed: bool = False
+    review_unit_restored: bool = True
+    credit_consumption_allowed: bool = False
+    timeline_only_allowed: bool = True
+    fallback_video_allowed: bool = True
+    full_game_rendering_allowed: bool = False
+    multi_window_bundles_allowed: bool = False
+    old_patch_archive_allowed: bool = False
+    public_sla_promised: bool = False
+    live_client_control_allowed: bool = False
+    native_capture_required: bool = False
+    user_credentials_required: bool = False
+    secrets_exposed: bool = False
+
+
 FORBIDDEN_LOG_PATTERNS: tuple[Pattern[str], ...] = (
     compile(r"https?://[^\s]+", IGNORECASE),
     compile(r"riot[_-]?api[_-]?key\s*[:=]\s*[^\s]+", IGNORECASE),
@@ -593,6 +684,7 @@ def build_render_environment_readiness_artifact(
         blockers.append("not_current_client_only")
     if not capabilities.preflight.ready_for_lease:
         blockers.append("replay_control_preflight_not_ready")
+        blockers.extend(capabilities.preflight.not_ready_reasons)
     if not capabilities.active_environment_image or not capabilities.active_environment_version:
         blockers.append("active_environment_image_or_version_missing")
 
@@ -644,6 +736,110 @@ def build_render_environment_readiness_artifact(
     )
 
 
+def evaluate_private_render_canary_eligibility(
+    *,
+    capabilities: RenderHostCapabilities,
+    riot_policy_reviewed: bool = False,
+    account_session_model_verified: bool = False,
+    real_render_host_configured: bool = True,
+    host_os_gpu_display_ready: bool = False,
+    tpm_requirement_satisfied: bool = False,
+    codec_recording_ready: bool = False,
+    camera_targeting_ready: bool = False,
+    private_storage_ready: bool = False,
+    active_render_jobs: int = 0,
+    now: datetime | None = None,
+) -> PrivateRenderCanaryEligibilityArtifact:
+    if active_render_jobs < 0:
+        raise ValueError("active_render_jobs must be zero or greater")
+    readiness = build_render_environment_readiness_artifact(capabilities)
+    active_profile = capabilities.render_profiles[0] if capabilities.render_profiles else None
+    capacity_available = active_render_jobs < capabilities.max_concurrency
+    replay_api_ready = capabilities.preflight.ready_for_lease
+    blockers: list[str] = []
+    if not riot_policy_reviewed:
+        blockers.append("riot_policy_not_reviewed")
+    if not account_session_model_verified:
+        blockers.append("account_session_model_not_verified")
+    if not real_render_host_configured:
+        blockers.append("real_render_host_not_configured")
+    if not host_os_gpu_display_ready:
+        blockers.append("host_os_gpu_display_not_ready")
+    if not tpm_requirement_satisfied:
+        blockers.append("tpm_requirement_not_satisfied")
+    if not replay_api_ready:
+        blockers.append("replay_api_not_ready")
+        blockers.extend(capabilities.preflight.not_ready_reasons)
+    if not codec_recording_ready:
+        blockers.append("codec_recording_not_ready")
+    if not camera_targeting_ready:
+        blockers.append("camera_targeting_not_ready")
+    if not private_storage_ready:
+        blockers.append("private_storage_not_ready")
+    if not capacity_available:
+        blockers.append("capacity_unavailable")
+    if not readiness.readiness_gate_passed:
+        blockers.extend(readiness.readiness_blockers)
+
+    unique_blockers = tuple(dict.fromkeys(blockers))
+    eligible = not unique_blockers
+    return PrivateRenderCanaryEligibilityArtifact(
+        evaluated_at=now if now is not None else datetime.now(UTC),
+        eligible=eligible,
+        real_render_canary_allowed=eligible,
+        blocking_reasons=unique_blockers,
+        capability_reason=", ".join(unique_blockers) if unique_blockers else None,
+        active_environment_family=capabilities.environment_family,
+        active_environment_image=capabilities.active_environment_image,
+        active_environment_version=capabilities.active_environment_version,
+        render_profile_id=active_profile.profile_id if active_profile is not None else "",
+        render_profile_resolution=active_profile.resolution if active_profile is not None else "",
+        render_profile_fps=active_profile.fps if active_profile is not None else 0,
+        render_profile_codec=active_profile.codec if active_profile is not None else "",
+        render_profile_audio_enabled=active_profile.audio if active_profile is not None else True,
+        max_selected_window_seconds=75,
+        target_participant_count=1,
+        active_render_jobs=active_render_jobs,
+        hard_concurrency_cap=capabilities.max_concurrency,
+        capacity_available=capacity_available,
+        fallback_options=()
+        if eligible
+        else (
+            FallbackOption.TIMELINE_ONLY_REVIEW,
+            FallbackOption.MANUAL_VIDEO_UPLOAD,
+            FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+        ),
+        readiness_gate_passed=readiness.readiness_gate_passed,
+        readiness_blockers=readiness.readiness_blockers,
+        riot_policy_reviewed=riot_policy_reviewed,
+        account_session_model_verified=account_session_model_verified,
+        real_render_host_configured=real_render_host_configured,
+        host_os_gpu_display_ready=host_os_gpu_display_ready,
+        tpm_requirement_satisfied=tpm_requirement_satisfied,
+        replay_api_ready=replay_api_ready,
+        codec_recording_ready=codec_recording_ready,
+        camera_targeting_ready=camera_targeting_ready,
+        private_storage_ready=private_storage_ready,
+        tdd_ids=(
+            "T-L3B-IT-011",
+            "T-L3B-IT-012",
+            "T-L3B-IT-013",
+            "T-L3B-IT-014",
+            "T-L3B-IT-015",
+            "T-L3B-IT-016",
+            "T-L3B-IT-017",
+            "T-L3B-IT-018",
+            "T-L3B-PERF-009",
+            "T-L3B-PERF-010",
+            "T-L3B-PERF-011",
+            "T-L3B-PERF-012",
+            "T-L3B-PERF-013",
+        ),
+        compliance_constraints=RENDER_HOST_STANDING_CONSTRAINTS,
+        review_unit_restored=not eligible,
+    )
+
+
 def preview_lease(
     capabilities: RenderHostCapabilities,
     *,
@@ -671,18 +867,109 @@ def preview_lease(
             expires_at=timestamp + timedelta(minutes=2),
             blocked_reason=None,
             fallback_options=(),
+            status="accepted",
         )
 
+    blocked_reason, failure_code, status, preflight_reasons = _lease_block_details(
+        capabilities=capabilities,
+        required_client_version=required_client_version,
+        required_patch_line=required_patch_line,
+        platform_route=platform_route,
+        regional_route=regional_route,
+        environment_family=environment_family,
+        render_profile_id=render_profile_id,
+    )
     return RenderLeasePreview(
         lease_id=None,
         accepted=False,
         expires_at=None,
-        blocked_reason="render_environment_not_compatible_or_ready",
+        blocked_reason=blocked_reason,
         fallback_options=(
             FallbackOption.TIMELINE_ONLY_REVIEW,
             FallbackOption.MANUAL_VIDEO_UPLOAD,
             FallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
         ),
+        status=status,
+        failure_code=failure_code,
+        preflight_not_ready_reasons=preflight_reasons,
+        retry_on_different_worker=failure_code
+        in {
+            RenderFailureCode.REPLAY_API_DISABLED,
+            RenderFailureCode.REPLAY_API_UNAVAILABLE,
+            RenderFailureCode.REPLAY_API_SCHEMA_CHANGED,
+            RenderFailureCode.REPLAY_SEEK_FAILED,
+            RenderFailureCode.RECORDING_OUTPUT_MISSING,
+            RenderFailureCode.WORKER_UNHEALTHY,
+            RenderFailureCode.CAPACITY_UNAVAILABLE,
+        },
+    )
+
+
+def _lease_block_details(
+    *,
+    capabilities: RenderHostCapabilities,
+    required_client_version: str,
+    required_patch_line: str,
+    platform_route: str,
+    regional_route: str,
+    environment_family: str | None,
+    render_profile_id: str,
+) -> tuple[str, RenderFailureCode, str, tuple[str, ...]]:
+    preflight_reasons = capabilities.preflight.not_ready_reasons
+    if capabilities.health != RenderHostHealth.READY:
+        return (
+            "worker_unhealthy",
+            RenderFailureCode.WORKER_UNHEALTHY,
+            "worker_preflight_blocked",
+            preflight_reasons,
+        )
+    if preflight_reasons:
+        primary_reason = preflight_reasons[0]
+        return (
+            primary_reason,
+            PREFLIGHT_FAILURE_CODE_BY_REASON[primary_reason],
+            "worker_preflight_blocked",
+            preflight_reasons,
+        )
+    if capabilities.active_environment_slots != 1 or capabilities.max_concurrency != 1:
+        return (
+            "capacity_unavailable",
+            RenderFailureCode.CAPACITY_UNAVAILABLE,
+            "queued",
+            preflight_reasons,
+        )
+    requested_environment_family = environment_family or capabilities.environment_family
+    if requested_environment_family not in capabilities.supported_environment_families:
+        return (
+            "patch_environment_missing",
+            RenderFailureCode.PATCH_ENVIRONMENT_MISSING,
+            "needs_supported_environment",
+            preflight_reasons,
+        )
+    if (
+        required_client_version not in capabilities.supported_client_versions
+        or required_patch_line not in capabilities.supported_patch_lines
+        or platform_route not in capabilities.supported_platform_routes
+        or regional_route not in capabilities.supported_regional_routes
+    ):
+        return (
+            "unsupported_patch",
+            RenderFailureCode.UNSUPPORTED_PATCH,
+            "needs_supported_environment",
+            preflight_reasons,
+        )
+    if render_profile_id not in capabilities.supported_profiles:
+        return (
+            "unsupported_render_profile",
+            RenderFailureCode.PATCH_ENVIRONMENT_MISSING,
+            "needs_supported_environment",
+            preflight_reasons,
+        )
+    return (
+        "render_environment_not_compatible_or_ready",
+        RenderFailureCode.PATCH_ENVIRONMENT_MISSING,
+        "needs_supported_environment",
+        preflight_reasons,
     )
 
 
@@ -1041,8 +1328,9 @@ def execute_real_current_patch_render_canary(
     rendered_output_path: Path,
     storage_object_ref: str,
     private_storage_put: PrivateStoragePut,
-    observed_duration_ms: int,
-    alignment_confidence: float,
+    eligibility: PrivateRenderCanaryEligibilityArtifact | None = None,
+    observed_duration_ms: int = 30000,
+    alignment_confidence: float = 0.0,
     content_type: str = "video/webm",
     patch_line: str = CURRENT_PATCH_LINE,
     client_version: str = CURRENT_PATCH_LINE,
@@ -1056,6 +1344,18 @@ def execute_real_current_patch_render_canary(
     _require_real_render_environment(environment_family)
     if not source_session_finalized:
         raise ValueError("real render canary requires a finalized post-game source session")
+    if eligibility is not None and not eligibility.eligible:
+        return build_real_current_patch_canary_skip(
+            job_id=job_id,
+            capability_reason=eligibility.capability_reason
+            or "private render canary eligibility is not ready",
+            selected_window_start_ms=selected_window_start_ms,
+            selected_window_end_ms=selected_window_end_ms,
+            patch_line=patch_line,
+            client_version=client_version,
+            environment_family=environment_family,
+            render_profile_id=render_profile_id,
+        )
     if not render_command:
         return build_real_current_patch_canary_skip(
             job_id=job_id,

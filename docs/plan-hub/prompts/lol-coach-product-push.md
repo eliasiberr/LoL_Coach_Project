@@ -2,6 +2,18 @@
 
 You're working on the AI LoL Coach implementation. Here's how to resume.
 
+## Current Reality - 2026-06-22
+
+The Batch 12 audit-fix lane and the role/rank VOD-depth featuremaxxer lane are complete. `lolc-ofbg.1` through `lolc-ofbg.9` and parent `lolc-ofbg` are closed.
+
+Unless live Beads show new audit-fix work, continue from Layer 5 monetized beta hardening:
+
+```bash
+br ready --label phase-5 --json
+```
+
+At this handoff, ready Layer 5 work is `lolc-zlxr.2` and `lolc-zlxr.4`.
+
 ## Read first (10 min)
 1. `AGENTS.md` (skim "Beads Workflow", "Landing the Plane")
 2. `docs/plan-hub/status/lol-coach-product.yaml` (current phase, completion stats)
@@ -18,15 +30,15 @@ br ready --label audit-fix --json | jq '.[0]'
 
 If any `audit-fix` bead is open, use `docs/plan-hub/prompts/lol-coach-product-fix-beads-push.md` and do not continue normal phase work.
 
-Normal phase work resumes only after the follow-up completion audit returns `VERDICT: COMPLETE`.
+Normal phase work resumes only after any open audit-fix lane is complete. If there are no open audit-fix beads, use the current phase in `docs/plan-hub/status/lol-coach-product.yaml`.
 
 ```bash
-br ready --label phase-{current} --json | jq '.[0]'
+br ready --label phase-5 --json | jq '.[0]'
 br update <id> --status=in_progress
 br show <id>
 ```
 
-Current normal phase before the audit pause was `phase-2b-meta-validator-chain`; historical `phase-0a` scaffold work is closed. Work only `lolc` beads.
+Historical `phase-0a`, Batch 12, and role/rank VOD-depth work are closed. Work only live `lolc` beads from `br ready`.
 
 ## Provider envs
 The gitignored root `.env` already contains real provider credentials for Supabase, Riot, and OpenAI:

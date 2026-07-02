@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from replay_renderer.render_host import (
     PatchRolloverCanaryGateDecision,
+    PrivateRenderCanaryEligibilityArtifact,
     RealCurrentPatchRenderCanaryResult,
     RedactedDiagnosticLog,
     RenderAlignmentConfidenceMetric,
@@ -39,6 +40,7 @@ from replay_renderer.render_host import (
     build_selected_window_render_control_plan,
     default_render_host_capabilities,
     evaluate_patch_rollover_canary_gate,
+    evaluate_private_render_canary_eligibility,
     preview_lease,
 )
 
@@ -152,6 +154,22 @@ def render_host_patch_rollover_gate_preview(
         render_success_rate_gate_passed=render_success_rate_gate_passed,
         cost_gate_passed=cost_gate_passed,
         policy_gate_passed=policy_gate_passed,
+    )
+
+
+@app.get("/render-host/canary/eligibility")
+def render_host_current_patch_real_canary_eligibility() -> PrivateRenderCanaryEligibilityArtifact:
+    return evaluate_private_render_canary_eligibility(
+        capabilities=default_render_host_capabilities(),
+        real_render_host_configured=False,
+        riot_policy_reviewed=False,
+        account_session_model_verified=False,
+        host_os_gpu_display_ready=False,
+        tpm_requirement_satisfied=False,
+        codec_recording_ready=False,
+        camera_targeting_ready=False,
+        private_storage_ready=False,
+        active_render_jobs=0,
     )
 
 

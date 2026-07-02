@@ -6,7 +6,16 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from types import MappingProxyType
-from typing import Literal
+from typing import Final, Literal
+
+from app.role_expansion import (
+    ROLE_HABIT_PATTERNS,
+    SUPPORTED_LAYER_7_ROLES,
+    SUPPORTED_RANK_BANDS,
+    RankBandKey,
+    RankContextSource,
+    RoleKey,
+)
 
 SupportLabel = Literal[
     "vod_confirmed",
@@ -44,13 +53,7 @@ PatternLifecycleState = Literal[
 PatternPolarity = Literal["mistake", "positive_strength"]
 MemoryContextSurface = Literal["future_report", "controlled_reviewed_moment_chat"]
 MistakeMemoryControlAction = Literal["archive", "reset"]
-AdcBetaPatternKey = Literal[
-    "adc_death_before_objective",
-    "adc_unsafe_fight_entry",
-    "adc_farm_drop_after_lane",
-    "adc_bad_reset_before_fight",
-    "adc_disciplined_fight_entry_positive",
-]
+RoleRankHabitPatternKey = str
 HabitAttemptStatus = Literal["not_observed", "succeeded", "repeated", "unclear", "needs_vod"]
 HabitKind = Literal["current_focus_habit", "one_game_focus_habit"]
 HabitStatus = Literal["active", "completed", "expired", "replaced"]
@@ -125,12 +128,17 @@ FINDING_FEEDBACK_VALUES: tuple[FindingFeedbackValue, ...] = (
     "needs_video",
     "not_actionable",
 )
-ADC_BETA_PATTERN_KEYS: tuple[AdcBetaPatternKey, ...] = (
-    "adc_death_before_objective",
-    "adc_unsafe_fight_entry",
-    "adc_farm_drop_after_lane",
-    "adc_bad_reset_before_fight",
-    "adc_disciplined_fight_entry_positive",
+ROLE_RANK_HABIT_PATTERN_KEYS: tuple[RoleRankHabitPatternKey, ...] = tuple(
+    pattern.pattern_key for pattern in ROLE_HABIT_PATTERNS
+)
+ROLE_RANK_MEMORY_CONTEXT_SOURCES: tuple[RankContextSource, ...] = (
+    "verified_riot_ranked_tier",
+    "user_declared_unverified",
+    "unknown",
+    "test_fixture",
+)
+VERIFIED_RANK_MEMORY_CONTEXT_SOURCES: Final[frozenset[RankContextSource]] = frozenset(
+    {"verified_riot_ranked_tier", "test_fixture"}
 )
 L4_COMPLIANCE_GATE_IDS: tuple[str, ...] = (
     "T-L4-CC-005",
@@ -158,24 +166,33 @@ L4_VERTICAL_QA_GATE_IDS: tuple[str, ...] = (
 
 
 @dataclass(frozen=True, slots=True)
-class AdcBetaPatternDefinition:
-    pattern_key: AdcBetaPatternKey
+class RoleRankHabitPatternDefinition:
+    pattern_key: RoleRankHabitPatternKey
+    role: RoleKey
+    rank_bands: tuple[RankBandKey, ...]
     title: str
     polarity: PatternPolarity
     category: str
     habit_cue: str
     habit_action: str
     success_metric: str
+    future_evidence_requirement: str
     support_floor: SupportLabel = "timeline_supported"
 
     def __post_init__(self) -> None:
-        _require_allowed("pattern_key", self.pattern_key, ADC_BETA_PATTERN_KEYS)
+        _require_allowed("pattern_key", self.pattern_key, ROLE_RANK_HABIT_PATTERN_KEYS)
+        _require_allowed("role", self.role, SUPPORTED_LAYER_7_ROLES)
+        if not self.rank_bands:
+            raise ValueError("role/rank habit patterns must name supported rank bands")
+        for rank_band in self.rank_bands:
+            _require_allowed("rank_band", rank_band, SUPPORTED_RANK_BANDS)
         _require_allowed("polarity", self.polarity, ("mistake", "positive_strength"))
         _require_non_empty("title", self.title)
         _require_non_empty("category", self.category)
         _require_non_empty("habit_cue", self.habit_cue)
         _require_non_empty("habit_action", self.habit_action)
         _require_non_empty("success_metric", self.success_metric)
+        _require_non_empty("future_evidence_requirement", self.future_evidence_requirement)
         _require_allowed("support_floor", self.support_floor, tuple(OCCURRENCE_BASE_WEIGHTS))
         _reject_vague_habit_text(self.habit_cue)
         _reject_vague_habit_text(self.habit_action)
@@ -218,6 +235,10 @@ class PracticeHabitAssignment:
     completed_at: datetime | None = None
     subject_verified: bool = True
     manual_preview_subject: bool = False
+    role: RoleKey = "adc"
+    rank_band: RankBandKey = "gold_platinum_emerald"
+    rank_context_source: RankContextSource = "verified_riot_ranked_tier"
+    habit_pattern_key: RoleRankHabitPatternKey = "adc_reset_before_objective"
     schema_version: str = L4_PRACTICE_HABIT_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -248,6 +269,14 @@ class PracticeHabitAssignment:
             raise ValueError("current focus habits must link to a durable mistake pattern")
         if self.habit_kind == "one_game_focus_habit" and self.pattern_id:
             raise ValueError("one-game focus habits must not be labeled as recurring patterns")
+        _require_allowed("role", self.role, SUPPORTED_LAYER_7_ROLES)
+        _require_allowed("rank_band", self.rank_band, SUPPORTED_RANK_BANDS)
+        _require_allowed(
+            "rank_context_source",
+            self.rank_context_source,
+            ROLE_RANK_MEMORY_CONTEXT_SOURCES,
+        )
+        _require_habit_pattern_key_for_role(self.habit_pattern_key, role=self.role)
         if self.source_support_label in {"knowledge_based", "limited_data"}:
             raise ValueError(
                 "durable habits need timeline/VOD/local evidence, not weak-only support"
@@ -341,6 +370,12 @@ class PromotionCandidate:
     lane_state_clear: bool = False
     objective_timing_clear: bool = False
     resource_allocation_clear: bool = False
+    role: RoleKey = "adc"
+    rank_band: RankBandKey = "gold_platinum_emerald"
+    rank_context_source: RankContextSource = "verified_riot_ranked_tier"
+    habit_pattern_key: RoleRankHabitPatternKey = "adc_reset_before_objective"
+    rank_context_verified: bool = True
+    rank_source_limit: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +397,10 @@ class MemoryEligibleFindingOccurrence:
     lane_state_clear: bool = False
     objective_timing_clear: bool = False
     resource_allocation_clear: bool = False
+    role: RoleKey = "adc"
+    rank_band: RankBandKey = "gold_platinum_emerald"
+    rank_context_source: RankContextSource = "verified_riot_ranked_tier"
+    habit_pattern_key: RoleRankHabitPatternKey = "adc_reset_before_objective"
 
     def __post_init__(self) -> None:
         _require_non_empty("finding_id", self.finding_id)
@@ -375,6 +414,14 @@ class MemoryEligibleFindingOccurrence:
             _require_non_empty("evidence_item_id", self.evidence_item_id)
         if self.feedback_value is not None:
             _require_allowed("feedback_value", self.feedback_value, FINDING_FEEDBACK_VALUES)
+        _require_allowed("role", self.role, SUPPORTED_LAYER_7_ROLES)
+        _require_allowed("rank_band", self.rank_band, SUPPORTED_RANK_BANDS)
+        _require_allowed(
+            "rank_context_source",
+            self.rank_context_source,
+            ROLE_RANK_MEMORY_CONTEXT_SOURCES,
+        )
+        _require_habit_pattern_key_for_role(self.habit_pattern_key, role=self.role)
 
 
 @dataclass(frozen=True, slots=True)
@@ -382,7 +429,7 @@ class CitedPatternMemoryContext:
     tenant_id: str
     user_id: str
     pattern_id: str
-    pattern_key: AdcBetaPatternKey
+    pattern_key: RoleRankHabitPatternKey
     lifecycle_state: PatternLifecycleState
     finding_id: str
     claim_id: str
@@ -390,6 +437,9 @@ class CitedPatternMemoryContext:
     support_label: SupportLabel
     summary: str
     surfaces: tuple[MemoryContextSurface, ...]
+    role: RoleKey = "adc"
+    rank_band: RankBandKey = "gold_platinum_emerald"
+    rank_context_source: RankContextSource = "verified_riot_ranked_tier"
     source_report_id: str | None = None
     schema_version: str = L4_MISTAKE_PATTERN_OCCURRENCE_SCHEMA_VERSION
 
@@ -406,7 +456,14 @@ class CitedPatternMemoryContext:
             _require_non_empty(field_name, value)
         if self.source_report_id is not None:
             _require_non_empty("source_report_id", self.source_report_id)
-        _require_allowed("pattern_key", self.pattern_key, ADC_BETA_PATTERN_KEYS)
+        _require_allowed("role", self.role, SUPPORTED_LAYER_7_ROLES)
+        _require_allowed("rank_band", self.rank_band, SUPPORTED_RANK_BANDS)
+        _require_allowed(
+            "rank_context_source",
+            self.rank_context_source,
+            ROLE_RANK_MEMORY_CONTEXT_SOURCES,
+        )
+        _require_habit_pattern_key_for_role(self.pattern_key, role=self.role)
         _require_allowed("lifecycle_state", self.lifecycle_state, PATTERN_LIFECYCLE_STATES)
         _require_allowed("support_label", self.support_label, tuple(OCCURRENCE_BASE_WEIGHTS))
         if self.lifecycle_state in {"candidate", "archived", "source_removed"}:
@@ -425,13 +482,16 @@ class MistakeMemoryEvidenceRecord:
     tenant_id: str
     user_id: str
     pattern_id: str
-    pattern_key: AdcBetaPatternKey
+    pattern_key: RoleRankHabitPatternKey
     lifecycle_state: PatternLifecycleState
     finding_id: str
     claim_id: str
     evidence_item_id: str
     riot_match_id: str
     support_label: SupportLabel
+    role: RoleKey = "adc"
+    rank_band: RankBandKey = "gold_platinum_emerald"
+    rank_context_source: RankContextSource = "verified_riot_ranked_tier"
     retrieval_enabled: bool = True
     memory_eligible: bool = True
     model_context_enabled: bool = True
@@ -455,7 +515,14 @@ class MistakeMemoryEvidenceRecord:
             _require_non_empty(field_name, value)
         if self.source_report_id is not None:
             _require_non_empty("source_report_id", self.source_report_id)
-        _require_allowed("pattern_key", self.pattern_key, ADC_BETA_PATTERN_KEYS)
+        _require_allowed("role", self.role, SUPPORTED_LAYER_7_ROLES)
+        _require_allowed("rank_band", self.rank_band, SUPPORTED_RANK_BANDS)
+        _require_allowed(
+            "rank_context_source",
+            self.rank_context_source,
+            ROLE_RANK_MEMORY_CONTEXT_SOURCES,
+        )
+        _require_habit_pattern_key_for_role(self.pattern_key, role=self.role)
         _require_allowed("lifecycle_state", self.lifecycle_state, PATTERN_LIFECYCLE_STATES)
         _require_allowed("support_label", self.support_label, tuple(OCCURRENCE_BASE_WEIGHTS))
         if self.source_deleted_at is not None and (
@@ -482,6 +549,9 @@ class MistakeMemoryEvidenceRecord:
             "evidence_item_id": self.evidence_item_id,
             "riot_match_id": self.riot_match_id,
             "support_label": self.support_label,
+            "role": self.role,
+            "rank_band": self.rank_band,
+            "rank_context_source": self.rank_context_source,
             "retrieval_enabled": self.retrieval_enabled,
             "memory_eligible": self.memory_eligible,
             "model_context_enabled": self.model_context_enabled,
@@ -623,6 +693,10 @@ def create_practice_habit_assignment(
     subject_verified: bool = True,
     manual_preview_subject: bool = False,
     status: HabitStatus = "active",
+    role: RoleKey = "adc",
+    rank_band: RankBandKey = "gold_platinum_emerald",
+    rank_context_source: RankContextSource = "verified_riot_ranked_tier",
+    habit_pattern_key: RoleRankHabitPatternKey = "adc_reset_before_objective",
 ) -> PracticeHabitAssignment:
     return PracticeHabitAssignment(
         id=id,
@@ -642,6 +716,10 @@ def create_practice_habit_assignment(
         completed_at=completed_at,
         subject_verified=subject_verified,
         manual_preview_subject=manual_preview_subject,
+        role=role,
+        rank_band=rank_band,
+        rank_context_source=rank_context_source,
+        habit_pattern_key=habit_pattern_key,
     )
 
 
@@ -1001,7 +1079,25 @@ def _has_required_timeline_clarity(candidate: PromotionCandidate, state: Promoti
 
 def promotion_candidate_from_memory_eligible_findings(
     occurrences: tuple[MemoryEligibleFindingOccurrence, ...],
+    *,
+    role: RoleKey | None = None,
+    rank_band: RankBandKey | None = None,
+    rank_context_source: RankContextSource | None = None,
+    habit_pattern_key: RoleRankHabitPatternKey | None = None,
 ) -> PromotionCandidate:
+    if role is not None:
+        _require_allowed("role", role, SUPPORTED_LAYER_7_ROLES)
+    if rank_band is not None:
+        _require_allowed("rank_band", rank_band, SUPPORTED_RANK_BANDS)
+    if rank_context_source is not None:
+        _require_allowed(
+            "rank_context_source",
+            rank_context_source,
+            ROLE_RANK_MEMORY_CONTEXT_SOURCES,
+        )
+    if habit_pattern_key is not None:
+        _require_allowed("habit_pattern_key", habit_pattern_key, ROLE_RANK_HABIT_PATTERN_KEYS)
+
     eligible_occurrences = tuple(
         occurrence
         for occurrence in occurrences
@@ -1009,6 +1105,35 @@ def promotion_candidate_from_memory_eligible_findings(
         and occurrence.source_deleted_at is None
         and occurrence.same_role_or_champion_family
         and occurrence.ranked_game_index <= RECENT_MATCH_PROMOTION_WINDOW
+        and (role is None or occurrence.role == role)
+        and (rank_band is None or occurrence.rank_band == rank_band)
+        and (rank_context_source is None or occurrence.rank_context_source == rank_context_source)
+        and (habit_pattern_key is None or occurrence.habit_pattern_key == habit_pattern_key)
+    )
+    if not eligible_occurrences:
+        return _empty_promotion_candidate(
+            role=role or "adc",
+            rank_band=rank_band or "gold_platinum_emerald",
+            rank_context_source=rank_context_source or "verified_riot_ranked_tier",
+            habit_pattern_key=habit_pattern_key or "adc_reset_before_objective",
+        )
+
+    occurrence_groups: dict[
+        tuple[RoleKey, str, RoleRankHabitPatternKey],
+        list[MemoryEligibleFindingOccurrence],
+    ] = {}
+    for occurrence in eligible_occurrences:
+        occurrence_groups.setdefault(_memory_group_key(occurrence), []).append(occurrence)
+
+    selected_occurrences = tuple(
+        max(
+            occurrence_groups.values(),
+            key=lambda group: (
+                _weighted_score_for_occurrences(tuple(group)),
+                len({occurrence.riot_match_id for occurrence in group}),
+                len(group),
+            ),
+        )
     )
     weighted_occurrences = tuple(
         (
@@ -1019,7 +1144,7 @@ def promotion_candidate_from_memory_eligible_findings(
                 feedback_value=occurrence.feedback_value,
             ),
         )
-        for occurrence in eligible_occurrences
+        for occurrence in selected_occurrences
     )
     counted_occurrences = tuple(
         (occurrence, weight) for occurrence, weight in weighted_occurrences if weight > Decimal("0")
@@ -1041,6 +1166,10 @@ def promotion_candidate_from_memory_eligible_findings(
         Decimal("0"),
     )
 
+    rank_context_source_for_candidate = _candidate_rank_context_source(selected_occurrences)
+    role_for_candidate = selected_occurrences[0].role
+    rank_band_for_candidate = selected_occurrences[0].rank_band
+    habit_pattern_key_for_candidate = selected_occurrences[0].habit_pattern_key
     return PromotionCandidate(
         weighted_score=sum((weight for _, weight in counted_occurrences), Decimal("0")),
         unique_matches=len({occurrence.riot_match_id for occurrence, _ in counted_occurrences}),
@@ -1057,7 +1186,7 @@ def promotion_candidate_from_memory_eligible_findings(
         ),
         unresolved_wrong_dispute=any(
             occurrence.feedback_value == "wrong" and occurrence.feedback_resolved_at is None
-            for occurrence in eligible_occurrences
+            for occurrence in selected_occurrences
         ),
         single_critical_vod_confirmed=any(
             occurrence.support_label == "vod_confirmed" and occurrence.has_observable_success_metric
@@ -1090,6 +1219,13 @@ def promotion_candidate_from_memory_eligible_findings(
             for occurrence, _ in counted_occurrences
             if occurrence.support_label == "timeline_supported"
         ),
+        role=role_for_candidate,
+        rank_band=rank_band_for_candidate,
+        rank_context_source=rank_context_source_for_candidate,
+        habit_pattern_key=habit_pattern_key_for_candidate,
+        rank_context_verified=rank_context_source_for_candidate
+        in VERIFIED_RANK_MEMORY_CONTEXT_SOURCES,
+        rank_source_limit=_rank_source_limit(rank_context_source_for_candidate),
     )
 
 
@@ -1099,9 +1235,12 @@ def build_cited_pattern_memory_context(
     tenant_id: str,
     user_id: str,
     pattern_id: str,
-    pattern_key: AdcBetaPatternKey,
+    pattern_key: RoleRankHabitPatternKey,
     lifecycle_state: PatternLifecycleState,
     summary: str,
+    role: RoleKey = "adc",
+    rank_band: RankBandKey = "gold_platinum_emerald",
+    rank_context_source: RankContextSource = "verified_riot_ranked_tier",
     surfaces: tuple[MemoryContextSurface, ...] = (
         "future_report",
         "controlled_reviewed_moment_chat",
@@ -1112,8 +1251,19 @@ def build_cited_pattern_memory_context(
     _require_non_empty("user_id", user_id)
     _require_non_empty("pattern_id", pattern_id)
     _require_non_empty("summary", summary)
-    _require_allowed("pattern_key", pattern_key, ADC_BETA_PATTERN_KEYS)
+    _require_allowed("role", role, SUPPORTED_LAYER_7_ROLES)
+    _require_allowed("rank_band", rank_band, SUPPORTED_RANK_BANDS)
+    _require_allowed(
+        "rank_context_source",
+        rank_context_source,
+        ROLE_RANK_MEMORY_CONTEXT_SOURCES,
+    )
+    _require_habit_pattern_key_for_role(pattern_key, role=role)
     _require_allowed("lifecycle_state", lifecycle_state, PATTERN_LIFECYCLE_STATES)
+    target_rank_bucket = _rank_memory_bucket(
+        rank_band=rank_band,
+        rank_context_source=rank_context_source,
+    )
 
     cited_context: list[CitedPatternMemoryContext] = []
     for occurrence in occurrences:
@@ -1121,6 +1271,13 @@ def build_cited_pattern_memory_context(
             not occurrence.memory_eligible
             or occurrence.source_deleted_at is not None
             or not occurrence.same_role_or_champion_family
+            or occurrence.role != role
+            or occurrence.habit_pattern_key != pattern_key
+            or _rank_memory_bucket(
+                rank_band=occurrence.rank_band,
+                rank_context_source=occurrence.rank_context_source,
+            )
+            != target_rank_bucket
         ):
             continue
         if not occurrence.claim_id or not occurrence.evidence_item_id:
@@ -1147,6 +1304,9 @@ def build_cited_pattern_memory_context(
                 support_label=occurrence.support_label,
                 summary=summary,
                 surfaces=surfaces,
+                role=role,
+                rank_band=rank_band,
+                rank_context_source=rank_context_source,
                 source_report_id=source_report_id,
             )
         )
@@ -1384,30 +1544,37 @@ def occurrence_weight(
     return OCCURRENCE_BASE_WEIGHTS[support_label]
 
 
-def initial_adc_beta_patterns() -> tuple[AdcBetaPatternDefinition, ...]:
-    return ADC_BETA_PATTERN_DEFINITIONS
+def initial_role_rank_habit_patterns() -> tuple[RoleRankHabitPatternDefinition, ...]:
+    return ROLE_RANK_HABIT_PATTERN_DEFINITIONS
 
 
-def normalize_adc_beta_pattern_key(raw_pattern_key: str, *, role: str) -> AdcBetaPatternKey:
+def normalize_role_rank_habit_pattern_key(
+    raw_pattern_key: str,
+    *,
+    role: str,
+) -> RoleRankHabitPatternKey:
     normalized_pattern_key = _normalize_pattern_key(raw_pattern_key)
-    normalized_role = role.strip().casefold()
+    normalized_role = _normalize_role_key(role)
 
-    if normalized_pattern_key in ADC_BETA_PATTERN_KEYS:
+    if normalized_pattern_key in ROLE_RANK_HABIT_PATTERN_KEYS:
+        _require_habit_pattern_key_for_role(normalized_pattern_key, role=normalized_role)
         return normalized_pattern_key
     try:
-        adc_pattern_key = ADC_PATTERN_ALIASES[normalized_pattern_key]
+        role_pattern_key = ROLE_PATTERN_ALIASES[(normalized_role, normalized_pattern_key)]
     except KeyError as exc:
-        raise ValueError(f"unknown ADC beta pattern key {raw_pattern_key!r}") from exc
-    if normalized_role not in ADC_ROLE_NAMES:
-        raise ValueError("generic pattern keys normalize to ADC beta keys only for ADC roles")
-    return adc_pattern_key
+        raise ValueError(
+            f"unknown role/rank habit pattern key {raw_pattern_key!r} for role {role!r}"
+        ) from exc
+    return role_pattern_key
 
 
-def adc_beta_pattern_definition(pattern_key: AdcBetaPatternKey) -> AdcBetaPatternDefinition:
-    for pattern_definition in ADC_BETA_PATTERN_DEFINITIONS:
+def role_rank_habit_pattern_definition(
+    pattern_key: RoleRankHabitPatternKey,
+) -> RoleRankHabitPatternDefinition:
+    for pattern_definition in ROLE_RANK_HABIT_PATTERN_DEFINITIONS:
         if pattern_definition.pattern_key == pattern_key:
             return pattern_definition
-    raise ValueError(f"unknown ADC beta pattern key {pattern_key!r}")
+    raise ValueError(f"unknown role/rank habit pattern key {pattern_key!r}")
 
 
 def _promotion_threshold(state: PromotionState) -> PromotionThreshold:
@@ -1497,6 +1664,17 @@ def _require_allowed(field_name: str, value: str, allowed: tuple[str, ...]) -> N
         raise ValueError(f"{field_name} must be one of {allowed_values}")
 
 
+def _require_habit_pattern_key_for_role(
+    pattern_key: RoleRankHabitPatternKey,
+    *,
+    role: RoleKey,
+) -> None:
+    _require_allowed("habit_pattern_key", pattern_key, ROLE_RANK_HABIT_PATTERN_KEYS)
+    pattern_definition = role_rank_habit_pattern_definition(pattern_key)
+    if pattern_definition.role != role:
+        raise ValueError("habit pattern key must match the player's role")
+
+
 def _reject_vague_habit_text(value: str) -> None:
     if value.strip().casefold() in {"play safer", "die less", "farm better", "position better"}:
         raise ValueError("habit text must be an observable cue, action, or success metric")
@@ -1506,65 +1684,157 @@ def _normalize_pattern_key(pattern_key: str) -> str:
     return pattern_key.strip().casefold().replace("-", "_").replace(" ", "_")
 
 
-ADC_BETA_PATTERN_DEFINITIONS: tuple[AdcBetaPatternDefinition, ...] = (
-    AdcBetaPatternDefinition(
-        pattern_key="adc_death_before_objective",
-        title="ADC death before objective",
-        polarity="mistake",
-        category="objective_setup",
-        habit_cue="Major neutral objective spawns within the next minute.",
-        habit_action="Hold safe vision-side positioning until the team can set up.",
-        success_metric="Reach the objective setup alive and able to deal damage.",
-    ),
-    AdcBetaPatternDefinition(
-        pattern_key="adc_unsafe_fight_entry",
-        title="Unsafe ADC fight entry",
-        polarity="mistake",
-        category="teamfight_entry",
-        habit_cue="A fight starts before frontline or peel is in position.",
-        habit_action="Enter from max threat range after the first enemy engage cooldown is used.",
-        success_metric="Deal damage without becoming the first carry caught.",
-    ),
-    AdcBetaPatternDefinition(
-        pattern_key="adc_farm_drop_after_lane",
-        title="Farm drop after lane",
-        polarity="mistake",
-        category="midgame_income",
-        habit_cue="Lane phase ends and waves start meeting past river.",
-        habit_action="Catch the safest assigned wave before grouping mid.",
-        success_metric="Keep midgame CS/min from sharply dropping after lane.",
-    ),
-    AdcBetaPatternDefinition(
-        pattern_key="adc_bad_reset_before_fight",
-        title="Bad reset before fight",
-        polarity="mistake",
-        category="reset_timing",
-        habit_cue="Dragon, grubs, herald, or baron setup is approaching.",
-        habit_action="Reset with support before walking back to the objective.",
-        success_metric="Enter the fight on the same reset timer as support.",
-    ),
-    AdcBetaPatternDefinition(
-        pattern_key="adc_disciplined_fight_entry_positive",
-        title="Disciplined ADC fight entry",
-        polarity="positive_strength",
-        category="teamfight_entry",
-        habit_cue="The fight starts and enemy engage tools are still available.",
-        habit_action="Wait for the threatening cooldown before stepping into damage range.",
-        success_metric="Preserve carry uptime while repeating the safe entry pattern.",
-    ),
-)
-ADC_PATTERN_ALIASES: MappingProxyType[str, AdcBetaPatternKey] = MappingProxyType(
+def _normalize_role_key(role: str) -> RoleKey:
+    normalized_role = role.strip().casefold()
+    try:
+        return ROLE_ALIASES[normalized_role]
+    except KeyError as exc:
+        raise ValueError(f"unknown role {role!r}") from exc
+
+
+def _rank_memory_bucket(
+    *,
+    rank_band: RankBandKey,
+    rank_context_source: RankContextSource,
+) -> str:
+    if rank_context_source in VERIFIED_RANK_MEMORY_CONTEXT_SOURCES:
+        return rank_band
+    if rank_context_source == "user_declared_unverified":
+        return f"user_declared_unverified:{rank_band}"
+    return "unknown_rank_context"
+
+
+def _rank_source_limit(rank_context_source: RankContextSource) -> str | None:
+    if rank_context_source in VERIFIED_RANK_MEMORY_CONTEXT_SOURCES:
+        return None
+    if rank_context_source == "user_declared_unverified":
+        return "Rank band is user-declared, so memory stays separate from verified ranked history."
+    return "Rank band is unknown, so memory cannot be merged into verified ranked history."
+
+
+def _memory_group_key(
+    occurrence: MemoryEligibleFindingOccurrence,
+) -> tuple[RoleKey, str, RoleRankHabitPatternKey]:
+    return (
+        occurrence.role,
+        _rank_memory_bucket(
+            rank_band=occurrence.rank_band,
+            rank_context_source=occurrence.rank_context_source,
+        ),
+        occurrence.habit_pattern_key,
+    )
+
+
+def _weighted_score_for_occurrences(
+    occurrences: tuple[MemoryEligibleFindingOccurrence, ...],
+) -> Decimal:
+    return sum(
+        (
+            occurrence_weight(
+                occurrence.support_label,
+                limited_data=occurrence.limited_data,
+                feedback_value=occurrence.feedback_value,
+            )
+            for occurrence in occurrences
+        ),
+        Decimal("0"),
+    )
+
+
+def _candidate_rank_context_source(
+    occurrences: tuple[MemoryEligibleFindingOccurrence, ...],
+) -> RankContextSource:
+    if any(
+        occurrence.rank_context_source == "verified_riot_ranked_tier" for occurrence in occurrences
+    ):
+        return "verified_riot_ranked_tier"
+    if any(occurrence.rank_context_source == "test_fixture" for occurrence in occurrences):
+        return "test_fixture"
+    return occurrences[0].rank_context_source
+
+
+def _empty_promotion_candidate(
+    *,
+    role: RoleKey,
+    rank_band: RankBandKey,
+    rank_context_source: RankContextSource,
+    habit_pattern_key: RoleRankHabitPatternKey,
+) -> PromotionCandidate:
+    return PromotionCandidate(
+        weighted_score=Decimal("0"),
+        unique_matches=0,
+        eligible_occurrences=0,
+        timeline_or_better_occurrences=0,
+        has_observable_success_metric=False,
+        role=role,
+        rank_band=rank_band,
+        rank_context_source=rank_context_source,
+        habit_pattern_key=habit_pattern_key,
+        rank_context_verified=rank_context_source in VERIFIED_RANK_MEMORY_CONTEXT_SOURCES,
+        rank_source_limit=_rank_source_limit(rank_context_source),
+    )
+
+
+ROLE_ALIASES: MappingProxyType[str, RoleKey] = MappingProxyType(
     {
-        "death_before_objective": "adc_death_before_objective",
-        "died_before_objective": "adc_death_before_objective",
-        "adc_frontline_positioning": "adc_unsafe_fight_entry",
-        "unsafe_fight_entry": "adc_unsafe_fight_entry",
-        "cs_drop_after_lane": "adc_farm_drop_after_lane",
-        "farm_drop_after_lane": "adc_farm_drop_after_lane",
-        "late_recall_before_objective": "adc_bad_reset_before_fight",
-        "bad_reset_before_fight": "adc_bad_reset_before_fight",
-        "good_reset_discipline": "adc_disciplined_fight_entry_positive",
-        "disciplined_fight_entry_positive": "adc_disciplined_fight_entry_positive",
+        "top": "top",
+        "jungle": "jungle",
+        "jg": "jungle",
+        "mid": "mid",
+        "middle": "mid",
+        "adc": "adc",
+        "bottom": "adc",
+        "bot": "adc",
+        "marksman": "adc",
+        "support": "support",
+        "sup": "support",
     }
 )
-ADC_ROLE_NAMES = frozenset({"adc", "bottom", "bot", "marksman"})
+ROLE_PATTERN_ALIASES: MappingProxyType[tuple[RoleKey, str], RoleRankHabitPatternKey] = (
+    MappingProxyType(
+        {
+            ("top", "objective_reset"): "top_reset_or_hover_before_objective",
+            ("top", "side_lane_objective"): "top_reset_or_hover_before_objective",
+            ("top", "fight_entry"): "top_enter_fight_after_team_ready",
+            ("jungle", "first_clear_tempo"): "jungle_first_clear_to_tempo_checkpoint",
+            ("jungle", "lane_priority_check"): "jungle_check_lane_priority_before_crossing_river",
+            ("jungle", "reset_before_objective"): "jungle_reset_before_spawn_timer",
+            ("jungle", "invade_with_cover"): "jungle_invade_only_with_cover_or_timer",
+            ("mid", "roam_reset"): "mid_push_or_reset_before_roam",
+            ("mid", "reset_before_objective"): "mid_reset_before_objective_timer",
+            ("mid", "cooldown_trade"): "mid_trade_after_key_cooldown",
+            ("adc", "late_recall_before_objective"): "adc_reset_before_objective",
+            ("adc", "bad_reset_before_fight"): "adc_reset_before_objective",
+            ("adc", "death_before_objective"): "adc_reset_before_objective",
+            ("adc", "support_sync_trade"): "adc_trade_only_with_support_sync",
+            ("adc", "threat_before_damage"): "adc_wait_for_threat_before_damage_window",
+            ("support", "reset_roam_timer"): "support_sync_reset_or_roam_timer",
+            ("support", "vision_before_objective"): "support_setup_vision_before_objective",
+            ("support", "peel_or_engage"): "support_choose_peel_or_engage_before_fight",
+        }
+    )
+)
+POSITIVE_ROLE_RANK_HABIT_PATTERN_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "adc_play_front_to_back_until_threat_spent",
+        "support_choose_peel_or_engage_before_fight",
+        "top_enter_fight_after_team_ready",
+    }
+)
+ROLE_RANK_HABIT_PATTERN_DEFINITIONS: tuple[RoleRankHabitPatternDefinition, ...] = tuple(
+    RoleRankHabitPatternDefinition(
+        pattern_key=pattern.pattern_key,
+        role=pattern.role,
+        rank_bands=SUPPORTED_RANK_BANDS,
+        title=pattern.pattern_key.replace("_", " ").title(),
+        polarity="positive_strength"
+        if pattern.pattern_key in POSITIVE_ROLE_RANK_HABIT_PATTERN_KEYS
+        else "mistake",
+        category=f"{pattern.role}_habit",
+        habit_cue=pattern.cue,
+        habit_action=pattern.action,
+        success_metric=pattern.success_metric,
+        future_evidence_requirement=pattern.future_evidence_requirement,
+    )
+    for pattern in ROLE_HABIT_PATTERNS
+)

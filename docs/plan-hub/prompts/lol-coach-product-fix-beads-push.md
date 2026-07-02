@@ -1,6 +1,19 @@
 # AI LoL Coach - Fix Beads Continuation Push
 
-You're executing the Batch 12 `audit-fix` beads. The completion audit verdict was `CRITICAL_GAPS`, so pause normal phase work until fix beads are closed and re-audit returns `COMPLETE`.
+## Current Reality - Historical Prompt
+
+This prompt was written for the Batch 12 audit-fix lane. That lane is complete unless live Beads show new open `audit-fix` items.
+
+Before using this prompt, check:
+
+```bash
+br list --status open --label audit-fix --json | jq 'length'
+br ready --label audit-fix --json
+```
+
+If the count is `0`, do not execute this prompt; return to the normal current phase in `docs/plan-hub/status/lol-coach-product.yaml`.
+
+If live Beads show open `audit-fix` work, execute those fix beads and pause normal phase work until fixes close and re-audit returns `COMPLETE`.
 
 ## Read first
 1. `AGENTS.md` (skim rules, Agent Mail, Beads, UBS, quality gates)

@@ -62,12 +62,26 @@ test("T-L1-UX-017 T-L1-UX-018 shows supporting match details for the selected wi
   await expect(drawer).toContainText("ArcBolt#NA1");
   await expect(drawer).toContainText("PUUID status");
   await expect(drawer).toContainText("Resolved server-side for this import");
+  await expect(drawer).toContainText("Support");
   await expect(drawer).toContainText("Eligibility filter");
-  await expect(drawer).toContainText("Ranked ADC candidate");
-  await expect(drawer).toContainText("death_before_objective window");
+  await expect(drawer).toContainText("Ranked role candidate");
+  await expect(drawer).toContainText("objective_vision_setup window");
   await expect(page.locator('[data-ui="match-detail-drawer"]')).toHaveCount(1);
   await expect(page.locator('[data-ui="selected-review-window"] [data-ui="match-detail-drawer"]')).toHaveCount(
     1
+  );
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute("data-role", "support");
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
+    "data-rank-band",
+    "gold_platinum_emerald"
+  );
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
+    "data-coaching-depth",
+    "moderate_role_pattern_specificity"
+  );
+  await expect(page.locator('[data-ui="coach-card-page"]')).toHaveAttribute(
+    "data-vod-source-boundary",
+    "replay_world_vod_not_player_pov"
   );
   await expect(drawer.getByText(/match history/i)).toHaveCount(0);
   await expect(drawer.getByText(/live/i)).toHaveCount(0);

@@ -19,6 +19,8 @@ from replay_renderer.render_host import (
     build_render_canary_monitoring_artifact,
     build_render_queue_age_metrics,
     build_render_success_rate_metrics,
+    default_render_host_capabilities,
+    evaluate_private_render_canary_eligibility,
     execute_real_current_patch_render_canary,
     real_canary_satisfies_beta_replay_proof,
     render_job_metric_sample_satisfies_beta_replay_proof,
@@ -174,6 +176,55 @@ def test_real_canary_skips_only_with_explicit_capability_reason__T_L3B_IT_010() 
         raise AssertionError("skipped real canary must not satisfy beta replay proof")
     with pytest.raises(ValueError, match="explicit capability reason"):
         build_real_current_patch_canary_skip(job_id="real-canary-skip", capability_reason=" ")
+
+
+@pytest.mark.layer_3b
+@pytest.mark.l3b
+def test_real_canary_consumes_eligibility_artifact_before_running_render_command__T_L3B_PERF_013(
+    tmp_path: Path,
+) -> None:
+    replay_path = tmp_path / "current-patch-ranked-adc.rofl"
+    output_path = tmp_path / "selected-window.webm"
+    replay_path.write_bytes(b"ROFL current patch private replay input")
+    eligibility = evaluate_private_render_canary_eligibility(
+        capabilities=default_render_host_capabilities(),
+        riot_policy_reviewed=False,
+        account_session_model_verified=False,
+        host_os_gpu_display_ready=True,
+        tpm_requirement_satisfied=True,
+        codec_recording_ready=True,
+        camera_targeting_ready=True,
+        private_storage_ready=True,
+        active_render_jobs=0,
+    )
+
+    result = execute_real_current_patch_render_canary(
+        job_id="real-canary-eligibility-gated",
+        replay_input_path=replay_path,
+        replay_input_ref="private-rofl-object-current-patch",
+        target_participant_puuid="subject-puuid",
+        selected_window_start_ms=120_000,
+        selected_window_end_ms=150_000,
+        render_command=(sys.executable, "-c", "raise SystemExit('should not run')"),
+        rendered_output_path=output_path,
+        storage_object_ref="private-rendered-output-current-patch",
+        private_storage_put=lambda _plan, _path: "unused",
+        eligibility=eligibility,
+    )
+
+    if result.status != "skipped":
+        raise AssertionError("not-ready eligibility artifact must skip real canary execution")
+    if result.failure_code is not None:
+        raise AssertionError("eligibility skip is a capability gate, not a fake render failure")
+    if (
+        result.capability_reason is None
+        or "riot_policy_not_reviewed" not in result.capability_reason
+    ):
+        raise AssertionError("skip must preserve the concrete eligibility blocker")
+    if output_path.exists():
+        raise AssertionError("render command must not run when eligibility is blocked")
+    if real_canary_satisfies_beta_replay_proof(result):
+        raise AssertionError("eligibility-skipped canary must not satisfy beta proof")
 
 
 @pytest.mark.layer_3b

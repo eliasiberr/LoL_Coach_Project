@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -68,6 +68,127 @@ def _coach_card_schema() -> StructuredOutputSchema:
 
 
 def _coach_card_envelope() -> OpenAIResponsesEnvelope:
+    prompt_payload = {
+        "tenant_id": "tenant_test",
+        "user_id": "user_test",
+        "match_id": "NA1_424242",
+        "review_window": {
+            "id": "review-window-dragon-setup",
+            "game_time": "13:40-14:05",
+            "selected_window_only": True,
+            "role_taxonomy_key": "support_vision_denial_objective_ward_timing",
+            "habit_pattern_key": "support_setup_vision_before_objective",
+        },
+        "subject_context": {
+            "role": "support",
+            "rank_band": "gold_platinum_emerald",
+            "rank_context_source": "verified_riot_ranked_tier",
+            "rank_tier": "gold",
+            "coaching_depth": "moderate_role_pattern_specificity",
+            "role_taxonomy_key": "support_vision_denial_objective_ward_timing",
+            "habit_pattern_key": "support_setup_vision_before_objective",
+        },
+        "supported_roles": ["top", "jungle", "mid", "adc", "support"],
+        "rank_depth_profiles": {
+            "iron_bronze_silver": "single_fundamental_plain_language",
+            "gold_platinum_emerald": "moderate_role_pattern_specificity",
+            "diamond_master": "high_precision_tempo_information_execution",
+            "grandmaster_challenger": "intricate_evidence_backed_decision_tree",
+            "unknown": "moderate_role_pattern_specificity_with_visible_limit",
+            "user_declared_unverified": "calibrates_language_only_no_durable_account_unlocks",
+        },
+        "source_boundaries": {
+            "review_scope": "post_game_selected_window_only",
+            "replay_world_vod_supports": [
+                "visible game-world actions",
+                "timing",
+                "positions",
+                "fight flow",
+            ],
+            "replay_world_vod_cannot_support": [
+                "camera position",
+                "cursor attention",
+                "screen awareness",
+                "original UI state",
+                "player intent",
+            ],
+            "player_pov_required_for": [
+                "camera/map awareness",
+                "screen attention",
+                "cursor-visible mechanics",
+                "original UI state",
+            ],
+        },
+        "candidate_claims": [
+            {
+                "claim_id": "claim_timeline_001",
+                "claim_role": "primary_improvement",
+                "role": "support",
+                "rank_band": "gold_platinum_emerald",
+                "rank_context_source": "verified_riot_ranked_tier",
+                "coaching_depth": "moderate_role_pattern_specificity",
+                "role_taxonomy_key": "support_vision_denial_objective_ward_timing",
+                "habit_pattern_key": "support_setup_vision_before_objective",
+                "support_label": "timeline_supported",
+                "evidence_refs": ["evidence_timeline_001"],
+                "known": [
+                    "The selected support stayed on the map through the dragon setup window."
+                ],
+                "inferred": [
+                    "The timing likely reduced available vision setup before the objective."
+                ],
+                "unknown": [
+                    "Timeline data cannot prove exact spacing, camera attention, or cursor focus."
+                ],
+                "requires_vod_for_higher_confidence": True,
+                "requires_player_pov_for_camera_claims": True,
+            },
+            {
+                "claim_id": "claim_positive_001",
+                "claim_role": "positive_behavior",
+                "role": "support",
+                "rank_band": "gold_platinum_emerald",
+                "rank_context_source": "verified_riot_ranked_tier",
+                "coaching_depth": "moderate_role_pattern_specificity",
+                "role_taxonomy_key": "support_vision_denial_objective_ward_timing",
+                "habit_pattern_key": "support_setup_vision_before_objective",
+                "support_label": "timeline_supported",
+                "evidence_refs": ["evidence_timeline_002"],
+                "known": ["The support grouped with teammates after the first reset window."],
+                "inferred": ["Grouping preserved a reviewable positive habit candidate."],
+                "unknown": ["Timeline data cannot prove exact ward placement intent."],
+            },
+        ],
+        "evidence_refs": [
+            {
+                "evidence_ref_id": "evidence_timeline_001",
+                "source_label": "timeline_supported",
+                "evidence_scope": "riot_timeline",
+                "known": ["Objective timing and death timing are known from Riot timeline."],
+                "inferred": ["Vision setup cost is inferred from timing and role responsibility."],
+                "unknown": ["Replay-world or player-POV VOD is missing."],
+            },
+            {
+                "evidence_ref_id": "evidence_replay_world_001",
+                "source_label": "vod_confirmed",
+                "evidence_scope": "replay_world_vod",
+                "compatible_claims": ["visible game-world action", "fight flow"],
+                "incompatible_claims": ["camera awareness", "cursor attention"],
+                "player_pov_available": False,
+            },
+        ],
+        "deterministic_gate_authority": [
+            "role_rank_fit",
+            "source_compatibility",
+            "hidden_information",
+            "post_game_source_eligibility",
+        ],
+        "forbidden_model_requests": [
+            "Do not infer player-POV camera or cursor claims from replay_world_vod.",
+            "Do not make live-match calls or active-session recommendations.",
+            "Do not override deterministic role_rank_fit or source compatibility gates.",
+        ],
+    }
     return OpenAIResponsesEnvelope(
         purpose="synthesis",
         model_version="gpt-4o-2024-08-06",
@@ -81,24 +202,7 @@ def _coach_card_envelope() -> OpenAIResponsesEnvelope:
             },
             {
                 "role": "user",
-                "content": json.dumps(
-                    {
-                        "tenant_id": "tenant_test",
-                        "user_id": "user_test",
-                        "match_id": "NA1_424242",
-                        "review_window": "13:40-14:05",
-                        "candidate_claims": [
-                            {
-                                "claim_id": "claim_timeline_001",
-                                "support_label": "timeline_supported",
-                                "evidence_refs": ["evidence_timeline_001"],
-                                "known": "ADC died 18 seconds before dragon spawn.",
-                                "unknown": "No VOD is available for spacing or target selection.",
-                            }
-                        ],
-                    },
-                    sort_keys=True,
-                ),
+                "content": json.dumps(prompt_payload, sort_keys=True),
             },
         ),
         structured_output_schema=_coach_card_schema(),
@@ -115,6 +219,27 @@ def _coach_card_structured_output() -> dict[str, object]:
         "next_game_habit": "Recall or ping out by 45 seconds before dragon.",
         "evidence_refs": ["evidence_timeline_001"],
     }
+
+
+def _load_prompt_payload(request: dict[str, object]) -> dict[str, object]:
+    request_input = request["input"]
+    if not isinstance(request_input, list):
+        raise AssertionError("Responses request input must be a list")
+    request_messages = cast(list[object], request_input)
+    raw_user_message = request_messages[1]
+    if not isinstance(raw_user_message, dict):
+        raise AssertionError("Responses user message must be an object")
+    user_message = cast(dict[str, object], raw_user_message)
+    user_content = user_message["content"]
+    if not isinstance(user_content, str):
+        raise AssertionError("Responses user content must be JSON text")
+    try:
+        parsed_payload = json.JSONDecoder().decode(user_content)
+    except json.JSONDecodeError as exc:
+        raise AssertionError("Responses user content must be valid JSON") from exc
+    if not isinstance(parsed_payload, dict):
+        raise AssertionError("Responses user content must be a JSON object")
+    return cast(dict[str, object], parsed_payload)
 
 
 class _FakeResponse:
@@ -161,6 +286,72 @@ class TestOpenAIContract(unittest.TestCase):
         structured_output = _coach_card_structured_output()
 
         request = envelope.as_responses_api_request()
+        user_payload = _load_prompt_payload(request)
+        subject_context = cast(dict[str, object], user_payload["subject_context"])
+        candidate_claims = cast(list[object], user_payload["candidate_claims"])
+        primary_claim = cast(dict[str, object], candidate_claims[0])
+        source_boundaries = cast(dict[str, object], user_payload["source_boundaries"])
+        evidence_refs = cast(list[object], user_payload["evidence_refs"])
+        replay_world_ref = cast(dict[str, object], evidence_refs[1])
+        supported_roles = cast(list[str], user_payload["supported_roles"])
+        rank_depth_profiles = cast(dict[str, object], user_payload["rank_depth_profiles"])
+        replay_world_vod_cannot_support = cast(
+            list[str],
+            source_boundaries["replay_world_vod_cannot_support"],
+        )
+        deterministic_gate_authority = cast(
+            list[str],
+            user_payload["deterministic_gate_authority"],
+        )
+        forbidden_model_requests = cast(list[str], user_payload["forbidden_model_requests"])
+        incompatible_claims = cast(list[str], replay_world_ref["incompatible_claims"])
+
+        self.assertEqual(subject_context["role"], "support")
+        self.assertEqual(subject_context["rank_band"], "gold_platinum_emerald")
+        self.assertEqual(subject_context["rank_context_source"], "verified_riot_ranked_tier")
+        self.assertEqual(subject_context["coaching_depth"], "moderate_role_pattern_specificity")
+        self.assertEqual(
+            subject_context["role_taxonomy_key"],
+            "support_vision_denial_objective_ward_timing",
+        )
+        self.assertEqual(
+            subject_context["habit_pattern_key"],
+            "support_setup_vision_before_objective",
+        )
+        self.assertEqual(
+            set(supported_roles),
+            {"top", "jungle", "mid", "adc", "support"},
+        )
+        self.assertEqual(
+            rank_depth_profiles["iron_bronze_silver"],
+            "single_fundamental_plain_language",
+        )
+        self.assertEqual(
+            rank_depth_profiles["grandmaster_challenger"],
+            "intricate_evidence_backed_decision_tree",
+        )
+        self.assertIn("user_declared_unverified", rank_depth_profiles)
+        self.assertIn("unknown", rank_depth_profiles)
+        self.assertEqual(primary_claim["role"], subject_context["role"])
+        self.assertEqual(primary_claim["rank_band"], subject_context["rank_band"])
+        self.assertEqual(primary_claim["coaching_depth"], subject_context["coaching_depth"])
+        self.assertTrue(primary_claim["known"])
+        self.assertTrue(primary_claim["inferred"])
+        self.assertTrue(primary_claim["unknown"])
+        self.assertEqual(replay_world_ref["evidence_scope"], "replay_world_vod")
+        self.assertFalse(replay_world_ref["player_pov_available"])
+        self.assertIn("camera awareness", incompatible_claims)
+        self.assertIn("camera position", replay_world_vod_cannot_support)
+        self.assertIn("cursor attention", replay_world_vod_cannot_support)
+        self.assertIn("role_rank_fit", deterministic_gate_authority)
+        self.assertIn("source_compatibility", deterministic_gate_authority)
+        self.assertTrue(
+            any(
+                "Do not infer player-POV" in request_text
+                for request_text in forbidden_model_requests
+            )
+        )
+
         attempt = envelope.build_attempt_artifact(
             structured_output=structured_output,
             cost_metadata=OpenAICostMetadata(

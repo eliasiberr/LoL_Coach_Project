@@ -18,6 +18,7 @@ from app.render_status import (
     build_render_status_snapshot,
     detect_patch_client_compatibility,
     evaluate_patch_rollover_render_gate,
+    evaluate_private_beta_render_canary_eligibility,
     evaluate_replay_control_readiness,
     l3b_review_outcome_policy,
     map_render_failure_to_user_message,
@@ -139,6 +140,55 @@ def test_private_beta_render_notice_avoids_instant_or_sla_promises__T_L3B_UT_022
         raise AssertionError("private beta copy must say fallback video is optional")
     expect_false(notice.instant_processing_promised, "copy must not promise instant processing")
     expect_false(notice.public_sla_promise_allowed, "copy must not promise a public SLA")
+
+
+@pytest.mark.layer_3b
+def test_private_beta_render_canary_eligibility_restores_units_and_blocks_unproven_capacity__T_L3B_CT_009_T_L3B_PERF_011_T_L3B_PERF_013() -> (  # noqa: E501
+    None
+):
+    blocked = evaluate_private_beta_render_canary_eligibility(
+        capabilities=(compatible_capabilities(),),
+        riot_policy_reviewed=False,
+        account_session_model_verified=False,
+        host_runtime_ready=False,
+        replay_api_ready=False,
+        codec_storage_ready=False,
+        active_render_jobs=PRIVATE_BETA_MAX_RENDER_CONCURRENCY,
+    )
+
+    expect_false(blocked.eligible, "unproven policy/runtime/capacity must block canary")
+    for reason in (
+        "riot_policy_not_reviewed",
+        "account_session_model_not_verified",
+        "host_runtime_not_ready",
+        "replay_api_not_ready",
+        "codec_storage_not_ready",
+        "capacity_unavailable",
+    ):
+        if reason not in blocked.blocking_reasons:
+            raise AssertionError(f"eligibility artifact must expose {reason}")
+    expect_equal(blocked.review_unit_state, "released")
+    expect_equal(blocked.review_unit_action, "restore_review_unit")
+    expect_false(blocked.credit_consumption_allowed, "blocked canaries must not consume credits")
+    expect_true(blocked.fallback_video_allowed, "fallback video remains optional")
+    expect_true(blocked.timeline_only_allowed, "timeline-only review remains available")
+    expect_false(blocked.ordinary_ci_blocked, "not-ready real canary must not block normal CI")
+    expect_false(blocked.full_game_rendering_allowed, "eligibility must stay selected-window")
+
+    eligible = evaluate_private_beta_render_canary_eligibility(
+        capabilities=(compatible_capabilities(),),
+        riot_policy_reviewed=True,
+        account_session_model_verified=True,
+        host_runtime_ready=True,
+        replay_api_ready=True,
+        codec_storage_ready=True,
+        active_render_jobs=PRIVATE_BETA_MAX_RENDER_CONCURRENCY - 1,
+    )
+
+    expect_true(eligible.eligible, "all private beta gates passing should allow canary")
+    expect_equal(eligible.review_unit_state, "not_required_private_beta")
+    expect_equal(eligible.review_unit_action, "record_private_beta_usage_without_consumption")
+    expect_false(eligible.credit_consumption_allowed, "private beta does not consume paid credit")
 
 
 @pytest.mark.layer_3b
@@ -825,6 +875,11 @@ def test_replay_control_readiness_blocks_missing_replay_api_or_recording_path__T
     expect_false(unreachable.ready, "unreachable Replay API must block readiness")
     expect_equal(unreachable.status, "worker_preflight_blocked")
     expect_equal(unreachable.blocked_reason, "replay_api_unreachable")
+    expect_equal(
+        unreachable.not_ready_reasons,
+        ("replay_api_unreachable",),
+    )
+    expect_equal(unreachable.failure_code, RenderFailureCode.REPLAY_API_UNAVAILABLE)
     expect_false(unreachable.lease_preview_allowed, "blocked preflight must not lease")
     expect_equal(
         unreachable.as_dict()["fallback_options"],
@@ -832,6 +887,59 @@ def test_replay_control_readiness_blocks_missing_replay_api_or_recording_path__T
     )
     expect_false(unwritable.ready, "unwritable local recording area must block readiness")
     expect_equal(unwritable.blocked_reason, "recording_path_not_writable")
+    expect_equal(unwritable.failure_code, RenderFailureCode.RECORDING_OUTPUT_MISSING)
+
+
+@pytest.mark.layer_3b
+def test_preflight_failure_metadata_blocks_api_lease_acceptance__T_L3B_IT_025() -> None:
+    schema_changed_worker = register_render_worker_capabilities(
+        worker_id_ref="mock-worker-ref",
+        environment_family="mock_replay_control",
+        supported_client_versions=("current_patch",),
+        supported_profiles=(PRIVATE_BETA_RENDER_PROFILE_ID,),
+        max_concurrency=1,
+        health=RenderWorkerHealth.READY,
+        replay_control_enabled=True,
+        replay_api_reachable=True,
+        replay_api_schema_compatible=False,
+    )
+
+    expect_equal(
+        schema_changed_worker.preflight_not_ready_reasons,
+        ("replay_api_schema_changed",),
+    )
+    expect_equal(
+        schema_changed_worker.preflight_failure_code, RenderFailureCode.REPLAY_API_SCHEMA_CHANGED
+    )
+    compatibility = detect_patch_client_compatibility(
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=(schema_changed_worker,),
+    )
+    expect_false(compatibility.compatible, "schema-changed workers must not be compatible")
+    expect_equal(compatibility.blocked_reason, "replay_api_schema_changed")
+    expect_equal(
+        compatibility.worker_failure_codes,
+        {"mock-worker-ref": "replay_api_schema_changed"},
+    )
+
+    lease = preview_render_worker_lease(
+        scope=require_tenant_scope("tenant-a", "user-a"),
+        source_session_id="source-session-1",
+        source_session_state="processing",
+        render_job_id="render-job-1",
+        current_status="queued",
+        required_client_version="current_patch",
+        render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        capabilities=schema_changed_worker,
+    )
+
+    expect_false(lease.accepted, "failed preflight must block before lease acceptance")
+    expect_equal(lease.status, "worker_preflight_blocked")
+    expect_equal(lease.blocked_reason, "replay_api_schema_changed")
+    expect_equal(lease.failure_code, RenderFailureCode.REPLAY_API_SCHEMA_CHANGED)
+    expect_equal(lease.preflight_not_ready_reasons, ("replay_api_schema_changed",))
+    expect_true(lease.retry_on_different_worker, "schema failures should retry a compatible worker")
 
 
 @pytest.mark.layer_3b
@@ -1253,7 +1361,8 @@ def test_render_lease_preview_falls_back_for_incompatible_worker__T_L3A_CT_017()
 
     expect_false(lease.accepted, "incompatible workers should not receive leases")
     expect_equal(lease.status, "waiting_for_supported_environment")
-    expect_equal(lease.blocked_reason, "render_environment_not_compatible_or_ready")
+    expect_equal(lease.blocked_reason, "unsupported_patch_or_client")
+    expect_equal(lease.failure_code, RenderFailureCode.UNSUPPORTED_PATCH)
     expect_equal(
         lease.as_dict()["fallback_options"],
         ["timeline_only_review", "manual_video_upload", "retry_compatible_environment"],

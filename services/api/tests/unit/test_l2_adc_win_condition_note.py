@@ -15,7 +15,7 @@ from app.riot import (
 pytestmark = pytest.mark.layer_2
 
 
-def match_detail_payload() -> dict[str, object]:
+def match_detail_payload(*, subject_position: str = "BOTTOM") -> dict[str, object]:
     return {
         "metadata": {"matchId": "NA1_l2_win_condition"},
         "info": {
@@ -30,8 +30,8 @@ def match_detail_payload() -> dict[str, object]:
                     "teamId": 100,
                     "championId": 222,
                     "championName": "Jinx",
-                    "teamPosition": "BOTTOM",
-                    "individualPosition": "BOTTOM",
+                    "teamPosition": subject_position,
+                    "individualPosition": subject_position,
                     "win": False,
                     "kills": 4,
                     "deaths": 5,
@@ -110,11 +110,12 @@ def derived_candidate(
     tenant_id: str = "tenant-1",
     user_id: str = "user-1",
     selected_window: bool = True,
+    subject_position: str = "BOTTOM",
 ) -> DerivedMatchCandidate:
     normalized = normalize_match_detail_subject_rows(
         tenant_id=tenant_id,
         user_id=user_id,
-        match_detail_payload=match_detail_payload(),
+        match_detail_payload=match_detail_payload(subject_position=subject_position),
         platform_route=RiotPlatformRoute.NA1,
         subject_puuid="subject-puuid",
         manual_lookup_session_id="manual-1",
@@ -224,6 +225,19 @@ class TestL2AdcWinConditionNote(unittest.TestCase):
         )
         self.assertEqual("evidence_unavailable", disabled_result.status)
         self.assertIsNone(disabled_result.note)
+
+    def test_adc_win_condition_note_is_explicitly_adc_scoped__T_L2_IT_023(self) -> None:
+        result = generate_l2_adc_win_condition_note(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=derived_candidate(subject_position="TOP"),
+        )
+
+        self.assertEqual("non_adc_not_applicable", result.status)
+        self.assertEqual("reviewed_moment_only", result.note_level)
+        self.assertIsNone(result.note)
+        self.assertFalse(result.broad_win_condition_module_enabled)
+        self.assertFalse(result.candidate_claims_generated)
 
     def test_note_blocks_cross_tenant_candidates__T_L2_IT_023(self) -> None:
         with self.assertRaisesRegex(Exception, "crossed tenant scope"):

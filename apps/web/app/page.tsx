@@ -12,7 +12,7 @@ import {
 const flow = [
   {
     title: "Import one match",
-    body: "Start from a completed ranked ADC game and keep the review post-game only."
+    body: "Start from a completed ranked game in any role and keep the review post-game only."
   },
   {
     title: "Find one moment",
@@ -29,20 +29,106 @@ const flow = [
 ];
 
 const coachCardReport = {
-  title: "Bot lane tempo break",
+  title: "Support objective setup break",
   timestamp: "18:42",
-  primaryHabitId: "report-habit-dragon-reset-sync",
+  primaryHabitId: "report-habit-support-vision-before-objective",
   supportLabel: "timeline_supported",
   limitation: "Timeline data shows recalls, deaths, lane timing, and objective timing. Wave state, exact spacing, target selection, mechanics, camera awareness, and intent stay unclaimed until VOD or player-POV evidence exists.",
   verdict:
-    "You stayed for one extra wave after your support reset, turning a small lane lead into a dragon setup loss.",
+    "You synced the reset, but waited until dragon setup had started to place first river vision, turning a clean support tempo window into a rushed face-check.",
   habit:
-    "For the next 3 ranked games, before contesting dragon, ask: did support reset with me?",
+    "For the next 3 ranked games as support, 45 seconds before dragon, ask: is my first safe river ward line already placed?",
   positive:
-    "You protected the slow push before leaving lane, which kept the review focused on recall timing rather than wave control.",
+    "You left base with your lane partner, which kept the rotation coordinated before the late vision setup.",
   primaryImprovement:
-    "Recall with your support when the next wave is already secured and your buy changes the next fight."
+    "Move first, place the safe river ward line, then decide whether to hover mid or regroup for dragon."
 };
+
+const roleRankDepth = {
+  role: "support",
+  roleLabel: "Support",
+  rankBand: "gold_platinum_emerald",
+  rankBandLabel: "Gold/Platinum/Emerald",
+  rankContextSource: "verified_riot_ranked_tier",
+  rankContextSourceLabel: "Verified Riot ranked tier",
+  coachingDepth: "moderate_role_pattern_specificity",
+  coachingDepthLabel: "Moderate role pattern specificity",
+  roleTaxonomyKey: "support_vision_denial_objective_ward_timing",
+  habitPatternKey: "support_setup_vision_before_objective",
+  sourceBoundary: "replay_world_vod_not_player_pov"
+} as const;
+
+const roleCoverageExamples = [
+  {
+    role: "top",
+    label: "Top",
+    taxonomyKey: "top_side_lane_pressure_objective_timing",
+    habitPatternKey: "top_reset_or_hover_before_objective"
+  },
+  {
+    role: "jungle",
+    label: "Jungle",
+    taxonomyKey: "jungle_objective_crossmap_farm_tradeoff",
+    habitPatternKey: "jungle_reset_before_spawn_timer"
+  },
+  {
+    role: "mid",
+    label: "Mid",
+    taxonomyKey: "mid_river_objective_jungle_entrance_skirmish",
+    habitPatternKey: "mid_reset_before_objective_timer"
+  },
+  {
+    role: "adc",
+    label: "ADC",
+    taxonomyKey: "adc_farm_retention_cs_reset_item_spike",
+    habitPatternKey: "adc_reset_before_objective"
+  },
+  {
+    role: "support",
+    label: "Support",
+    taxonomyKey: roleRankDepth.roleTaxonomyKey,
+    habitPatternKey: roleRankDepth.habitPatternKey
+  }
+] as const;
+
+const rankCalibrationStates = [
+  {
+    label: "Low",
+    rankBand: "iron_bronze_silver",
+    rankContextSource: "verified_riot_ranked_tier",
+    coachingDepth: "single_fundamental_plain_language"
+  },
+  {
+    label: "Mid",
+    rankBand: "gold_platinum_emerald",
+    rankContextSource: "verified_riot_ranked_tier",
+    coachingDepth: "moderate_role_pattern_specificity"
+  },
+  {
+    label: "High",
+    rankBand: "diamond_master",
+    rankContextSource: "verified_riot_ranked_tier",
+    coachingDepth: "high_precision_tempo_information_execution"
+  },
+  {
+    label: "Elite",
+    rankBand: "grandmaster_challenger",
+    rankContextSource: "verified_riot_ranked_tier",
+    coachingDepth: "intricate_evidence_backed_decision_tree"
+  },
+  {
+    label: "Unknown",
+    rankBand: "gold_platinum_emerald",
+    rankContextSource: "unknown",
+    coachingDepth: "moderate_role_pattern_specificity"
+  },
+  {
+    label: "User-declared",
+    rankBand: "gold_platinum_emerald",
+    rankContextSource: "user_declared_unverified",
+    coachingDepth: "moderate_role_pattern_specificity"
+  }
+] as const;
 
 const entitlementScaffold = {
   surface: "layer_3_5_evidence_gap_packaging",
@@ -138,6 +224,12 @@ export default function Home() {
   const currentHabit = {
     id: coachCardReport.primaryHabitId,
     source: "report_embedded_primary_habit",
+    role: roleRankDepth.role,
+    rankBand: roleRankDepth.rankBand,
+    rankContextSource: roleRankDepth.rankContextSource,
+    coachingDepth: roleRankDepth.coachingDepth,
+    roleTaxonomyKey: roleRankDepth.roleTaxonomyKey,
+    patternKey: roleRankDepth.habitPatternKey,
     persistentAttempts: "not_started",
     text: coachCardReport.habit
   };
@@ -205,15 +297,15 @@ export default function Home() {
     },
     {
       label: "Queue and role",
-      value: "Ranked Solo/Duo · Bottom · Jinx"
+      value: "Ranked Solo/Duo · Support · Rakan"
     },
     {
       label: "Eligibility filter",
-      value: "Ranked ADC candidate"
+      value: "Ranked role candidate"
     },
     {
       label: "Why these details are shown",
-      value: "They explain the death_before_objective window at 10:20-11:10."
+      value: "They explain the objective_vision_setup window at 18:20-19:05."
     }
   ];
 
@@ -225,7 +317,7 @@ export default function Home() {
           <span>Reviewed Moment + Habit Beta</span>
         </div>
         <div className="nav-note">
-          {LayerZeroScope.PostGameOnly} · evidence-backed · ADC first
+          {LayerZeroScope.PostGameOnly} · evidence-backed · all roles
         </div>
         <AuthPlaceholder className="auth-pill" />
       </header>
@@ -238,6 +330,7 @@ export default function Home() {
         data-beta-second-session-source="riot_import_jobs"
         data-billing-enforcement={entitlementScaffold.billingEnforcement}
         data-billing-placeholder-state={entitlementScaffold.billingPlaceholderState}
+        data-coaching-depth={roleRankDepth.coachingDepth}
         data-core-depth={entitlementScaffold.coreDepth}
         data-entitlement-surface={entitlementScaffold.surface}
         data-free-coach-card={entitlementScaffold.freeCoachCard}
@@ -252,10 +345,15 @@ export default function Home() {
         data-review-unit-ledger={entitlementScaffold.reviewUnitLedger}
         data-review-unit-state={entitlementScaffold.reviewUnitState}
         data-paid-credit-consumption-state={entitlementScaffold.paidCreditConsumptionState}
+        data-rank-band={roleRankDepth.rankBand}
+        data-rank-context-source={roleRankDepth.rankContextSource}
         data-stripe-checkout-state={entitlementScaffold.stripeCheckoutState}
+        data-role={roleRankDepth.role}
+        data-role-taxonomy-key={roleRankDepth.roleTaxonomyKey}
         data-ui="coach-card-page"
         data-visible-upgrade-prompt={String(entitlementScaffold.visibleUpgradePrompt)}
         data-vod-depth={entitlementScaffold.vodDepth}
+        data-vod-source-boundary={roleRankDepth.sourceBoundary}
       >
         <section
           aria-labelledby="report-title"
@@ -268,7 +366,14 @@ export default function Home() {
             data-beta-event-source="usage_events"
             data-beta-metric-key="coach_card_completion"
             data-beta-source-record-id="usage-coach-card-sample"
+            data-coaching-depth={roleRankDepth.coachingDepth}
+            data-habit-pattern-key={roleRankDepth.habitPatternKey}
+            data-rank-band={roleRankDepth.rankBand}
+            data-rank-context-source={roleRankDepth.rankContextSource}
+            data-role={roleRankDepth.role}
+            data-role-taxonomy-key={roleRankDepth.roleTaxonomyKey}
             data-ui="coach-card"
+            data-vod-source-boundary={roleRankDepth.sourceBoundary}
           >
             <div className="report-heading" data-ui="reviewed-moment">
               <div>
@@ -317,6 +422,63 @@ export default function Home() {
                 Open evidence drawer
               </a>
             </div>
+
+            <section
+              aria-labelledby="role-rank-depth-title"
+              className="report-improvement"
+              data-coaching-depth={roleRankDepth.coachingDepth}
+              data-placement-state="below_primary_habit_and_positive_behavior"
+              data-rank-band={roleRankDepth.rankBand}
+              data-rank-context-source={roleRankDepth.rankContextSource}
+              data-role={roleRankDepth.role}
+              data-role-coverage={roleCoverageExamples.map((example) => example.role).join(",")}
+              data-role-taxonomy-key={roleRankDepth.roleTaxonomyKey}
+              data-rank-calibration-states={rankCalibrationStates
+                .map((state) => `${state.label}:${state.rankContextSource}:${state.rankBand}`)
+                .join(",")}
+              data-ui="role-rank-depth-detail"
+              data-vod-source-boundary={roleRankDepth.sourceBoundary}
+            >
+              <SectionLabel className="eyebrow">Role/rank depth</SectionLabel>
+              <h2 id="role-rank-depth-title">
+                {roleRankDepth.roleLabel} · {roleRankDepth.rankBandLabel}
+              </h2>
+              <p>
+                {roleRankDepth.coachingDepthLabel} from {roleRankDepth.rankContextSourceLabel}.
+                Replay-world VOD can confirm world-state timing here, not player camera or
+                screen attention.
+              </p>
+              <div className="habit-detail-grid" aria-label="Role coverage examples">
+                {roleCoverageExamples.map((example) => (
+                  <section
+                    className="habit-detail"
+                    data-habit-pattern-key={example.habitPatternKey}
+                    data-role={example.role}
+                    data-role-taxonomy-key={example.taxonomyKey}
+                    data-ui="role-coverage-example"
+                    key={example.role}
+                  >
+                    <h3>{example.label}</h3>
+                    <p>{example.taxonomyKey}</p>
+                  </section>
+                ))}
+              </div>
+              <div className="habit-detail-grid" aria-label="Rank calibration states">
+                {rankCalibrationStates.map((state) => (
+                  <section
+                    className="habit-detail"
+                    data-coaching-depth={state.coachingDepth}
+                    data-rank-band={state.rankBand}
+                    data-rank-context-source={state.rankContextSource}
+                    data-ui="rank-calibration-state"
+                    key={`${state.label}-${state.rankContextSource}`}
+                  >
+                    <h3>{state.label}</h3>
+                    <p>{state.coachingDepth}</p>
+                  </section>
+                ))}
+              </div>
+            </section>
 
             <section
               aria-labelledby="missing-evidence-title"
@@ -374,12 +536,18 @@ export default function Home() {
             aria-labelledby="habit-title"
             className="habit-panel"
             data-habit-id={currentHabit.id}
+            data-habit-pattern-key={currentHabit.patternKey}
             data-habit-continuity="report_embedded_only_until_layer_4"
             data-habit-source={currentHabit.source}
             data-beta-event-source="practice_habits"
             data-beta-metric-key="habit_activation"
             data-beta-source-record-id="practice-habit-sample"
+            data-coaching-depth={currentHabit.coachingDepth}
             data-persistent-attempts={currentHabit.persistentAttempts}
+            data-rank-band={currentHabit.rankBand}
+            data-rank-context-source={currentHabit.rankContextSource}
+            data-role={currentHabit.role}
+            data-role-taxonomy-key={currentHabit.roleTaxonomyKey}
             data-ui="current-habit-shell"
             id="current-habit"
           >
@@ -486,7 +654,7 @@ export default function Home() {
             <h1 id="page-title">One painful match. One Coach Card. One habit.</h1>
             <p>
               The first product surface stays focused on post-game review: import
-              a completed ranked ADC match, identify one decisive reviewed
+              a completed ranked match for any role, identify one decisive reviewed
               moment, cite the evidence, and leave the player with a single
               next-game cue.
             </p>

@@ -37,7 +37,7 @@ Next-phase selection rule: choose the earliest phase whose predecessors are clos
 | P4 | L4 | Thin habit attempts and beta memory | P2c | P3A/P3B VOD enrichment only | `T-L4-E2E-001`, `T-L4-IT-009..014`, `T-L4-IT-900..901`, `T-L4-UT-126..142`, `T-L4-UX-022`, `T-L4-SEC-012..013`, `T-L4-CC-004..014` | 12 | 2-3 |
 | P5 | L5 | Monetization and credits | P2.5a, P3.5, P4 | None | `T-L5-E2E-001..002`, `T-L5-IT-900`, `T-L5-UT-082..085`, `T-L5-UT-900..902`, `T-L5-UX-080..084`, `T-L5-SEC-010..013`, `T-L5-CC-005..015` | 8 | 2 |
 | P6 | L6 | Controlled reviewed-moment follow-up | P4 | None | `T-L6-E2E-001`, `T-L6-IT-006`, `T-L6-PERF-900`, `T-L6-UT-066..072`, `T-L6-CT-007..008`, `T-L6-UX-027..029`, `T-L6-SEC-014..015`, `T-L6-CC-013..023` | 8 | 2 |
-| PF7 | L7 | Future role expansion | P4 stable; P6 if chat expands with role | Future only | `T-L7-E2E-001`, `T-L7-SEC-001`, `T-L7-UX-001..002`, `T-L7-UT-001..003` | Defer | Later |
+| P4.5 | L7 | Role/rank selected-window VOD-depth track | P2b, P3A/P3B evidence contracts, P4 habit shell | P5 planning only | `T-L7-E2E-001`, `T-L7-SEC-001`, `T-L7-UX-001..002`, `T-L7-UT-001..003` plus rank-calibration gates from feature spec | Featuremaxxer | 2-4 |
 | PF8.0 | L8.0 | Future L8 entry-gate meta-phase | Live L0-L7 system | Future gate only | `T-L8-PERF-900` over `FR-§16-L8-017..025` | Defer | Later |
 | PF8 | L8 | Future optional native capture | PF8.0 passed | Future only | `T-L8-E2E-001`, `T-L8-IT-006..009`, `T-L8-CC-014..027` | Defer | Later |
 | PF9 | L9 | Future full VOD upload review | Mature P3A/P3B; P5 if sold | Future only | `T-L9-E2E-001..002`, `T-L9-UT-900`, `T-L9-CC-900`, `T-L9-IT-003..006` | Defer | Later |
@@ -53,7 +53,8 @@ Next-phase selection rule: choose the earliest phase whose predecessors are clos
 | B-EVIDENCE | Evidence spine | P0b, P2a, P2b, P3A, P3B, P4, P6 | `FR-CC-007`, `FR-§7.1-*`, `FR-§8.2-*`, `FR-§9.8-*`, layer FRs | `T-CC-IT-012`, `T-L0-CT-902`, `T-L2-CC-032..047`, `T-L3A-IT-903..905`, `T-L3B-CC-900`, `T-L4-IT-901`, `T-L6-IT-006` |
 | B-LIFECYCLE | Source lifecycle and deletion cascade | P0b, P0c, P1a, P3A, P4, P6 | `FR-CC-004`, `FR-§3.6-008..009`, `FR-§4.6-*`, `FR-§7.1-*` | `T-CC-SEC-034`, `T-CC-IT-013`, `T-L0-IT-065..068`, `T-L3A-IT-904`, `T-L4-IT-901`, `T-L6-IT-006` |
 | B-COMPLIANCE | Riot and active-match boundary | All phases | `FR-CC-001..010`, `FR-§3.*`, `FR-§16-L*` | `T-CC-CC-900`, `T-CC-CC-038`, each layer `T-L*-CC-*` gate |
-| B-RIOT | Riot import and ranked ADC scope | P1a, P1b | `FR-§4.1-*`, `FR-§4.2-*`, `FR-§11.*`, `FR-§16-L1-*` | `T-L1-IT-006..011`, `T-L1-IT-900`, `T-L1-UT-073..078`, `T-L1-E2E-001` |
+| B-RIOT | Riot import and ranked role scope | P1a, P1b | `FR-§4.1-*`, `FR-§4.2-*`, `FR-§11.*`, `FR-§16-L1-*` | `T-L1-IT-006..011`, `T-L1-IT-900`, `T-L1-UT-073..078`, `T-L1-E2E-001` |
+| B-ROLE-RANK | Role/rank selected-window coaching depth | P1b, P2a, P2b, P3B, P4, P4.5 | `FR-§1.0-043..045`, `FR-§2.0-026..033`, `FR-§2.1-017..021`, `FR-§16-L7-*` | `T-L2-CC-038`, `T-L2-IT-902`, `T-L7-*`, featuremaxxer-generated role/rank gates |
 | B-QUALITY | Coach Card quality gates | P2a, P2b, P2c, P3B, P4, P6 | `FR-CC-009`, `FR-§9.8-*`, `FR-§19.*` | `T-L2-CC-032..047`, `T-L2-IT-900..905`, `T-L2-UX-086..090`, `T-L3B-CC-900`, `T-L4-UT-140..142`, `T-L6-IT-006` |
 | B-VOD | Selected-window VOD contract | P3A0, P3A, P3B, P3.5, PF9 | `FR-§10.*`, `FR-§13.*`, `FR-§14.4*`, `FR-§16-L3A-*`, `FR-§16-L3B-*` | `T-L3A-IT-037..076`, `T-L3A-IT-900..905`, `T-L3B-IT-019..039`, `T-L3B-IT-900`, `T-L3B-CT-011..044`, `T-L9-*` |
 | B-MEMORY | Mistake memory and habits | P2c, P4, P6 | `FR-§8.4-*`, `FR-§8.5-*`, `FR-§9.7-*`, `FR-§14.5-*`, `FR-§16-L4-*` | `T-L4-UT-126..142`, `T-L4-IT-009..014`, `T-L4-IT-900..901`, `T-L4-E2E-001` |
@@ -197,13 +198,13 @@ Roll Back If:
 Prerequisites: P1a gate passed.
 
 Ordering:
-- Sequential: normalized inputs -> derived metrics -> evidence items -> ranked ADC review-window selector.
+- Sequential: normalized inputs -> derived metrics -> evidence items -> ranked role review-window selector.
 - Parallel: metric families can split by citation family after normalized snapshots are stable.
 
 Gate Criteria:
 - `T-L1-UT-073..078`, `T-L1-IT-008..011` pass.
 - `T-L1-UX-016..019`, `T-L1-PERF-001..003` pass.
-- Layer-isolation checkpoint: review-window and metric work does not open report publication, memory, chat, VOD, billing, role expansion, or native capture.
+- Layer-isolation checkpoint: review-window and metric work does not open report publication, memory, chat, VOD, billing, native capture, or full-game review. Basic all-role eligibility is in scope; deep role/rank coaching waits for the dedicated P4.5 feature track.
 
 Roll Back If:
 - Review-window selection needs visual or hidden-information inputs before L3.
@@ -379,7 +380,7 @@ Ordering:
 Gate Criteria:
 - `T-L4-E2E-001`, `T-L4-IT-009..014`, `T-L4-IT-900..901` pass.
 - `T-L4-UT-126..142`, `T-L4-UX-022`, `T-L4-SEC-012..013`, `T-L4-CC-004..014` pass.
-- Layer-isolation checkpoint: `T-L4-IT-900` confirms manual-preview is not memory/chat/share/paid eligible; no L5+ billing, P6 chat, role expansion, native capture, or full-game VOD.
+- Layer-isolation checkpoint: `T-L4-IT-900` confirms manual-preview is not memory/chat/share/paid eligible; no L5+ billing, P6 chat, native capture, or full-game VOD notebooks. The P4.5 role/rank depth track may use the same habit shell after P4 contracts are stable.
 
 Roll Back If:
 - Manual-preview subjects can become memory eligible.
@@ -399,10 +400,10 @@ Ordering:
 Gate Criteria:
 - `T-L5-E2E-001..002`, `T-L5-IT-900` pass.
 - `T-L5-UT-082..085`, `T-L5-UT-900..902`, `T-L5-UX-080..084`, `T-L5-SEC-010..013`, `T-L5-CC-005..015` pass.
-- Layer-isolation checkpoint: `T-L5-IT-900` confirms no native/local capture, full-game VOD/replay automation, full-history chat, role expansion, or broad dashboard production paths are present.
+- Layer-isolation checkpoint: `T-L5-IT-900` confirms no native/local capture, full-game VOD/replay automation, full-history chat, or broad dashboard production paths are present; role/rank selected-window depth is represented by P4.5 and may be packaged only when implemented and quality-gated.
 
 Roll Back If:
-- Credits sell future native capture, full-game VOD, full chat, or role expansion as available.
+- Credits sell future native capture, full-game VOD, full chat, or unimplemented role/rank depth as available.
 - Failed or limited VOD jobs can consume credit contrary to the TDD gate.
 
 ### P6 - Controlled Reviewed-Moment Follow-Up
@@ -425,7 +426,7 @@ Roll Back If:
 
 | Future Phase | Entry Criteria | Strategy Rule |
 |---|---|---|
-| PF7 L7 | P4 stability and role-specific evidence/quality parity; P6 only if chat expands with role scope | Do not enumerate beads until role-expansion spec is narrowed. |
+| P4.5 L7 | P2/P3/P4 evidence, VOD, and habit contracts are stable enough to attach role/rank depth | Use featuremaxxer on `docs/specs/lol-coach-role-rank-vod-mvp.md`; enumerate all role/rank depth beads before L5 coherence is considered complete. |
 | PF8.0 L8.0 | `T-L8-PERF-900` verifies all nine `FR-§16-L8-017..025` records against the live L0-L7 system | If any record fails, L8 work cannot start. |
 | PF8 L8 | `T-L8-PERF-900` passes all nine Layer 8 readiness records; P3B and P4 outcomes justify local capture | Do not scaffold native/local capture before this gate. |
 | PF9 L9 | P3A/P3B mature selected-window VOD; P5 if full-VOD credits are exposed | Do not enumerate full-game VOD beads until selected-window economics and quality are proven. |
@@ -466,7 +467,7 @@ P3A0 -> P3B0 -> P3B -> P3.5
 P2c -> P4 -> P5
 P4 -> P6
 
-PF7 waits on P4 stability, and P6 if chat parity expands with roles.
+P4.5 waits on P2 evidence-backed Coach Cards, P3 selected-window VOD contracts, and P4 habit shells; P5 monetized hardening should not close until P4.5 all-role/rank selected-window depth is represented in specs, tests, and beads.
 PF8.0 is the L8 readiness gate; PF8 waits on PF8.0 and proven P3B/P4 demand.
 PF9 waits on mature P3A/P3B, plus P5 when sold.
 PF10 waits on P6 and P4, plus PF9 for VOD-wide scope.
@@ -492,7 +493,7 @@ PF11 waits on PF8, PF9, and mature P3B automation.
 | §13 Web Replay Rendering UX Plan | P3A, P3B, PF8 |
 | §14 Backend Services | P0a-P6 by service domain; PF8-PF11 deferred |
 | §15 ADRs | Reflected through phase gates and cross-layer batches |
-| §16 MVP Build Layers | P0a-P6 in detail; PF7-PF11 as entry-gated future phases |
+| §16 MVP Build Layers | P0a-P6 in detail; P4.5 role/rank depth as MVP feature track; PF8-PF11 as entry-gated future phases |
 | §17 Initial Implementation Checklist | P0a-P6 gate checklist anchor |
 | §18 Settled Decisions And Open Questions | Guardrail context; no independent phase |
 | §19 Quality Bar | B-QUALITY across P2-P6 |
@@ -522,7 +523,7 @@ PF11 waits on PF8, PF9, and mature P3B automation.
 | P0b | P0a closed | L0 migration/schema/evidence-spine gates pass |
 | P0c | P0b closed | Privacy, deletion/export shells, Riot disclaimers, and active-match lockout pass |
 | P1a | P0b/P0c closed | Riot read path, raw snapshot, and manual-preview gates pass |
-| P1b | P1a closed | Derived metrics and ranked ADC review-window gates pass |
+| P1b | P1a closed | Derived metrics and ranked role review-window gates pass |
 | P2a | P1b closed | Candidate claim and compatibility gates pass |
 | P2b | P2a closed | Coach Card synthesis, persistence, quality, and publication gates pass |
 | P2c | P2b closed | Report UI, evidence drawer, readability, and habit handoff gates pass |

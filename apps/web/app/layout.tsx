@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "AI LoL Coach",
-  description: "Post-game reviewed moment coaching for ranked ADC players."
+  description: "Post-game reviewed moment coaching for ranked League players."
 };
 
 export default function RootLayout({

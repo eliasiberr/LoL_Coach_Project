@@ -1,10 +1,23 @@
 # AI LoL Coach - Implementation Kickoff
 
+## Current Reality Override - Read First
+
+This kickoff predates the role/rank VOD-depth featuremaxxer run and still contains some historical phase notes below. The live state as of 2026-06-22 is:
+
+- The role/rank selected-window VOD-depth featuremaxxer lane is complete.
+- `lolc-ofbg.1` through `lolc-ofbg.9` and parent feature `lolc-ofbg` are closed.
+- Batch 12 audit-fix work is historical; do not resume it unless live Beads show new open `audit-fix` items.
+- Current normal continuation lane is Layer 5 monetized beta hardening (`phase-5`).
+- Live ready command: `br ready --label phase-5 --json`.
+- Current ready beads observed: `lolc-zlxr.2` and `lolc-zlxr.4`.
+
+Always trust live Beads and `docs/plan-hub/status/lol-coach-product.yaml` over older historical paragraphs in this file.
+
 ## Section 1: Mission & Scope
 
 You are implementing the AI League of Legends Coach: a web-first product whose first shippable loop is a reviewed-game coaching moment.
 
-The wedge is ranked ADC players, one painful match, one Coach Card, one habit. The product imports a ranked ADC match, identifies one decisive reviewed moment, produces an evidence-backed Coach Card, asks the player to carry one next-game habit into the next three games, and then remembers whether that mistake repeated, improved, or could not be judged.
+The wedge is ranked players across top, jungle, mid, ADC, and support: one painful match, one Coach Card, one positive behavior, one next-game habit. The product imports a ranked match, identifies one decisive reviewed moment, produces an evidence-backed Coach Card, asks the player to carry one next-game habit into the next three games, and then remembers whether that mistake repeated, improved, or could not be judged.
 
 This pipeline covers L0-L11. The first external beta cuts at the END of L4. L0-L4 must prove the Reviewed Moment + Habit Beta before monetization, broad dashboards, generic chat, native capture, full-game VOD, or full replay automation expand the surface.
 
@@ -12,9 +25,7 @@ The repository is no longer greenfield. It now contains Next.js web pages, share
 
 Source-of-truth hierarchy: `PLAN.md` and the TDD are primary; the strategy is ordering only; beads are self-contained execution units with embedded FR and test context.
 
-Current execution reality as of 2026-05-08: Batch 12 completion audit returned `CRITICAL_GAPS`. There are 14 open `audit-fix` beads, all labeled `batch-12` and `completion-audit`; 13 are bugs and 1 is docs. Normal phase expansion is paused until those `audit-fix` beads close and a follow-up completion audit returns `COMPLETE`.
-
-Current ready audit-fix lane: `lolc-n1uv`, `lolc-urdq`, `lolc-mayu`, `lolc-ah9m`, `lolc-5ngr`, `lolc-r8uj`, `lolc-gcj1`, `lolc-25cy`, `lolc-k718`, `lolc-5p4z`, `lolc-puf9`, `lolc-zuno`, `lolc-rhj3`, `lolc-oqvw`.
+Current execution reality as of 2026-06-22: Batch 12 and the role/rank VOD-depth featuremaxxer lane are complete. Normal phase work resumes from the live Beads queue; at the time of this handoff, that is Layer 5 monetized beta hardening (`phase-5`).
 
 ## Section 2: Read Order (MANDATORY before any work)
 
@@ -112,7 +123,7 @@ Provider behavior by layer:
 
 Use `br`, not `bd`, unless `br` is unavailable and you have confirmed both CLIs point at the same `.beads/` data. The feature prefix is `lolc`.
 
-Start by checking whether the audit-fix lane is still open:
+Start by checking whether the audit-fix lane is open:
 
 ```bash
 br list --status open --label audit-fix --json | jq 'length'
@@ -121,6 +132,12 @@ br show <id>
 ```
 
 If the open audit-fix count is greater than zero, execute those fixes before returning to normal phase work. Use `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-fix-beads-push.md` for the continuation prompt.
+
+If the audit-fix count is zero, continue from the current phase in `/Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/status/lol-coach-product.yaml`. As of this handoff:
+
+```bash
+br ready --label phase-5 --json
+```
 
 Normal work loop:
 
@@ -136,7 +153,7 @@ git commit -m "<bead-id>: <summary>"
 git push
 ```
 
-Historical Phase 0a entry bead was `lolc-feat-P0a-monorepo-scaffold`; that is no longer the current starting point. Current normal-phase status before the Batch 12 audit was `phase-2b-meta-validator-chain`, but the audit-fix lane has priority while open. Do not skip to later phase work just because a later task is ready; close critical audit-fix beads first, then re-run completion audit, then resume the earliest unclosed strategy phase.
+Historical Phase 0a entry bead was `lolc-feat-P0a-monorepo-scaffold`; that is no longer the current starting point. Historical Batch 12 audit-fix work is complete. Do not skip live dependency ordering just because a later task is ready; use `br ready` and the current status handoff.
 
 Use `bv --robot-triage`, `bv --robot-next`, and `bv --robot-plan` for graph-aware triage. Never run bare `bv`; it opens a blocking TUI.
 
@@ -229,9 +246,9 @@ Critical tests to keep visible: `T-CC-CC-900` not-yet-post-game compliance, `T-C
 
 ## Section 8: Phase-By-Phase Pointer
 
-Currently active lane: Batch 12 `audit-fix` execution after `CRITICAL_GAPS`. Next ready fixes: `br ready --label audit-fix --json`. Gate: all `audit-fix` beads closed, `br sync --flush-only` run, and step 12 completion audit re-run with `VERDICT: COMPLETE`.
+Currently active lane: Layer 5 monetized beta hardening (`phase-5`), unless live Beads show a new audit-fix lane. Use `br ready --label phase-5 --json`.
 
-Last normal phase before audit pause: `phase-2b-meta-validator-chain` for Timeline Coach Card synthesis validator-chain follow-up. Resume normal phase work only after the audit-fix gate is clean.
+Recently completed featuremaxxer lane: `phase-4-5` role/rank selected-window VOD-depth track. Its Beads `lolc-ofbg.1` through `lolc-ofbg.9` and parent `lolc-ofbg` are closed. Do not reopen role/rank work unless a new defect or audit-fix bead exists.
 
 P0a/L0: Scaffold repo root, pnpm workspace, uv service shells, local service contracts, web/API smoke tests. Gates: `T-L0-CT-900`, `T-L0-CT-901`, `T-L0-IT-901`, `T-L0-IT-903`, `T-L0-E2E-001`, `T-L0-E2E-900`.
 
@@ -239,7 +256,7 @@ P0b/L0: Evidence spine schemas, migration boundary, support-label gates, evidenc
 
 P0c/L0: Privacy controls, deletion/export shells, Riot boilerplate, active-match lockout matrix. Gates include `T-CC-CC-900` and `T-CC-SEC-034`.
 
-P1a-P1b/L1: Riot read path, raw snapshots, PUUID subject boundary, derived metrics, ranked ADC review-window selector. No durable memory or private chat from manual preview.
+P1a-P1b/L1: Riot read path, raw snapshots, PUUID subject boundary, derived metrics, ranked role review-window selector. No durable memory or private chat from manual preview.
 
 P2a-P2c/L2: Timeline candidates, Coach Card synthesis, publication quality gates, evidence drawer, report UI, and immediate habit handoff. Timeline-only cards must not claim VOD-required states.
 

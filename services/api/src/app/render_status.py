@@ -143,6 +143,13 @@ _FINAL_RENDER_FAILURE_CODES: Final[frozenset[RenderFailureCode]] = frozenset(
         RenderFailureCode.BUDGET_EXCEEDED,
     }
 )
+PREFLIGHT_FAILURE_CODE_BY_REASON: Final[dict[str, RenderFailureCode]] = {
+    "render_worker_not_ready": RenderFailureCode.WORKER_UNHEALTHY,
+    "replay_control_disabled": RenderFailureCode.REPLAY_API_DISABLED,
+    "replay_api_unreachable": RenderFailureCode.REPLAY_API_UNAVAILABLE,
+    "replay_api_schema_changed": RenderFailureCode.REPLAY_API_SCHEMA_CHANGED,
+    "recording_path_not_writable": RenderFailureCode.RECORDING_OUTPUT_MISSING,
+}
 
 
 class RenderLeaseState(StrEnum):
@@ -207,6 +214,44 @@ class RenderPrivateBetaNotice:
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class PrivateBetaRenderCanaryEligibility:
+    eligible: bool
+    status: str
+    blocking_reasons: tuple[str, ...]
+    compatible_worker_refs: tuple[str, ...]
+    active_render_jobs: int
+    hard_concurrency_cap: int
+    capacity_available: bool
+    review_unit_state: str
+    review_unit_action: str
+    fallback_options: tuple[RenderFallbackOption, ...]
+    riot_policy_reviewed: bool
+    account_session_model_verified: bool
+    host_runtime_ready: bool
+    replay_api_ready: bool
+    codec_storage_ready: bool
+    credit_consumption_allowed: bool = False
+    review_unit_consumed: bool = False
+    fallback_video_allowed: bool = True
+    timeline_only_allowed: bool = True
+    ordinary_ci_blocked: bool = False
+    post_game_only: bool = True
+    selected_window_only: bool = True
+    full_game_rendering_allowed: bool = False
+    native_capture_required: bool = False
+    public_sla_promise_allowed: bool = False
+    billing_decision_allowed: bool = False
+    secrets_exposed: bool = False
+
+    def as_dict(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["compatible_worker_refs"] = list(self.compatible_worker_refs)
+        payload["blocking_reasons"] = list(self.blocking_reasons)
+        payload["fallback_options"] = [option.value for option in self.fallback_options]
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,6 +421,25 @@ class RenderWorkerCapabilities:
             and self.replay_api_schema_compatible
         )
 
+    @property
+    def preflight_not_ready_reasons(self) -> tuple[str, ...]:
+        reasons: list[str] = []
+        if self.health != RenderWorkerHealth.READY:
+            reasons.append("render_worker_not_ready")
+        if not self.replay_control_enabled:
+            reasons.append("replay_control_disabled")
+        if not self.replay_api_reachable:
+            reasons.append("replay_api_unreachable")
+        if not self.replay_api_schema_compatible:
+            reasons.append("replay_api_schema_changed")
+        return tuple(reasons)
+
+    @property
+    def preflight_failure_code(self) -> RenderFailureCode | None:
+        if not self.preflight_not_ready_reasons:
+            return None
+        return PREFLIGHT_FAILURE_CODE_BY_REASON[self.preflight_not_ready_reasons[0]]
+
     def can_accept_lease_for(
         self,
         *,
@@ -396,6 +460,10 @@ class RenderWorkerCapabilities:
         payload["local_path_required"] = False
         payload["secrets_exposed"] = False
         payload["hard_concurrency_cap"] = PRIVATE_BETA_MAX_RENDER_CONCURRENCY
+        payload["preflight_not_ready_reasons"] = list(self.preflight_not_ready_reasons)
+        payload["preflight_failure_code"] = (
+            self.preflight_failure_code.value if self.preflight_failure_code is not None else None
+        )
         return payload
 
 
@@ -410,6 +478,7 @@ class RenderPatchClientCompatibility:
     compatible_worker_refs: tuple[str, ...]
     incompatible_worker_refs: tuple[str, ...]
     preflight_blocked_worker_refs: tuple[str, ...]
+    worker_failure_codes: dict[str, str]
     fallback_options: tuple[RenderFallbackOption, ...]
     current_patch_only: bool = True
     old_patch_archive_allowed: bool = False
@@ -428,6 +497,7 @@ class RenderPatchClientCompatibility:
             "compatible_worker_refs": list(self.compatible_worker_refs),
             "incompatible_worker_refs": list(self.incompatible_worker_refs),
             "preflight_blocked_worker_refs": list(self.preflight_blocked_worker_refs),
+            "worker_failure_codes": self.worker_failure_codes,
             "fallback_options": [option.value for option in self.fallback_options],
             "current_patch_only": self.current_patch_only,
             "old_patch_archive_allowed": self.old_patch_archive_allowed,
@@ -494,6 +564,8 @@ class RenderReplayControlReadiness:
     ready: bool
     status: str
     blocked_reason: str | None
+    failure_code: RenderFailureCode | None
+    not_ready_reasons: tuple[str, ...]
     replay_control_enabled: bool
     replay_api_reachable: bool
     replay_api_schema_compatible: bool
@@ -520,6 +592,8 @@ class RenderReplayControlReadiness:
             "ready": self.ready,
             "status": self.status,
             "blocked_reason": self.blocked_reason,
+            "failure_code": self.failure_code.value if self.failure_code is not None else None,
+            "not_ready_reasons": list(self.not_ready_reasons),
             "replay_control_enabled": self.replay_control_enabled,
             "replay_api_reachable": self.replay_api_reachable,
             "replay_api_schema_compatible": self.replay_api_schema_compatible,
@@ -715,6 +789,9 @@ class RenderLeasePreview:
     expires_at: datetime | None
     lease_ttl_seconds: int
     blocked_reason: str | None
+    failure_code: RenderFailureCode | None
+    preflight_not_ready_reasons: tuple[str, ...]
+    retry_on_different_worker: bool
     fallback_options: tuple[RenderFallbackOption, ...]
     post_game_only: bool = True
     billing_decision_allowed: bool = False
@@ -730,6 +807,9 @@ class RenderLeasePreview:
             "expires_at": self.expires_at.isoformat() if self.expires_at is not None else None,
             "lease_ttl_seconds": self.lease_ttl_seconds,
             "blocked_reason": self.blocked_reason,
+            "failure_code": self.failure_code.value if self.failure_code is not None else None,
+            "preflight_not_ready_reasons": list(self.preflight_not_ready_reasons),
+            "retry_on_different_worker": self.retry_on_different_worker,
             "fallback_options": [option.value for option in self.fallback_options],
             "post_game_only": self.post_game_only,
             "billing_decision_allowed": self.billing_decision_allowed,
@@ -1023,6 +1103,76 @@ def private_beta_render_notice() -> RenderPrivateBetaNotice:
     )
 
 
+def evaluate_private_beta_render_canary_eligibility(
+    *,
+    capabilities: tuple[RenderWorkerCapabilities, ...],
+    riot_policy_reviewed: bool,
+    account_session_model_verified: bool,
+    host_runtime_ready: bool,
+    replay_api_ready: bool,
+    codec_storage_ready: bool,
+    active_render_jobs: int,
+) -> PrivateBetaRenderCanaryEligibility:
+    if active_render_jobs < 0:
+        raise RenderStatusContractError(
+            error_code="invalid_render_capacity_count",
+            reason="active render jobs must be zero or greater",
+            blocked_resource="active_render_jobs",
+        )
+    if not capabilities:
+        raise RenderStatusContractError(
+            error_code="render_worker_pool_required",
+            reason="private beta render canary eligibility requires worker capabilities",
+            blocked_resource="render_worker_capabilities",
+        )
+    compatible_worker_refs = tuple(
+        capability.worker_id_ref
+        for capability in capabilities
+        if capability.can_accept_lease_for(
+            required_client_version=PRIVATE_BETA_CLIENT_VERSION,
+            render_profile_id=PRIVATE_BETA_RENDER_PROFILE_ID,
+        )
+    )
+    capacity_available = active_render_jobs < PRIVATE_BETA_MAX_RENDER_CONCURRENCY
+    blockers: list[str] = []
+    if not riot_policy_reviewed:
+        blockers.append("riot_policy_not_reviewed")
+    if not account_session_model_verified:
+        blockers.append("account_session_model_not_verified")
+    if not host_runtime_ready:
+        blockers.append("host_runtime_not_ready")
+    if not replay_api_ready:
+        blockers.append("replay_api_not_ready")
+    if not codec_storage_ready:
+        blockers.append("codec_storage_not_ready")
+    if not compatible_worker_refs:
+        blockers.append("no_compatible_render_worker")
+    if not capacity_available:
+        blockers.append("capacity_unavailable")
+
+    unique_blockers = tuple(dict.fromkeys(blockers))
+    eligible = not unique_blockers
+    return PrivateBetaRenderCanaryEligibility(
+        eligible=eligible,
+        status="eligible" if eligible else "not_ready",
+        blocking_reasons=unique_blockers,
+        compatible_worker_refs=compatible_worker_refs,
+        active_render_jobs=active_render_jobs,
+        hard_concurrency_cap=PRIVATE_BETA_MAX_RENDER_CONCURRENCY,
+        capacity_available=capacity_available,
+        review_unit_state="not_required_private_beta" if eligible else "released",
+        review_unit_action=(
+            "record_private_beta_usage_without_consumption" if eligible else "restore_review_unit"
+        ),
+        fallback_options=() if eligible else _render_fallback_options(),
+        riot_policy_reviewed=riot_policy_reviewed,
+        account_session_model_verified=account_session_model_verified,
+        host_runtime_ready=host_runtime_ready,
+        replay_api_ready=replay_api_ready,
+        codec_storage_ready=codec_storage_ready,
+    )
+
+
 def render_failure_code_values() -> tuple[str, ...]:
     return tuple(code.value for code in REQUIRED_RENDER_FAILURE_CODES)
 
@@ -1192,6 +1342,11 @@ def detect_patch_client_compatibility(
         for capability in capabilities
         if not capability.preflight_ready or capability.health != RenderWorkerHealth.READY
     )
+    worker_failure_codes = {
+        capability.worker_id_ref: capability.preflight_failure_code.value
+        for capability in capabilities
+        if capability.preflight_failure_code is not None
+    }
 
     if required_client_version != PRIVATE_BETA_CLIENT_VERSION:
         return RenderPatchClientCompatibility(
@@ -1204,6 +1359,7 @@ def detect_patch_client_compatibility(
             compatible_worker_refs=(),
             incompatible_worker_refs=tuple(capability.worker_id_ref for capability in capabilities),
             preflight_blocked_worker_refs=preflight_blocked_worker_refs,
+            worker_failure_codes=worker_failure_codes,
             fallback_options=_render_fallback_options(),
         )
 
@@ -1222,6 +1378,11 @@ def detect_patch_client_compatibility(
         if capability.worker_id_ref not in compatible_worker_refs
     )
     compatible = bool(compatible_worker_refs)
+    blocked_reason = None
+    if not compatible:
+        blocked_reason = _first_preflight_blocked_reason(capabilities)
+        if blocked_reason is None:
+            blocked_reason = "render_environment_not_compatible_or_ready"
 
     return RenderPatchClientCompatibility(
         required_client_version=required_client_version,
@@ -1229,10 +1390,11 @@ def detect_patch_client_compatibility(
         environment_family=environment_family,
         compatible=compatible,
         status="compatible" if compatible else "waiting_for_supported_environment",
-        blocked_reason=None if compatible else "render_environment_not_compatible_or_ready",
+        blocked_reason=blocked_reason,
         compatible_worker_refs=compatible_worker_refs,
         incompatible_worker_refs=incompatible_worker_refs,
         preflight_blocked_worker_refs=preflight_blocked_worker_refs,
+        worker_failure_codes=worker_failure_codes,
         fallback_options=() if compatible else _render_fallback_options(),
     )
 
@@ -2120,11 +2282,25 @@ def preview_render_worker_lease(
         required_client_version=required_client_version,
         render_profile_id=render_profile_id,
     ):
+        blocked_reason, failure_code, status = _lease_preflight_block(
+            capabilities=capabilities,
+            required_client_version=required_client_version,
+            render_profile_id=render_profile_id,
+        )
         return _blocked_lease(
             render_job_id=render_job_id,
-            status="waiting_for_supported_environment",
+            status=status,
             worker_lease_state=RenderLeaseState.NOT_LEASED,
-            blocked_reason="render_environment_not_compatible_or_ready",
+            blocked_reason=blocked_reason,
+            failure_code=failure_code,
+            preflight_not_ready_reasons=capabilities.preflight_not_ready_reasons,
+            retry_on_different_worker=failure_code
+            in {
+                RenderFailureCode.WORKER_UNHEALTHY,
+                RenderFailureCode.REPLAY_API_DISABLED,
+                RenderFailureCode.REPLAY_API_UNAVAILABLE,
+                RenderFailureCode.REPLAY_API_SCHEMA_CHANGED,
+            },
             lease_ttl_seconds=capped_ttl_seconds,
         )
 
@@ -2148,6 +2324,9 @@ def preview_render_worker_lease(
         expires_at=timestamp + timedelta(seconds=capped_ttl_seconds),
         lease_ttl_seconds=capped_ttl_seconds,
         blocked_reason=None,
+        failure_code=None,
+        preflight_not_ready_reasons=(),
+        retry_on_different_worker=False,
         fallback_options=(),
     )
 
@@ -2427,6 +2606,9 @@ def _blocked_lease(
     worker_lease_state: RenderLeaseState,
     blocked_reason: str,
     lease_ttl_seconds: int,
+    failure_code: RenderFailureCode | None = None,
+    preflight_not_ready_reasons: tuple[str, ...] = (),
+    retry_on_different_worker: bool = False,
 ) -> RenderLeasePreview:
     return RenderLeasePreview(
         render_job_id=render_job_id,
@@ -2437,6 +2619,9 @@ def _blocked_lease(
         expires_at=None,
         lease_ttl_seconds=lease_ttl_seconds,
         blocked_reason=blocked_reason,
+        failure_code=failure_code,
+        preflight_not_ready_reasons=preflight_not_ready_reasons,
+        retry_on_different_worker=retry_on_different_worker,
         fallback_options=_render_fallback_options(),
     )
 
@@ -2446,6 +2631,43 @@ def _render_fallback_options() -> tuple[RenderFallbackOption, ...]:
         RenderFallbackOption.TIMELINE_ONLY_REVIEW,
         RenderFallbackOption.MANUAL_VIDEO_UPLOAD,
         RenderFallbackOption.RETRY_COMPATIBLE_ENVIRONMENT,
+    )
+
+
+def _first_preflight_blocked_reason(
+    capabilities: tuple[RenderWorkerCapabilities, ...],
+) -> str | None:
+    for capability in capabilities:
+        if capability.preflight_not_ready_reasons:
+            return capability.preflight_not_ready_reasons[0]
+    return None
+
+
+def _lease_preflight_block(
+    *,
+    capabilities: RenderWorkerCapabilities,
+    required_client_version: str,
+    render_profile_id: str,
+) -> tuple[str, RenderFailureCode, str]:
+    if capabilities.preflight_not_ready_reasons:
+        reason = capabilities.preflight_not_ready_reasons[0]
+        return reason, PREFLIGHT_FAILURE_CODE_BY_REASON[reason], "worker_preflight_blocked"
+    if required_client_version not in capabilities.supported_client_versions:
+        return (
+            "unsupported_patch_or_client",
+            RenderFailureCode.UNSUPPORTED_PATCH,
+            "waiting_for_supported_environment",
+        )
+    if render_profile_id not in capabilities.supported_profiles:
+        return (
+            "unsupported_render_profile",
+            RenderFailureCode.PATCH_ENVIRONMENT_MISSING,
+            "waiting_for_supported_environment",
+        )
+    return (
+        "render_environment_not_compatible_or_ready",
+        RenderFailureCode.PATCH_ENVIRONMENT_MISSING,
+        "waiting_for_supported_environment",
     )
 
 
@@ -2753,6 +2975,14 @@ def _replay_control_readiness(
     fallback_options: tuple[RenderFallbackOption, ...],
     patch_client_compatibility: RenderPatchClientCompatibility | None,
 ) -> RenderReplayControlReadiness:
+    not_ready_reasons = _replay_control_not_ready_reasons(
+        capabilities=capabilities,
+        blocked_reason=blocked_reason,
+        recording_path_writable=recording_path_writable,
+    )
+    failure_code = (
+        PREFLIGHT_FAILURE_CODE_BY_REASON[not_ready_reasons[0]] if not_ready_reasons else None
+    )
     return RenderReplayControlReadiness(
         source_session_id=source_session_id,
         worker_id_ref=capabilities.worker_id_ref,
@@ -2763,6 +2993,8 @@ def _replay_control_readiness(
         ready=ready,
         status=status,
         blocked_reason=blocked_reason,
+        failure_code=failure_code,
+        not_ready_reasons=not_ready_reasons,
         replay_control_enabled=capabilities.replay_control_enabled,
         replay_api_reachable=capabilities.replay_api_reachable,
         replay_api_schema_compatible=capabilities.replay_api_schema_compatible,
@@ -2790,12 +3022,26 @@ def _replay_control_blocked_reason(
     if not capabilities.replay_api_reachable:
         return "replay_api_unreachable"
     if not capabilities.replay_api_schema_compatible:
-        return "replay_api_schema_incompatible"
+        return "replay_api_schema_changed"
     if not recording_path_writable:
         return "recording_path_not_writable"
     if not compatibility.compatible:
         return compatibility.blocked_reason or "render_environment_not_compatible_or_ready"
     return None
+
+
+def _replay_control_not_ready_reasons(
+    *,
+    capabilities: RenderWorkerCapabilities,
+    blocked_reason: str | None,
+    recording_path_writable: bool,
+) -> tuple[str, ...]:
+    reasons = list(capabilities.preflight_not_ready_reasons)
+    if not recording_path_writable:
+        reasons.append("recording_path_not_writable")
+    if blocked_reason is not None and blocked_reason in PREFLIGHT_FAILURE_CODE_BY_REASON:
+        reasons.append(blocked_reason)
+    return tuple(dict.fromkeys(reasons))
 
 
 def _assert_known_render_job_status(status: str) -> None:

@@ -35,6 +35,7 @@ from app.review_window_selection import (
     MAX_REVIEW_WINDOW_CANDIDATES,
     ReviewWindowCandidate,
     ReviewWindowSelectionContractError,
+    evaluate_review_window_evidence_compatibility,
     select_review_window_for_vod_processing,
 )
 from app.riot import (
@@ -133,6 +134,8 @@ class NormalizedMatchSubjectRowsRequest(BaseModel):
     manual_lookup_session_id: str | None = Field(default=None, max_length=128)
     riot_account_profile_id: str | None = Field(default=None, max_length=128)
     riot_account_link_id: str | None = Field(default=None, max_length=128)
+    rank_tier: str | None = Field(default=None, max_length=32)
+    rank_context_source: str | None = Field(default=None, max_length=48)
 
 
 class DerivedReviewWindowsRequest(BaseModel):
@@ -144,6 +147,8 @@ class DerivedReviewWindowsRequest(BaseModel):
     source_session_state: str = Field(min_length=1, max_length=48)
     verification_level: RiotVerificationLevel = RiotVerificationLevel.MANUAL_PREVIEW
     manual_lookup_session_id: str | None = Field(default=None, max_length=128)
+    rank_tier: str | None = Field(default=None, max_length=32)
+    rank_context_source: str | None = Field(default=None, max_length=48)
     source_object_id: str | None = Field(default=None, max_length=128)
 
 
@@ -184,6 +189,11 @@ class FallbackVideoUploadPathRequest(BaseModel):
     parent_replay_render_status: str | None = Field(default=None, max_length=64)
 
 
+class ReviewWindowSourceRequirementRequest(BaseModel):
+    claim_class: str = Field(min_length=1, max_length=96)
+    evidence_scope: str = Field(min_length=1, max_length=64)
+
+
 class ReviewWindowSelectionCandidateRequest(BaseModel):
     review_window_id: str = Field(min_length=1, max_length=128)
     tenant_id: str = Field(min_length=1, max_length=128)
@@ -197,6 +207,16 @@ class ReviewWindowSelectionCandidateRequest(BaseModel):
     evidence_scope: str = Field(min_length=1, max_length=64)
     primary_evidence_item_id: str = Field(min_length=1, max_length=128)
     priority: int = Field(ge=0, le=100)
+    role: str = Field(min_length=1, max_length=32)
+    rank_band: str = Field(min_length=1, max_length=48)
+    rank_context_source: str = Field(min_length=1, max_length=48)
+    coaching_depth: str = Field(min_length=1, max_length=96)
+    role_taxonomy_key: str = Field(min_length=1, max_length=128)
+    habit_pattern_key: str = Field(min_length=1, max_length=128)
+    source_requirements: list[ReviewWindowSourceRequirementRequest] = Field(
+        min_length=1,
+        max_length=10,
+    )
     status: str = Field(default="candidate", min_length=1, max_length=48)
 
     def as_candidate(self) -> ReviewWindowCandidate:
@@ -213,6 +233,19 @@ class ReviewWindowSelectionCandidateRequest(BaseModel):
             evidence_scope=self.evidence_scope,
             primary_evidence_item_id=self.primary_evidence_item_id,
             priority=self.priority,
+            role=self.role,
+            rank_band=self.rank_band,
+            rank_context_source=self.rank_context_source,
+            coaching_depth=self.coaching_depth,
+            role_taxonomy_key=self.role_taxonomy_key,
+            habit_pattern_key=self.habit_pattern_key,
+            source_requirements=tuple(
+                evaluate_review_window_evidence_compatibility(
+                    requirement.claim_class,
+                    requirement.evidence_scope,
+                )
+                for requirement in self.source_requirements
+            ),
             status=self.status,
         )
 
@@ -603,6 +636,8 @@ def create_normalized_match_subject_rows(
             manual_lookup_session_id=request.manual_lookup_session_id,
             riot_account_profile_id=request.riot_account_profile_id,
             riot_account_link_id=request.riot_account_link_id,
+            rank_tier=request.rank_tier,
+            rank_context_source=request.rank_context_source,
         )
     except RiotApiError as exc:
         raise HTTPException(
@@ -643,6 +678,8 @@ def create_derived_review_windows(
             subject_puuid=request.subject_puuid,
             verification_level=request.verification_level,
             manual_lookup_session_id=request.manual_lookup_session_id,
+            rank_tier=request.rank_tier,
+            rank_context_source=request.rank_context_source,
         )
         derived_result = derive_l1_metrics_and_review_windows(
             tenant_id=scope.tenant_id,
@@ -693,6 +730,8 @@ def create_cs_min_phase_tracker(
             subject_puuid=request.subject_puuid,
             verification_level=request.verification_level,
             manual_lookup_session_id=request.manual_lookup_session_id,
+            rank_tier=request.rank_tier,
+            rank_context_source=request.rank_context_source,
         )
         derived_result = derive_l1_metrics_and_review_windows(
             tenant_id=scope.tenant_id,
@@ -754,6 +793,8 @@ def create_basic_stat_timeline_analysis(
             subject_puuid=request.subject_puuid,
             verification_level=request.verification_level,
             manual_lookup_session_id=request.manual_lookup_session_id,
+            rank_tier=request.rank_tier,
+            rank_context_source=request.rank_context_source,
         )
         derived_result = derive_l1_metrics_and_review_windows(
             tenant_id=scope.tenant_id,
@@ -815,6 +856,8 @@ def create_adc_win_condition_note(
             subject_puuid=request.subject_puuid,
             verification_level=request.verification_level,
             manual_lookup_session_id=request.manual_lookup_session_id,
+            rank_tier=request.rank_tier,
+            rank_context_source=request.rank_context_source,
         )
         derived_result = derive_l1_metrics_and_review_windows(
             tenant_id=scope.tenant_id,
@@ -876,6 +919,8 @@ def create_reviewed_moment_context_notes(
             subject_puuid=request.subject_puuid,
             verification_level=request.verification_level,
             manual_lookup_session_id=request.manual_lookup_session_id,
+            rank_tier=request.rank_tier,
+            rank_context_source=request.rank_context_source,
         )
         derived_result = derive_l1_metrics_and_review_windows(
             tenant_id=scope.tenant_id,
@@ -938,6 +983,8 @@ def create_timeline_candidate_claims(
             subject_puuid=request.subject_puuid,
             verification_level=request.verification_level,
             manual_lookup_session_id=request.manual_lookup_session_id,
+            rank_tier=request.rank_tier,
+            rank_context_source=request.rank_context_source,
         )
         derived_result = derive_l1_metrics_and_review_windows(
             tenant_id=scope.tenant_id,
@@ -999,6 +1046,8 @@ def create_timeline_coach_card_report(
             subject_puuid=request.subject_puuid,
             verification_level=request.verification_level,
             manual_lookup_session_id=request.manual_lookup_session_id,
+            rank_tier=request.rank_tier,
+            rank_context_source=request.rank_context_source,
         )
         derived_result = derive_l1_metrics_and_review_windows(
             tenant_id=scope.tenant_id,
@@ -1062,6 +1111,8 @@ def create_compact_eligible_match_picks(
                 subject_puuid=candidate_request.subject_puuid,
                 verification_level=candidate_request.verification_level,
                 manual_lookup_session_id=candidate_request.manual_lookup_session_id,
+                rank_tier=candidate_request.rank_tier,
+                rank_context_source=candidate_request.rank_context_source,
             )
             derived_result = derive_l1_metrics_and_review_windows(
                 tenant_id=scope.tenant_id,

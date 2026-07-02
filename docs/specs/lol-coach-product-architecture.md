@@ -5,7 +5,9 @@ Generated: 2026-05-03
 
 ## Product Shape
 
-The product is a web-first post-game coach. The first loop is: import one ranked ADC match, select one reviewed moment, generate one evidence-backed Coach Card, commit one next-three-games habit, optionally render a selected-window `.rofl` replay into video evidence, and later classify habit attempts.
+The product is a web-first post-game coach. The first loop is: import one ranked match for top, jungle, mid, ADC, or support, select one reviewed moment, generate one evidence-backed and rank-calibrated Coach Card, commit one next-three-games habit, optionally render a selected-window `.rofl` replay into video evidence, and later classify habit attempts.
+
+The MVP role decision is all-role depth, not ADC-first eligibility with thin labels. Top, jungle, mid, ADC, and support each need role-specific reviewed-moment taxonomy, VOD evidence rules, quality gates, and habit patterns. Coaching must also calibrate by rank band: lower ranks get one clear fundamental habit, while higher ranks can receive more intricate tempo, matchup, and decision-tree analysis when evidence supports it.
 
 ## System Context
 
@@ -53,7 +55,7 @@ All match-specific coaching requires a finalized, post-game-eligible source sess
 
 ## Layered Migration Strategy
 
-L0 establishes monorepo, schemas, Postgres/Redis, privacy, source lifecycle, and evidence spine. L1 imports ranked ADC Riot matches. L2 publishes timeline Coach Cards. L2.5 adds entitlement/Current Habit scaffolding. L3A defines VOD/replay storage and state machines. L3B proves narrow replay render canary. L3.5 adds honest evidence-gap copy. L4 persists memory/habit attempts. L5 monetizes credits. L6 controls reviewed-moment chat. L7-L11 expand roles, native capture, full VOD, full chat, and automation only after entry gates pass.
+L0 establishes monorepo, schemas, Postgres/Redis, privacy, source lifecycle, and evidence spine. L1 imports ranked Riot matches for all five roles. L2 publishes role/rank-calibrated timeline Coach Cards. L2.5 adds entitlement/Current Habit scaffolding. L3A defines VOD/replay storage and state machines. L3B proves narrow replay render canary. L3.5 adds honest evidence-gap copy. L4 persists memory/habit attempts. The role/rank VOD-depth track makes selected-window coaching genuinely deep for top, jungle, mid, ADC, and support before monetized beta hardening. L5 monetizes credits. L6 controls reviewed-moment chat. Later layers expand native capture, full-game VOD notebooks, full chat, and automation only after entry gates pass.
 
 ## Core Risks Controlled By Tests
 

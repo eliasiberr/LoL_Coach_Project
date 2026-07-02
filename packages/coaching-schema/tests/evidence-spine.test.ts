@@ -8,10 +8,12 @@ import {
   type QualityCheck,
   type RawSourceSnapshot,
   type ReportEnvelope,
+  type RoleRankContext,
   PublicationQualityGateChainIntegrityError,
   assertPublicationQualityGateChainIntegrity,
   coachCardQualityGateTestIdRegistry,
   coachingSchemaJsonSchemas,
+  coachingDepthProfiles,
   citationShapeContracts,
   evidenceSourceTypes,
   evidenceScopeHasPlayerPov,
@@ -24,7 +26,11 @@ import {
   l4ProductionSchemaObjects,
   l4SharedSchemaStubsOnly,
   publicationQualityGateStages,
+  rankBandProductClasses,
+  rankBandKeys,
+  rankContextSources,
   renderedVodEvidenceHasIntegrityForVodConfirmed,
+  roleKeys,
   runPublicationQualityGateChain,
   supportLabels,
   timelineCoachCardEvidenceSchemaVersion,
@@ -37,9 +43,26 @@ import {
   validateEvidenceSpineFinding,
   validateFirstCoachCardQualityGate,
   validateVodConfirmedClaimEvidence,
+  validateRoleRankContext,
   validateReportEnvelope,
   vodConfirmedPrimaryEvidenceSourceTypes
 } from "../src";
+
+const defaultRoleRankContext: RoleRankContext = {
+  role: "adc",
+  rank_band: "gold_platinum_emerald",
+  rank_context_source: "verified_riot_ranked_tier",
+  rank_tier: "emerald",
+  coaching_depth: coachingDepthProfiles.gold_platinum_emerald,
+  visible_limits: []
+};
+
+function roleRankContext(overrides: Partial<RoleRankContext> = {}): RoleRankContext {
+  return {
+    ...defaultRoleRankContext,
+    ...overrides
+  };
+}
 
 const primaryTimelineRef: ClaimEvidenceRef = {
   id: "claim-evidence-ref-1",
@@ -64,7 +87,8 @@ const primaryTimelineRef: ClaimEvidenceRef = {
   },
   retrieval_allowed: true,
   model_context_allowed: true,
-  source_deleted_at: null
+  source_deleted_at: null,
+  role_rank_context: roleRankContext()
 };
 
 const primaryTimelineEvidence: EvidenceItem = {
@@ -157,6 +181,10 @@ function claim(overrides: Partial<CoachingClaim> = {}): CoachingClaim {
       unknown: ["wave state", "exact spacing"]
     },
     evidence_refs: [primaryTimelineRef],
+    role_rank_context: roleRankContext(),
+    role_taxonomy_key: "adc_farm_retention_cs_reset_item_spike",
+    habit_pattern_key: null,
+    evidence_requirement: "timeline_ok",
     requires_vod: false,
     requires_local_log: false,
     hidden_information_risk: false,
@@ -185,6 +213,8 @@ function finding(overrides: Partial<CoachingFinding> = {}): CoachingFinding {
     data_limitations: ["No VOD is available for spacing."],
     claims: [claim()],
     primary_claim_id: "claim-1",
+    role_rank_context: roleRankContext(),
+    role_taxonomy_key: "adc_farm_retention_cs_reset_item_spike",
     overall_support_label: "timeline_supported",
     confidence: 0.82,
     quality_status: "pass",
@@ -242,10 +272,13 @@ function report(overrides: Partial<ReportEnvelope> = {}): ReportEnvelope {
       primary_finding_id: "finding-1",
       positive_finding_id: "finding-positive",
       primary_habit_id: null,
+      role_rank_context: roleRankContext(),
+      role_taxonomy_key: "adc_farm_retention_cs_reset_item_spike",
       quality_status: "pass"
     },
     findings: [finding()],
     primary_finding_id: "finding-1",
+    role_rank_context: roleRankContext(),
     data_receipt: {
       evidence_used: [primaryTimelineEvidence],
       evidence_missing: ["VOD for spacing and wave state"],
@@ -261,7 +294,9 @@ function report(overrides: Partial<ReportEnvelope> = {}): ReportEnvelope {
       action: "Reset and arrive before river setup starts",
       duration: "next three ranked games",
       success_metric: "No death within 45 seconds before dragon",
-      future_evidence_requirement: "Riot timeline can judge death timing; VOD can judge spacing."
+      future_evidence_requirement: "Riot timeline can judge death timing; VOD can judge spacing.",
+      role_rank_context: roleRankContext(),
+      habit_pattern_key: "adc_reset_before_objective"
     },
     positive_behavior_status: "evidenced",
     quality_status: "pass",
@@ -277,15 +312,99 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
     expect(coachingSchemaJsonSchemas.evidenceItem.required).toContain("source_session_id");
     expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("support_label");
     expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("evidence_refs");
+    expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("role_rank_context");
     expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("claim_order");
     expect(coachingSchemaJsonSchemas.coachingClaim.required).toContain("source_deleted_at");
+    expect(coachingSchemaJsonSchemas.claimEvidenceRef.required).toContain("role_rank_context");
     expect(coachingSchemaJsonSchemas.coachingFinding.required).toContain("claims");
     expect(coachingSchemaJsonSchemas.coachingFinding.required).toContain("primary_claim_id");
+    expect(coachingSchemaJsonSchemas.coachingFinding.required).toContain("role_rank_context");
     expect(coachingSchemaJsonSchemas.reportEnvelope.required).toContain("data_receipt");
+    expect(coachingSchemaJsonSchemas.reportEnvelope.required).toContain("role_rank_context");
     expect(coachingSchemaJsonSchemas.reportEnvelope.required).toContain("quality_checks");
     expect(coachingSchemaJsonSchemas.reportEnvelope.required).toContain("input_digest");
     expect(coachingSchemaJsonSchemas.qualityCheck.required).toContain("check_id");
     expect(coachingSchemaJsonSchemas.qualityCheck.required).toContain("blocking");
+  });
+
+  it("exports canonical role, rank, source, and depth contracts for all-role coaching", () => {
+    expect(roleKeys).toEqual(["top", "jungle", "mid", "adc", "support"]);
+    expect(rankBandKeys).toEqual([
+      "iron_bronze_silver",
+      "gold_platinum_emerald",
+      "diamond_master",
+      "grandmaster_challenger"
+    ]);
+    expect(rankContextSources).toEqual([
+      "verified_riot_ranked_tier",
+      "user_declared_unverified",
+      "unknown",
+      "test_fixture"
+    ]);
+    expect(rankBandProductClasses).toEqual({
+      iron_bronze_silver: "low",
+      gold_platinum_emerald: "mid",
+      diamond_master: "high",
+      grandmaster_challenger: "elite"
+    });
+    expect(Object.values(coachingDepthProfiles).map((profile) => profile.profile_key)).toEqual([
+      "single_fundamental_plain_language",
+      "moderate_role_pattern_specificity",
+      "high_precision_tempo_information_execution",
+      "intricate_evidence_backed_decision_tree"
+    ]);
+  });
+
+  it("validates every supported role and rank-context source explicitly", () => {
+    for (const role of roleKeys) {
+      const result = validateRoleRankContext(
+        roleRankContext({
+          role,
+          rank_context_source: "test_fixture",
+          rank_tier: null,
+          visible_limits: ["Fixture role/rank context."]
+        })
+      );
+
+      expect(result.ok).toBe(true);
+    }
+
+    for (const [rank_band, rank_tier] of [
+      ["iron_bronze_silver", "bronze"],
+      ["gold_platinum_emerald", "emerald"],
+      ["diamond_master", "master"],
+      ["grandmaster_challenger", "challenger"]
+    ] as const) {
+      const result = validateRoleRankContext(
+        roleRankContext({
+          rank_band,
+          rank_tier,
+          coaching_depth: coachingDepthProfiles[rank_band],
+          rank_context_source: "verified_riot_ranked_tier"
+        })
+      );
+
+      expect(result.ok).toBe(true);
+    }
+
+    expect(
+      validateRoleRankContext(
+        roleRankContext({
+          rank_context_source: "user_declared_unverified",
+          rank_tier: "gold",
+          visible_limits: ["Rank is user-declared and not verified by Riot account history."]
+        })
+      ).ok
+    ).toBe(true);
+    expect(
+      validateRoleRankContext(
+        roleRankContext({
+          rank_context_source: "unknown",
+          rank_tier: null,
+          visible_limits: ["Rank is unknown; using conservative mid-depth defaults."]
+        })
+      ).ok
+    ).toBe(true);
   });
 
   it("keeps claim-level support labels instead of inheriting one finding label", () => {
@@ -372,7 +491,8 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
       "compatibility",
       "retrieval_allowed",
       "model_context_allowed",
-      "source_deleted_at"
+      "source_deleted_at",
+      "role_rank_context"
     ]);
   });
 
@@ -392,6 +512,10 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
       "confidence_reason",
       "limits",
       "evidence_refs",
+      "role_rank_context",
+      "role_taxonomy_key",
+      "habit_pattern_key",
+      "evidence_requirement",
       "requires_vod",
       "requires_local_log",
       "hidden_information_risk",
@@ -419,6 +543,8 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
       "data_limitations",
       "claims",
       "primary_claim_id",
+      "role_rank_context",
+      "role_taxonomy_key",
       "overall_support_label",
       "confidence",
       "quality_status",
@@ -469,6 +595,7 @@ describe("T-L0-CT-024/T-L0-CT-025/T-L0-CT-028 evidence spine schemas", () => {
       "reviewed_moment",
       "findings",
       "primary_finding_id",
+      "role_rank_context",
       "data_receipt",
       "primary_next_game_habit",
       "positive_behavior_status",
@@ -656,6 +783,129 @@ describe("T-L0-CT-024 report envelope and quality-check invariant", () => {
     expect(result.ok).toBe(false);
     expect(result.errors.map((error) => error.error_code)).toContain(
       "quality_check_schema_version_mismatch"
+    );
+  });
+
+  it("blocks structured role_rank_fit mismatches before publication", () => {
+    const wrongRole = validateReportEnvelope(
+      report({
+        findings: [
+          finding({
+            role_rank_context: roleRankContext({ role: "jungle" }),
+            claims: [claim()]
+          })
+        ]
+      })
+    );
+    const wrongRankDepth = validateReportEnvelope(
+      report({
+        findings: [
+          finding({
+            claims: [
+              claim({
+                role_rank_context: roleRankContext({
+                  rank_band: "diamond_master",
+                  coaching_depth: coachingDepthProfiles.gold_platinum_emerald
+                })
+              })
+            ]
+          })
+        ]
+      })
+    );
+    const missingDepthProfile = validateReportEnvelope(
+      report({
+        findings: [
+          finding({
+            claims: [
+              claim({
+                role_rank_context: {
+                  ...roleRankContext(),
+                  coaching_depth: undefined
+                } as never
+              })
+            ]
+          })
+        ]
+      })
+    );
+    const wrongHabitPattern = validateReportEnvelope(
+      report({
+        primary_next_game_habit: {
+          ...report().primary_next_game_habit,
+          habit_pattern_key: "jungle_path_toward_win_condition"
+        }
+      })
+    );
+
+    expect(wrongRole.errors.map((error) => error.error_code)).toContain(
+      "role_rank_fit_role_mismatch"
+    );
+    expect(wrongRankDepth.errors.map((error) => error.error_code)).toContain(
+      "role_rank_fit_rank_band_mismatch"
+    );
+    expect(wrongRankDepth.errors.map((error) => error.error_code)).toContain(
+      "role_rank_fit_depth_profile_mismatch"
+    );
+    expect(missingDepthProfile.errors.map((error) => error.error_code)).toContain(
+      "role_rank_fit_depth_profile_missing"
+    );
+    expect(wrongHabitPattern.errors.map((error) => error.error_code)).toContain(
+      "role_rank_fit_habit_pattern_role_mismatch"
+    );
+  });
+
+  it("blocks visual-only and player-POV claims when evidence metadata overclaims", () => {
+    const timelineOnlyVisualClaim = validateReportEnvelope(
+      report({
+        findings: [
+          finding({
+            claims: [
+              claim({
+                claim_text: "The ADC spacing in the fight was too narrow.",
+                evidence_requirement: "replay_world_vod_required",
+                support_label: "timeline_supported"
+              })
+            ]
+          })
+        ]
+      })
+    );
+    const replayWorldPlayerPovClaim = validateReportEnvelope(
+      report({
+        findings: [
+          finding({
+            claims: [
+              claim({
+                support_label: "vod_confirmed",
+                claim_text: "The player missed information on their screen before dragon.",
+                evidence_requirement: "player_pov_vod_required",
+                evidence_refs: [
+                  primaryVodRef({
+                    compatibility: {
+                      compatible: true,
+                      support_label: "vod_confirmed",
+                      evidence_scope: "replay_world_vod",
+                      player_pov_required: false,
+                      player_pov_available: false,
+                      reason: "Replay-world VOD confirms visible fight flow only.",
+                      limitations: ["Does not show original player screen attention."]
+                    }
+                  })
+                ]
+              })
+            ],
+            overall_support_label: "vod_confirmed"
+          })
+        ]
+      })
+    );
+
+    expect(timelineOnlyVisualClaim.errors.map((error) => error.error_code)).toContain(
+      "role_rank_fit_timeline_only_visual_claim"
+    );
+    expect(replayWorldPlayerPovClaim.errors.map((error) => error.error_code)).toContain(
+      "role_rank_fit_player_pov_required"
     );
   });
 });

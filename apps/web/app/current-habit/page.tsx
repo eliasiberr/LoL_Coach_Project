@@ -15,6 +15,8 @@ export default async function CurrentHabitPage({ searchParams }: CurrentHabitPag
     habitAttempts,
     patternMemory,
     provisionalReviewUnit,
+    roleCoverageExamples,
+    rankCalibrationStates,
     canonicalAttemptStatuses,
     schemaVersion,
     source
@@ -30,7 +32,7 @@ export default async function CurrentHabitPage({ searchParams }: CurrentHabitPag
           <span>Current Habit</span>
         </a>
         <div className="nav-note">
-          {LayerZeroScope.PostGameOnly} · report-embedded habit · ADC first
+          {LayerZeroScope.PostGameOnly} · report-embedded habit · all roles
         </div>
         <AuthPlaceholder className="auth-pill" />
       </header>
@@ -40,13 +42,19 @@ export default async function CurrentHabitPage({ searchParams }: CurrentHabitPag
         className="main current-habit-main"
         data-attempt-window-count={String(habitAttempts.length)}
         data-canonical-attempt-statuses={canonicalAttemptStatuses.join(",")}
+        data-coaching-depth={currentHabit.coachingDepth}
         data-pattern-memory={currentHabit.patternMemory}
         data-primary-post-review-destination="current_habit"
         data-provisional-review-units={String(provisionalReviewUnit.requiredUnits)}
+        data-rank-band={currentHabit.rankBand}
+        data-rank-context-source={currentHabit.rankContextSource}
         data-review-unit-state={provisionalReviewUnit.state}
+        data-role={currentHabit.role}
+        data-role-taxonomy-key={currentHabit.roleTaxonomyKey}
         data-state-schema-version={schemaVersion}
         data-state-source={source}
         data-ui="current-habit-page"
+        data-vod-source-boundary={currentHabit.sourceBoundary}
       >
         <section
           className="current-habit-hero"
@@ -54,7 +62,7 @@ export default async function CurrentHabitPage({ searchParams }: CurrentHabitPag
           data-ui="current-habit-answer"
         >
           <SectionLabel className="eyebrow">Current Habit</SectionLabel>
-          <h1>Reset with support before dragon fights</h1>
+          <h1>Set first support vision before objective setup</h1>
           <ReviewAction className="habit-text">{currentHabit.text}</ReviewAction>
           <a className="secondary-action" data-ui="return-to-coach-card" href="/">
             Back to Coach Card
@@ -70,9 +78,15 @@ export default async function CurrentHabitPage({ searchParams }: CurrentHabitPag
           data-habit-pattern-key={currentHabit.patternKey}
           data-habit-status={currentHabit.persistenceState}
           data-habit-source={currentHabit.source}
+          data-coaching-depth={currentHabit.coachingDepth}
           data-last-reviewed-moment={currentHabit.reviewedMoment}
           data-persistent-attempts={currentHabit.persistentAttempts}
+          data-rank-band={currentHabit.rankBand}
+          data-rank-context-source={currentHabit.rankContextSource}
+          data-role={currentHabit.role}
+          data-role-taxonomy-key={currentHabit.roleTaxonomyKey}
           data-ui="current-habit-shell"
+          data-vod-source-boundary={currentHabit.sourceBoundary}
           id="current-habit"
         >
           <div>
@@ -96,6 +110,28 @@ export default async function CurrentHabitPage({ searchParams }: CurrentHabitPag
               <p>{currentHabit.successMetric}</p>
             </section>
           </div>
+
+          <section
+            aria-labelledby="habit-role-rank-title"
+            className="habit-detail"
+            data-coaching-depth={currentHabit.coachingDepth}
+            data-placement-state="below_primary_current_habit"
+            data-rank-band={currentHabit.rankBand}
+            data-rank-context-source={currentHabit.rankContextSource}
+            data-role={currentHabit.role}
+            data-role-taxonomy-key={currentHabit.roleTaxonomyKey}
+            data-ui="current-habit-role-rank-depth"
+            data-vod-source-boundary={currentHabit.sourceBoundary}
+          >
+            <h3 id="habit-role-rank-title">
+              {currentHabit.roleLabel} · {currentHabit.rankBandLabel}
+            </h3>
+            <p>
+              {currentHabit.coachingDepthLabel} from {currentHabit.rankContextSourceLabel}.
+              Replay-world VOD can support world-state timing here, not player camera
+              or screen attention.
+            </p>
+          </section>
         </section>
 
         <section
@@ -164,6 +200,49 @@ export default async function CurrentHabitPage({ searchParams }: CurrentHabitPag
             </section>
           </div>
           <p>{patternMemory.trend}</p>
+        </section>
+
+        <section
+          aria-labelledby="role-rank-coverage-title"
+          className="habit-panel"
+          data-rank-calibration-states={rankCalibrationStates
+            .map((state) => `${state.label}:${state.rankContextSource}:${state.rankBand}`)
+            .join(",")}
+          data-role-coverage={roleCoverageExamples.map((example) => example.role).join(",")}
+          data-ui="current-habit-role-rank-coverage"
+        >
+          <SectionLabel className="eyebrow">Role/rank calibration</SectionLabel>
+          <h2 id="role-rank-coverage-title">Fixture coverage</h2>
+          <div className="habit-detail-grid" aria-label="Role coverage examples">
+            {roleCoverageExamples.map((example) => (
+              <section
+                className="habit-detail"
+                data-habit-pattern-key={example.habitPatternKey}
+                data-role={example.role}
+                data-role-taxonomy-key={example.taxonomyKey}
+                data-ui="current-habit-role-coverage-example"
+                key={example.role}
+              >
+                <h3>{example.label}</h3>
+                <p>{example.taxonomyKey}</p>
+              </section>
+            ))}
+          </div>
+          <div className="habit-detail-grid" aria-label="Rank calibration states">
+            {rankCalibrationStates.map((state) => (
+              <section
+                className="habit-detail"
+                data-coaching-depth={state.coachingDepth}
+                data-rank-band={state.rankBand}
+                data-rank-context-source={state.rankContextSource}
+                data-ui="current-habit-rank-calibration-state"
+                key={`${state.label}-${state.rankContextSource}`}
+              >
+                <h3>{state.label}</h3>
+                <p>{state.coachingDepth}</p>
+              </section>
+            ))}
+          </div>
         </section>
 
         <section

@@ -217,6 +217,128 @@ export const analysisLevels = ["timeline_only", "clip_uploaded", "vod_window", "
 
 export type AnalysisLevel = (typeof analysisLevels)[number];
 
+export const roleKeys = ["top", "jungle", "mid", "adc", "support"] as const;
+
+export type RoleKey = (typeof roleKeys)[number];
+
+export const rankBandKeys = [
+  "iron_bronze_silver",
+  "gold_platinum_emerald",
+  "diamond_master",
+  "grandmaster_challenger"
+] as const;
+
+export type RankBandKey = (typeof rankBandKeys)[number];
+
+export const rankBandProductClasses = {
+  iron_bronze_silver: "low",
+  gold_platinum_emerald: "mid",
+  diamond_master: "high",
+  grandmaster_challenger: "elite"
+} as const satisfies Record<RankBandKey, string>;
+
+export type RankBandProductClass = (typeof rankBandProductClasses)[RankBandKey];
+
+export const rankContextSources = [
+  "verified_riot_ranked_tier",
+  "user_declared_unverified",
+  "unknown",
+  "test_fixture"
+] as const;
+
+export type RankContextSource = (typeof rankContextSources)[number];
+
+export const rankTiersByBand = {
+  iron_bronze_silver: ["iron", "bronze", "silver"],
+  gold_platinum_emerald: ["gold", "platinum", "emerald"],
+  diamond_master: ["diamond", "master"],
+  grandmaster_challenger: ["grandmaster", "challenger"]
+} as const satisfies Record<RankBandKey, readonly string[]>;
+
+export const coachingDepthProfileKeys = [
+  "single_fundamental_plain_language",
+  "moderate_role_pattern_specificity",
+  "high_precision_tempo_information_execution",
+  "intricate_evidence_backed_decision_tree"
+] as const;
+
+export type CoachingDepthProfileKey = (typeof coachingDepthProfileKeys)[number];
+
+export interface CoachingDepthProfile {
+  profile_key: CoachingDepthProfileKey;
+  rank_band: RankBandKey;
+  candidate_selection: string;
+  model_context: string;
+  validation: string;
+  final_prose: string;
+  habit_generation: string;
+  memory_matching: string;
+}
+
+export const coachingDepthProfiles: Record<RankBandKey, CoachingDepthProfile> = {
+  iron_bronze_silver: {
+    profile_key: "single_fundamental_plain_language",
+    rank_band: "iron_bronze_silver",
+    candidate_selection: "Pick one observable fundamental mistake or repeatable strength.",
+    model_context: "Use plain language, minimal theory, and avoid overload.",
+    validation: "Block unsupported precision and require a clear next-game habit.",
+    final_prose: "Short, concrete, and focused on one visible cue.",
+    habit_generation: "One observable habit with a simple success metric.",
+    memory_matching: "Match broad role pattern plus repeated outcome."
+  },
+  gold_platinum_emerald: {
+    profile_key: "moderate_role_pattern_specificity",
+    rank_band: "gold_platinum_emerald",
+    candidate_selection: "Prefer timing, reset, objective, wave, vision, and fight-entry patterns.",
+    model_context: "Use moderate role specificity and explain the tradeoff.",
+    validation: "Require role/rank fit and evidence limits before publication.",
+    final_prose: "Tie the moment to a role responsibility without sprawling.",
+    habit_generation: "One role-specific habit that can be checked over three ranked games.",
+    memory_matching: "Match role taxonomy, habit key, and selected-window outcome."
+  },
+  diamond_master: {
+    profile_key: "high_precision_tempo_information_execution",
+    rank_band: "diamond_master",
+    candidate_selection: "Prefer tempo, matchup windows, information use, sequencing, and execution tradeoffs.",
+    model_context: "Use precise League vocabulary only when the evidence supports it.",
+    validation: "Block shallow generic advice and unsupported visual claims.",
+    final_prose: "Be specific about timing, alternative, and consequence.",
+    habit_generation: "One precise checkpoint that reduces repeat decision errors.",
+    memory_matching: "Match fine-grained role taxonomy and rank-depth profile."
+  },
+  grandmaster_challenger: {
+    profile_key: "intricate_evidence_backed_decision_tree",
+    rank_band: "grandmaster_challenger",
+    candidate_selection: "Prefer small high-leverage errors with strong evidence and explicit limits.",
+    model_context: "Use decision-tree reasoning, but cite what is known, inferred, and unknown.",
+    validation: "Require stronger support and visible uncertainty for intricate claims.",
+    final_prose: "Precise, evidence-backed, and explicit about narrow alternatives.",
+    habit_generation: "One high-signal habit linked to a repeat decision branch.",
+    memory_matching: "Match exact role taxonomy, habit key, and evidence strength."
+  }
+};
+
+export const evidenceRequirements = [
+  "timeline_ok",
+  "replay_world_vod_required",
+  "player_pov_vod_required",
+  "local_log_required"
+] as const;
+
+export type EvidenceRequirement = (typeof evidenceRequirements)[number];
+
+export type RoleTaxonomyKey = `${RoleKey}_${string}`;
+export type HabitPatternKey = `${RoleKey}_${string}`;
+
+export interface RoleRankContext {
+  role: RoleKey;
+  rank_band: RankBandKey;
+  rank_context_source: RankContextSource;
+  rank_tier: string | null;
+  coaching_depth: CoachingDepthProfile;
+  visible_limits: string[];
+}
+
 export const positiveBehaviorStatuses = [
   "evidenced",
   "conservative_evidence_backed",
@@ -991,6 +1113,7 @@ export interface ClaimEvidenceRef {
   retrieval_allowed: boolean;
   model_context_allowed: boolean;
   source_deleted_at: string | null;
+  role_rank_context: RoleRankContext;
 }
 
 export interface ClaimLimits {
@@ -1014,6 +1137,10 @@ export interface CoachingClaim {
   confidence_reason: string | null;
   limits: ClaimLimits;
   evidence_refs: ClaimEvidenceRef[];
+  role_rank_context: RoleRankContext;
+  role_taxonomy_key: RoleTaxonomyKey;
+  habit_pattern_key: HabitPatternKey | null;
+  evidence_requirement: EvidenceRequirement;
   requires_vod: boolean;
   requires_local_log: boolean;
   hidden_information_risk: boolean;
@@ -1039,6 +1166,8 @@ export interface CoachingFinding {
   data_limitations: string[];
   claims: CoachingClaim[];
   primary_claim_id: string | null;
+  role_rank_context: RoleRankContext;
+  role_taxonomy_key: RoleTaxonomyKey;
   overall_support_label: SupportLabel;
   confidence: number;
   quality_status: QualityStatus;
@@ -1058,6 +1187,8 @@ export interface ReviewWindow {
   priority_score: number;
   selected_by: "system" | "user";
   vod_required_for_confidence: boolean;
+  role_rank_context: RoleRankContext;
+  role_taxonomy_key: RoleTaxonomyKey;
 }
 
 export interface ReviewedMoment {
@@ -1072,6 +1203,8 @@ export interface ReviewedMoment {
   primary_finding_id: string;
   positive_finding_id: string;
   primary_habit_id: string | null;
+  role_rank_context: RoleRankContext;
+  role_taxonomy_key: RoleTaxonomyKey;
   quality_status: QualityStatus;
 }
 
@@ -1092,6 +1225,7 @@ export interface ReportEnvelope {
   reviewed_moment: ReviewedMoment;
   findings: CoachingFinding[];
   primary_finding_id: string;
+  role_rank_context: RoleRankContext;
   data_receipt: {
     evidence_used: EvidenceItem[];
     evidence_missing: string[];
@@ -1108,6 +1242,8 @@ export interface ReportEnvelope {
     duration: string;
     success_metric: string;
     future_evidence_requirement: string;
+    role_rank_context: RoleRankContext;
+    habit_pattern_key: HabitPatternKey;
   };
   positive_behavior_status: PositiveBehaviorStatus;
   quality_status: QualityStatus;
@@ -1144,8 +1280,186 @@ export interface VodConfirmedClaimEvidenceValidationResult extends EvidenceSpine
   effective_support_label: SupportLabel;
 }
 
+interface RoleRankValidationIssue {
+  error_code: string;
+  reason: string;
+}
+
+export function validateRoleRankContext(context: RoleRankContext): EvidenceSpineValidationResult {
+  const errors = collectRoleRankContextIssues(context).map((issue) =>
+    createStandaloneRoleRankQualityCheck(issue)
+  );
+
+  return { ok: errors.length === 0, errors };
+}
+
+function collectRoleRankContextIssues(context: RoleRankContext | undefined): RoleRankValidationIssue[] {
+  const issues: RoleRankValidationIssue[] = [];
+  const rawContext = context as Partial<RoleRankContext> | undefined;
+
+  if (rawContext === undefined || rawContext === null) {
+    return [
+      {
+        error_code: "role_rank_fit_context_missing",
+        reason: "Role/rank/depth context is required before publication."
+      }
+    ];
+  }
+
+  if (!roleKeys.includes(rawContext.role as RoleKey)) {
+    issues.push({
+      error_code: "role_rank_fit_role_mismatch",
+      reason: "Role/rank context must use one canonical ranked role."
+    });
+  }
+
+  if (!rankBandKeys.includes(rawContext.rank_band as RankBandKey)) {
+    issues.push({
+      error_code: "role_rank_fit_rank_band_mismatch",
+      reason: "Role/rank context must use one canonical rank band."
+    });
+  }
+
+  if (!rankContextSources.includes(rawContext.rank_context_source as RankContextSource)) {
+    issues.push({
+      error_code: "role_rank_fit_rank_context_source_invalid",
+      reason: "Rank context must identify whether rank is verified, user-declared, unknown, or a test fixture."
+    });
+  }
+
+  if (rawContext.coaching_depth === undefined || rawContext.coaching_depth === null) {
+    issues.push({
+      error_code: "role_rank_fit_depth_profile_missing",
+      reason: "Role/rank context must include the structured coaching depth profile."
+    });
+  } else {
+    const depth = rawContext.coaching_depth as Partial<CoachingDepthProfile>;
+    if (
+      !coachingDepthProfileKeys.includes(depth.profile_key as CoachingDepthProfileKey) ||
+      !rankBandKeys.includes(depth.rank_band as RankBandKey)
+    ) {
+      issues.push({
+        error_code: "role_rank_fit_depth_profile_missing",
+        reason: "Coaching depth profile must use canonical profile and rank-band keys."
+      });
+    }
+
+    if (
+      rawContext.rank_band !== undefined &&
+      depth.rank_band !== undefined &&
+      depth.rank_band !== rawContext.rank_band
+    ) {
+      issues.push({
+        error_code: "role_rank_fit_depth_profile_mismatch",
+        reason: "Coaching depth profile must match the subject rank band."
+      });
+    }
+  }
+
+  if (
+    rawContext.rank_context_source === "verified_riot_ranked_tier" &&
+    !rankTierMatchesBand(rawContext.rank_tier, rawContext.rank_band)
+  ) {
+    issues.push({
+      error_code: "role_rank_fit_rank_band_mismatch",
+      reason: "Verified Riot ranked tier must resolve to the same rank band as the role/rank context."
+    });
+  }
+
+  if (rawContext.rank_context_source === "unknown") {
+    if (
+      rawContext.rank_band !== "gold_platinum_emerald" ||
+      rawContext.coaching_depth?.profile_key !== "moderate_role_pattern_specificity"
+    ) {
+      issues.push({
+        error_code: "role_rank_fit_unknown_rank_without_conservative_default",
+        reason: "Unknown rank must use conservative mid-depth defaults."
+      });
+    }
+
+    if ((rawContext.visible_limits ?? []).length === 0) {
+      issues.push({
+        error_code: "role_rank_fit_unknown_rank_without_visible_limit",
+        reason: "Unknown rank context must expose a visible source limit."
+      });
+    }
+  }
+
+  if (
+    rawContext.rank_context_source === "user_declared_unverified" &&
+    (rawContext.visible_limits ?? []).length === 0
+  ) {
+    issues.push({
+      error_code: "role_rank_fit_unverified_rank_without_limit",
+      reason: "User-declared rank must be labeled unverified before it calibrates coaching depth."
+    });
+  }
+
+  return issues;
+}
+
+function rankTierMatchesBand(rankTier: string | null | undefined, rankBand: RankBandKey | undefined): boolean {
+  if (rankTier === null || rankTier === undefined || rankBand === undefined) {
+    return false;
+  }
+
+  const normalizedTier = rankTier.trim().toLowerCase();
+  return (rankTiersByBand[rankBand] as readonly string[]).includes(normalizedTier);
+}
+
+function roleTaxonomyKeyBelongsToRole(key: string | null | undefined, role: RoleKey | undefined): boolean {
+  return typeof key === "string" && role !== undefined && key.startsWith(`${role}_`);
+}
+
+function habitPatternKeyBelongsToRole(key: string | null | undefined, role: RoleKey | undefined): boolean {
+  return typeof key === "string" && role !== undefined && key.startsWith(`${role}_`);
+}
+
+function createStandaloneRoleRankQualityCheck(issue: RoleRankValidationIssue): QualityCheck {
+  return {
+    id: `T-L2-CC-038:${issue.error_code}:role-rank-context`,
+    tenant_id: "schema-contract",
+    user_id: "schema-contract",
+    check_id: "T-L2-CC-038",
+    quality_check_schema_version: timelineCoachCardQualityCheckSchemaVersion,
+    generator_version: deterministicQualityCheckGeneratorVersion,
+    status: "blocked",
+    error_code: issue.error_code,
+    reason: issue.reason,
+    blocking: true,
+    blocked_resource: "role_rank_context",
+    report_id: null,
+    finding_id: null,
+    claim_id: null,
+    evidence_item_id: null,
+    source_deleted_at: null
+  };
+}
+
 export function validateEvidenceSpineFinding(finding: CoachingFinding): EvidenceSpineValidationResult {
   const errors: QualityCheck[] = [];
+
+  errors.push(
+    ...collectRoleRankContextIssues(finding.role_rank_context).map((issue) =>
+      createQualityCheck(finding, {
+        check_id: "T-L2-CC-038",
+        error_code: issue.error_code,
+        reason: issue.reason,
+        blocked_resource: "coaching_findings"
+      })
+    )
+  );
+
+  if (!roleTaxonomyKeyBelongsToRole(finding.role_taxonomy_key, finding.role_rank_context?.role)) {
+    errors.push(
+      createQualityCheck(finding, {
+        check_id: "T-L2-CC-038",
+        error_code: "role_rank_fit_role_taxonomy_mismatch",
+        reason: "Finding taxonomy keys must be scoped to the reviewed player's role.",
+        blocked_resource: "coaching_findings"
+      })
+    );
+  }
 
   if (!isSupportLabel(finding.overall_support_label)) {
     errors.push(
@@ -1274,6 +1588,61 @@ export function validateReportEnvelope(report: ReportEnvelope): EvidenceSpineVal
     );
   }
 
+  errors.push(
+    ...collectRoleRankContextIssues(report.role_rank_context).map((issue) =>
+      createReportQualityCheck(report, {
+        check_id: "T-L2-CC-038",
+        error_code: issue.error_code,
+        reason: issue.reason,
+        blocked_resource: "player_match_reports"
+      })
+    )
+  );
+
+  errors.push(
+    ...collectRoleRankContextIssues(report.reviewed_moment.role_rank_context).map((issue) =>
+      createReportQualityCheck(report, {
+        check_id: "T-L2-CC-038",
+        error_code: issue.error_code,
+        reason: issue.reason,
+        blocked_resource: "reviewed_moments"
+      })
+    )
+  );
+
+  if (
+    report.reviewed_moment.role_rank_context.role !== report.role_rank_context.role ||
+    report.reviewed_moment.role_rank_context.rank_band !== report.role_rank_context.rank_band
+  ) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L2-CC-038",
+        error_code:
+          report.reviewed_moment.role_rank_context.role !== report.role_rank_context.role
+            ? "role_rank_fit_role_mismatch"
+            : "role_rank_fit_rank_band_mismatch",
+        reason: "Reviewed moment role/rank context must match the report subject.",
+        blocked_resource: "reviewed_moments"
+      })
+    );
+  }
+
+  if (
+    !roleTaxonomyKeyBelongsToRole(
+      report.reviewed_moment.role_taxonomy_key,
+      report.reviewed_moment.role_rank_context.role
+    )
+  ) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L2-CC-038",
+        error_code: "role_rank_fit_role_taxonomy_mismatch",
+        reason: "Reviewed moment taxonomy keys must be scoped to the reviewed player's role.",
+        blocked_resource: "reviewed_moments"
+      })
+    );
+  }
+
   const primaryFinding = report.findings.find((finding) => finding.id === report.primary_finding_id);
   if (primaryFinding === undefined) {
     errors.push(
@@ -1292,6 +1661,50 @@ export function validateReportEnvelope(report: ReportEnvelope): EvidenceSpineVal
         check_id: "T-L0-CT-024",
         error_code: "primary_habit_finding_mismatch",
         reason: "The primary next-game habit must be tied to the report primary finding.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  errors.push(
+    ...collectRoleRankContextIssues(report.primary_next_game_habit.role_rank_context).map((issue) =>
+      createReportQualityCheck(report, {
+        check_id: "T-L2-CC-038",
+        error_code: issue.error_code,
+        reason: issue.reason,
+        blocked_resource: "player_match_reports"
+      })
+    )
+  );
+
+  if (
+    report.primary_next_game_habit.role_rank_context.role !== report.role_rank_context.role ||
+    report.primary_next_game_habit.role_rank_context.rank_band !== report.role_rank_context.rank_band
+  ) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L2-CC-038",
+        error_code:
+          report.primary_next_game_habit.role_rank_context.role !== report.role_rank_context.role
+            ? "role_rank_fit_role_mismatch"
+            : "role_rank_fit_rank_band_mismatch",
+        reason: "Primary habit role/rank context must match the report subject.",
+        blocked_resource: "player_match_reports"
+      })
+    );
+  }
+
+  if (
+    !habitPatternKeyBelongsToRole(
+      report.primary_next_game_habit.habit_pattern_key,
+      report.primary_next_game_habit.role_rank_context.role
+    )
+  ) {
+    errors.push(
+      createReportQualityCheck(report, {
+        check_id: "T-L2-CC-038",
+        error_code: "role_rank_fit_habit_pattern_role_mismatch",
+        reason: "Primary next-game habit pattern keys must match the reviewed player's role.",
         blocked_resource: "player_match_reports"
       })
     );
@@ -1338,6 +1751,24 @@ export function validateReportEnvelope(report: ReportEnvelope): EvidenceSpineVal
           check_id: "T-L0-CT-024",
           error_code: "report_finding_scope_mismatch",
           reason: "Report findings must stay in the report tenant, user, match, and reviewed-moment scope.",
+          blocked_resource: "coaching_findings"
+        })
+      );
+    }
+
+    if (
+      finding.role_rank_context.role !== report.role_rank_context.role ||
+      finding.role_rank_context.rank_band !== report.role_rank_context.rank_band
+    ) {
+      errors.push(
+        createReportQualityCheck(report, {
+          finding_id: finding.id,
+          check_id: "T-L2-CC-038",
+          error_code:
+            finding.role_rank_context.role !== report.role_rank_context.role
+              ? "role_rank_fit_role_mismatch"
+              : "role_rank_fit_rank_band_mismatch",
+          reason: "Finding role/rank context must match the report subject.",
           blocked_resource: "coaching_findings"
         })
       );
@@ -1464,6 +1895,103 @@ export function validateTimelineCoachCardSchemaVersionContract(
 
 export function validateCoachingClaim(finding: CoachingFinding, claim: CoachingClaim): QualityCheck[] {
   const errors: QualityCheck[] = [];
+
+  errors.push(
+    ...collectRoleRankContextIssues(claim.role_rank_context).map((issue) =>
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L2-CC-038",
+        error_code: issue.error_code,
+        reason: issue.reason,
+        blocked_resource: "coaching_claims"
+      })
+    )
+  );
+
+  if (
+    claim.role_rank_context.role !== finding.role_rank_context.role ||
+    claim.role_rank_context.rank_band !== finding.role_rank_context.rank_band
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L2-CC-038",
+        error_code:
+          claim.role_rank_context.role !== finding.role_rank_context.role
+            ? "role_rank_fit_role_mismatch"
+            : "role_rank_fit_rank_band_mismatch",
+        reason: "Claim role/rank context must match the parent finding.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  if (!roleTaxonomyKeyBelongsToRole(claim.role_taxonomy_key, claim.role_rank_context?.role)) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L2-CC-038",
+        error_code: "role_rank_fit_role_taxonomy_mismatch",
+        reason: "Claim taxonomy keys must be scoped to the reviewed player's role.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  if (
+    claim.habit_pattern_key !== null &&
+    !habitPatternKeyBelongsToRole(claim.habit_pattern_key, claim.role_rank_context?.role)
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L2-CC-038",
+        error_code: "role_rank_fit_habit_pattern_role_mismatch",
+        reason: "Claim habit pattern keys must match the reviewed player's role.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  if (
+    claim.evidence_requirement === "replay_world_vod_required" &&
+    !claim.evidence_refs.some((ref) =>
+      ["replay_world_vod", "replay_player_fog_vod", "uploaded_player_pov_vod"].includes(
+        ref.evidence_scope
+      )
+    )
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L2-CC-038",
+        error_code: "role_rank_fit_timeline_only_visual_claim",
+        reason: "Visual-only wave, spacing, target, and execution claims require VOD evidence.",
+        blocked_resource: "coaching_claims"
+      })
+    );
+  }
+
+  if (
+    claim.evidence_requirement === "player_pov_vod_required" &&
+    !claim.evidence_refs.some(
+      (ref) =>
+        ref.evidence_scope === "uploaded_player_pov_vod" &&
+        ref.compatibility.player_pov_required &&
+        ref.compatibility.player_pov_available
+    )
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        check_id: "T-L2-CC-038",
+        error_code: "role_rank_fit_player_pov_required",
+        reason:
+          "Camera, cursor, screen-attention, and original UI claims require uploaded player-POV evidence.",
+        blocked_resource: "claim_evidence_refs"
+      })
+    );
+  }
 
   if (
     claim.tenant_id !== finding.tenant_id ||
@@ -1746,6 +2274,38 @@ export function validateClaimEvidenceRef(
   evidenceRef: ClaimEvidenceRef
 ): QualityCheck[] {
   const errors: QualityCheck[] = [];
+
+  errors.push(
+    ...collectRoleRankContextIssues(evidenceRef.role_rank_context).map((issue) =>
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidenceRef.evidence_item_id,
+        check_id: "T-L2-CC-038",
+        error_code: issue.error_code,
+        reason: issue.reason,
+        blocked_resource: "claim_evidence_refs"
+      })
+    )
+  );
+
+  if (
+    evidenceRef.role_rank_context.role !== claim.role_rank_context.role ||
+    evidenceRef.role_rank_context.rank_band !== claim.role_rank_context.rank_band
+  ) {
+    errors.push(
+      createQualityCheck(finding, {
+        claim_id: claim.id,
+        evidence_item_id: evidenceRef.evidence_item_id,
+        check_id: "T-L2-CC-038",
+        error_code:
+          evidenceRef.role_rank_context.role !== claim.role_rank_context.role
+            ? "role_rank_fit_role_mismatch"
+            : "role_rank_fit_rank_band_mismatch",
+        reason: "Claim evidence refs must keep the same role/rank context as their claim.",
+        blocked_resource: "claim_evidence_refs"
+      })
+    );
+  }
 
   if (
     evidenceRef.tenant_id !== claim.tenant_id ||
@@ -2117,6 +2677,51 @@ const numberSchema = { type: "number" } as const;
 const booleanSchema = { type: "boolean" } as const;
 const stringArraySchema = { type: "array", items: stringSchema } as const;
 
+export const roleRankContextJsonSchema = {
+  $id: "https://schemas.lolcoach.local/role-rank-context.schema.json",
+  title: "RoleRankContext",
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "role",
+    "rank_band",
+    "rank_context_source",
+    "rank_tier",
+    "coaching_depth",
+    "visible_limits"
+  ],
+  properties: {
+    role: { type: "string", enum: roleKeys },
+    rank_band: { type: "string", enum: rankBandKeys },
+    rank_context_source: { type: "string", enum: rankContextSources },
+    rank_tier: nullableStringSchema,
+    coaching_depth: {
+      type: "object",
+      required: [
+        "profile_key",
+        "rank_band",
+        "candidate_selection",
+        "model_context",
+        "validation",
+        "final_prose",
+        "habit_generation",
+        "memory_matching"
+      ],
+      properties: {
+        profile_key: { type: "string", enum: coachingDepthProfileKeys },
+        rank_band: { type: "string", enum: rankBandKeys },
+        candidate_selection: stringSchema,
+        model_context: stringSchema,
+        validation: stringSchema,
+        final_prose: stringSchema,
+        habit_generation: stringSchema,
+        memory_matching: stringSchema
+      }
+    },
+    visible_limits: stringArraySchema
+  }
+} as const;
+
 export const evidenceItemJsonSchema = {
   $id: "https://schemas.lolcoach.local/evidence-item.schema.json",
   title: "EvidenceItem",
@@ -2192,7 +2797,8 @@ export const claimEvidenceRefJsonSchema = {
     "compatibility",
     "retrieval_allowed",
     "model_context_allowed",
-    "source_deleted_at"
+    "source_deleted_at",
+    "role_rank_context"
   ],
   properties: {
     id: stringSchema,
@@ -2209,7 +2815,8 @@ export const claimEvidenceRefJsonSchema = {
     compatibility: { type: "object" },
     retrieval_allowed: booleanSchema,
     model_context_allowed: booleanSchema,
-    source_deleted_at: nullableStringSchema
+    source_deleted_at: nullableStringSchema,
+    role_rank_context: roleRankContextJsonSchema
   }
 } as const;
 
@@ -2233,6 +2840,10 @@ export const coachingClaimJsonSchema = {
     "confidence_reason",
     "limits",
     "evidence_refs",
+    "role_rank_context",
+    "role_taxonomy_key",
+    "habit_pattern_key",
+    "evidence_requirement",
     "requires_vod",
     "requires_local_log",
     "hidden_information_risk",
@@ -2255,6 +2866,10 @@ export const coachingClaimJsonSchema = {
     confidence_reason: nullableStringSchema,
     limits: { type: "object" },
     evidence_refs: { type: "array", items: claimEvidenceRefJsonSchema },
+    role_rank_context: roleRankContextJsonSchema,
+    role_taxonomy_key: stringSchema,
+    habit_pattern_key: nullableStringSchema,
+    evidence_requirement: { type: "string", enum: evidenceRequirements },
     requires_vod: booleanSchema,
     requires_local_log: booleanSchema,
     hidden_information_risk: booleanSchema,
@@ -2286,6 +2901,8 @@ export const coachingFindingJsonSchema = {
     "data_limitations",
     "claims",
     "primary_claim_id",
+    "role_rank_context",
+    "role_taxonomy_key",
     "overall_support_label",
     "confidence",
     "quality_status",
@@ -2308,6 +2925,8 @@ export const coachingFindingJsonSchema = {
     data_limitations: stringArraySchema,
     claims: { type: "array", items: coachingClaimJsonSchema },
     primary_claim_id: nullableStringSchema,
+    role_rank_context: roleRankContextJsonSchema,
+    role_taxonomy_key: stringSchema,
     overall_support_label: { type: "string", enum: supportLabels },
     confidence: numberSchema,
     quality_status: { type: "string", enum: qualityStatuses },
@@ -2337,6 +2956,7 @@ export const reportEnvelopeJsonSchema = {
     "reviewed_moment",
     "findings",
     "primary_finding_id",
+    "role_rank_context",
     "data_receipt",
     "primary_next_game_habit",
     "positive_behavior_status",
@@ -2362,6 +2982,7 @@ export const reportEnvelopeJsonSchema = {
     reviewed_moment: { type: "object" },
     findings: { type: "array", items: coachingFindingJsonSchema },
     primary_finding_id: stringSchema,
+    role_rank_context: roleRankContextJsonSchema,
     data_receipt: { type: "object" },
     primary_next_game_habit: { type: "object" },
     positive_behavior_status: { type: "string", enum: positiveBehaviorStatuses },
@@ -2528,6 +3149,7 @@ export const futureLayerSchemaStubJsonSchema = {
 
 export const coachingSchemaJsonSchemas = {
   supportLabel: supportLabelJsonSchema,
+  roleRankContext: roleRankContextJsonSchema,
   rawSourceSnapshot: rawSourceSnapshotJsonSchema,
   evidenceItem: evidenceItemJsonSchema,
   claimEvidenceRef: claimEvidenceRefJsonSchema,

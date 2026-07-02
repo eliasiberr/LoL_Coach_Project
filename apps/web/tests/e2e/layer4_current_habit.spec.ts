@@ -49,7 +49,17 @@ test("T-L4-E2E-001 T-L4-UX-015 Current Habit dominates the Layer 4 beta page", a
   await expect(habit).toHaveAttribute("data-habit-source", "persistent_practice_habit");
   await expect(habit).toHaveAttribute("data-habit-continuity", "layer_4_next_three_ranked_games");
   await expect(habit).toHaveAttribute("data-persistent-attempts", "active_next_three_ranked_games");
-  await expect(habit).toHaveAttribute("data-habit-pattern-key", "adc_bad_reset_before_fight");
+  await expect(habit).toHaveAttribute("data-habit-pattern-key", "support_setup_vision_before_objective");
+  await expect(habit).toHaveAttribute("data-role", "support");
+  await expect(habit).toHaveAttribute("data-rank-band", "gold_platinum_emerald");
+  await expect(habit).toHaveAttribute(
+    "data-rank-context-source",
+    "verified_riot_ranked_tier"
+  );
+  await expect(habit).toHaveAttribute(
+    "data-coaching-depth",
+    "moderate_role_pattern_specificity"
+  );
   await expect(attempts).toHaveAttribute("data-attempt-statuses", "succeeded,repeated,needs_vod");
   await expect(pageShell).toHaveAttribute("data-state-source", "persistent_beta_fixture");
   await expect(pageShell).toHaveAttribute("data-state-schema-version", "current_habit_state.v1");
@@ -63,6 +73,28 @@ test("T-L4-E2E-001 T-L4-UX-015 Current Habit dominates the Layer 4 beta page", a
     canonicalAttemptStatuses.join(",")
   );
   await expect(memory).toHaveAttribute("data-broader-dashboard", "absent");
+  await expect(page.locator('[data-ui="current-habit-role-rank-depth"]')).toHaveAttribute(
+    "data-placement-state",
+    "below_primary_current_habit"
+  );
+  await expect(page.locator('[data-ui="current-habit-role-coverage-example"]')).toHaveCount(5);
+  await expect(page.locator('[data-ui="current-habit-rank-calibration-state"]')).toHaveCount(6);
+  for (const role of ["top", "jungle", "mid", "adc", "support"]) {
+    await expect(
+      page.locator(`[data-ui="current-habit-role-coverage-example"][data-role="${role}"]`)
+    ).toHaveCount(1);
+  }
+  for (const rankContextSource of [
+    "verified_riot_ranked_tier",
+    "unknown",
+    "user_declared_unverified"
+  ]) {
+    await expect(
+      page.locator(
+        `[data-ui="current-habit-rank-calibration-state"][data-rank-context-source="${rankContextSource}"]`
+      )
+    ).not.toHaveCount(0);
+  }
 
   const answerBox = await answer.boundingBox();
   const habitBox = await habit.boundingBox();

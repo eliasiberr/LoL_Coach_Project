@@ -2,15 +2,19 @@
 feature: lol-coach-product
 display_name: AI League of Legends Coach
 created: "2026-05-03"
-status: active_inventory_regenerated
+status: active_role_rank_featuremaxxer_complete
 
 sources_of_truth: { spec: /Users/elias/Desktop/LoL_Coach_Project/PLAN.md, tdd: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-tdd.md, strategy: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-strategy.md, bootstrap: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-bootstrap.md, architecture: /Users/elias/Desktop/LoL_Coach_Project/docs/specs/lol-coach-product-architecture.md, agents_md: /Users/elias/Desktop/LoL_Coach_Project/AGENTS.md, manifest: /Users/elias/Desktop/LoL_Coach_Project/lol-coach-product-pipeline/manifest.yaml }
 prompts: { kickoff: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-kickoff.md, push: /Users/elias/Desktop/LoL_Coach_Project/docs/plan-hub/prompts/lol-coach-product-push.md }
-beads: { prefix: lolc, cli: br, inventory_command: "br list -a --limit 0 --json", ready_command: "br ready --limit 0 --json", expected_total: "120-180", current_total_open: 11, current_epics: 0, current_features: 1, current_tasks: 9, current_docs: 0, current_ready_total: 3, current_phase_ready_command: "br ready --label phase-3b0 --json", current_phase_ready: 1, current_phase_first_bead: lolc-ravn }
+beads: { prefix: lolc, cli: br, inventory_command: "br list -a --limit 0 --json", ready_command: "br ready --limit 0 --json", expected_total: "120-180", current_total_open: 5, current_in_progress: 0, current_epics: 0, current_features: 1, current_tasks: 4, current_docs: 0, current_ready_total: 2, current_phase_ready_command: "br ready --label phase-5 --json", current_phase_ready: 2, current_phase_first_bead: lolc-zlxr.2, next_ready_after_role_rank_vod_depth: "Layer 5 monetized beta hardening lane" }
 provider_env: { root_env_file: /Users/elias/Desktop/LoL_Coach_Project/.env, gitignored: true, available: [SUPABASE_URL, NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, SUPABASE_SERVICE_ROLE_KEY, RIOT_API_KEY, OPENAI_API_KEY], pending_non_key_config: [DATABASE_URL, SUPABASE_DB_DIRECT_URL, SUPABASE_JWKS_URL], policy: "Use real provider envs for Supabase/Riot/OpenAI integrations; deterministic fixtures, OpenAI cassette replay, and L3B mock render worker are allowed only where bootstrap requires them." }
 
-current_phase: phase-3b0
+current_phase: phase-5
 coordination_notes:
+  - "2026-06-22T00:30Z: Role/rank selected-window VOD-depth featuremaxxer lane is complete. lolc-ofbg.1 through lolc-ofbg.9 and parent lolc-ofbg are closed; final audit lolc-ofbg.9 records passing pnpm lint/typecheck/test/build, focused API and worker checks, web E2E, and ubs. The implementation remains uncommitted in the worktree, so final repo hygiene should review diffs before staging. br ready now exposes Layer 5 beads lolc-zlxr.2 and lolc-zlxr.4; normal continuation should use phase-5, not role-rank-vod-depth."
+  - "Historical 2026-06-21T20:35Z, superseded by the 2026-06-22 role/rank completion note: lolc-lzuq closed the P3B0 readiness checkpoint and the role-rank-vod-depth queue exposed lolc-ofbg.3, lolc-ofbg.5, and lolc-ofbg.6 before that lane later completed."
+  - "Historical 2026-06-21T20:32Z, superseded by the 2026-06-22 completion note: P3B0 gate checkpoint had only lolc-lzuq remaining, and the intended next lane was role/rank VOD-depth before that lane later completed."
+  - "2026-06-22T00:00Z: Maintainer decision: MVP direction is in-depth selected-window VOD-review-style coaching for top, jungle, mid, ADC, and support across all rank bands. Higher ranks require sharper evidence-backed depth; lower ranks require clearer prioritization without flattening game understanding. See docs/specs/lol-coach-role-rank-vod-mvp.md. Use featuremaxxer to generate the role/rank VOD-depth implementation pipeline before execution."
   - "2026-05-08T11:01Z: Live queue has 11 open items, 0 in-progress items, 3 ready items, and phase-3b0 remains the earliest actionable lane with lolc-ravn ready. L5 hardening inventory exists but should wait behind phase-3b0 ordering."
   - "2026-05-08T10:58Z: Live Beads inventory after lolc-myx0 close has 10 open items, 3 entries from br ready, and 4 open phase-3b0 beads; next phase-3b0 ready bead remains lolc-ravn."
   - "2026-05-08T10:48Z: Earliest actionable normal-phase lane is phase-3b0; use br ready --label phase-3b0 --json before later L5/post-P6 work."
@@ -18,7 +22,7 @@ coordination_notes:
   - "2026-05-08T10:48Z: lolc-6gj6 completed the initial inventory recheck when the queue was still empty; a later Beads refresh in this same session surfaced new P3B0 and L5 hardening beads."
   - "2026-05-08T10:43Z: Live Beads inventory has 196 total issues, 196 closed issues, 0 open issues, and 0 ready issues. Implementation cannot continue until the next work inventory is generated or a maintainer creates the next lolc bead."
   - "2026-05-08T10:39Z: Follow-up Batch 12 completion re-audit recorded at lol-coach-product-pipeline/audit-report-batch-12-followup.md with VERDICT: COMPLETE; normal phase work may resume."
-  - "2026-05-08T10:24Z: Follow-up Batch 12 completion audit returned COMPLETE. Open audit-fix beads remain 0; normal phase work may resume from the earliest unclosed strategy phase."
+  - "Historical 2026-05-08T10:24Z: Batch 12 follow-up audit was COMPLETE at that time; this note is archival and no longer defines the current lane."
   - "2026-05-08T10:13Z: All Batch 12 audit-fix beads are closed. Normal phase work remains paused until the follow-up completion audit returns COMPLETE."
   - "2026-05-08T10:10Z: Batch 12 completion audit is still the active lane. Remaining audit-fix work is in-progress for lolc-5p4z; normal phase work stays paused until fixes close and re-audit returns COMPLETE."
   - "2026-05-08T08:50Z: Batch 12 completion audit became the active lane with 14 audit-fix beads; normal phase work paused until fixes close and re-audit returns COMPLETE."
@@ -36,13 +40,14 @@ phases:
   - { id: phase-2-5a, name: Internal entitlement scaffolding, layer: L2.5, status: closed, expected_beads: "6" }
   - { id: phase-3a0, name: VOD/replay shared contract slice, layer: L3A, status: closed, expected_beads: "5" }
   - { id: phase-3a, name: VOD/replay fallback pipeline, layer: L3A, status: closed, expected_beads: "15" }
-  - { id: phase-3b0, name: Render-host readiness pre-phase, layer: L3B, status: in-progress, expected_beads: "4" }
-  - { id: phase-3b, name: Replay render canary, layer: L3B, status: "blocked-by:phase-3b0", expected_beads: "14" }
+  - { id: phase-3b0, name: Render-host readiness pre-phase, layer: L3B, status: closed, expected_beads: "4" }
+  - { id: phase-3b, name: Replay render canary, layer: L3B, status: "deferred-behind-role-rank-vod-depth", expected_beads: "14" }
   - { id: phase-3-5, name: Evidence-gap packaging states, layer: L3.5, status: "blocked-by:phase-3a+phase-3b", expected_beads: "5" }
   - { id: phase-4, name: Thin habit attempts and beta memory, layer: L4, status: "blocked-by:phase-2c", expected_beads: "12" }
-  - { id: phase-5, name: Monetization and credits, layer: L5, status: "blocked-by:phase-3-5+phase-4", expected_beads: "8" }
+  - { id: phase-5, name: Monetization and credits, layer: L5, status: ready, expected_beads: "8" }
   - { id: phase-6, name: Controlled reviewed-moment follow-up, layer: L6, status: "blocked-by:phase-4", expected_beads: "8" }
-  - { id: phase-7, name: Future role expansion, layer: L7, status: deferred, expected_beads: defer }
+  - { id: phase-4-5, name: Role/rank selected-window VOD-depth track, layer: L7, status: closed, expected_beads: featuremaxxer }
+  - { id: phase-7, name: Legacy future role expansion lane, layer: L7, status: "superseded-by:phase-4-5", expected_beads: superseded }
   - { id: phase-8-entry, name: Future L8 entry-gate meta-phase, layer: L8.0, status: deferred, expected_beads: defer }
   - { id: phase-8, name: Future optional native capture, layer: L8, status: deferred, expected_beads: defer }
   - { id: phase-9, name: Future full VOD upload review, layer: L9, status: deferred, expected_beads: defer }
