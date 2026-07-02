@@ -25,5 +25,8 @@ __pycache__/
 infra/docker/data/
 *.log
 
+# Role-test generated artifacts (commit curated samples deliberately, not runs)
+docs/role-tests/results/
+
 # macOS
 .DS_Store

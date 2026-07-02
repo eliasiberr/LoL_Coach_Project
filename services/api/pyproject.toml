@@ -6,10 +6,11 @@ requires-python = ">=3.12"
 dependencies = [
   "alembic>=1.15.0",
   "fastapi>=0.115.0",
+  "lol-coach-workers",
   "pydantic>=2.11.0",
   "pydantic-settings>=2.8.0",
   "sqlalchemy>=2.0.0",
-  "uvicorn[standard]>=0.34.0"
+  "uvicorn[standard]>=0.34.0",
 ]
 
 [dependency-groups]
@@ -36,7 +37,7 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "../workers/src"]
 markers = [
   "cc: cross-cutting compliance and coverage gates",
   "layer_1: Layer 1 Riot import, manual preview, and migration boundary gates",
@@ -58,3 +59,6 @@ markers = [
   "real_render: tests requiring a real replay render host",
   "source_deletion: source lifecycle deletion and retrieval-disablement gates"
 ]
+
+[tool.uv.sources]
+lol-coach-workers = { path = "../workers", editable = true }

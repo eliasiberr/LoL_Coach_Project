@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
@@ -8,6 +8,10 @@ from app.active_match_lockout import (
     ActiveMatchLockoutError,
     assert_post_game_source_session,
     post_game_http_exception,
+)
+from app.model_synthesis import (
+    build_model_synthesis_report_section,
+    generate_model_coach_card_payload,
 )
 from app.render_status import (
     RenderFailureCode,
@@ -46,6 +50,7 @@ from app.riot import (
     analyze_l2_basic_stat_timeline,
     build_manual_lookup_preview,
     derive_l1_metrics_and_review_windows,
+    fetch_verified_rank_context,
     generate_l2_adc_win_condition_note,
     generate_l2_reviewed_moment_context_notes,
     generate_timeline_candidate_claims,
@@ -112,6 +117,11 @@ class PuuidResolutionRequest(BaseModel):
     platform_route: RiotPlatformRoute
 
 
+class VerifiedRankContextRequest(BaseModel):
+    puuid: str = Field(min_length=1, max_length=128)
+    platform_route: RiotPlatformRoute
+
+
 class MatchListImportRequest(BaseModel):
     puuid: str = Field(min_length=1, max_length=128)
     platform_route: RiotPlatformRoute
@@ -150,6 +160,7 @@ class DerivedReviewWindowsRequest(BaseModel):
     rank_tier: str | None = Field(default=None, max_length=32)
     rank_context_source: str | None = Field(default=None, max_length=48)
     source_object_id: str | None = Field(default=None, max_length=128)
+    synthesis_mode: Literal["deterministic", "model_with_fallback"] = "deterministic"
 
 
 class CompactEligibleMatchPickerRequest(BaseModel):
@@ -535,6 +546,41 @@ def resolve_puuid(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **resolution.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/verified-rank-contexts",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def create_verified_rank_context(
+    request: VerifiedRankContextRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        rank_context = fetch_verified_rank_context(
+            puuid=request.puuid,
+            platform_route=request.platform_route,
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "error_code": "riot_verified_rank_context_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "status": "rank_context_resolved",
+        "layer": "L1",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **rank_context.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }
@@ -1058,16 +1104,90 @@ def create_timeline_coach_card_report(
             timeline_payload=request.timeline_payload,
             source_object_id=request.source_object_id,
         )
-        synthesis_result = synthesize_timeline_coach_card_report(
-            tenant_id=scope.tenant_id,
-            user_id=scope.user_id,
-            candidate=DerivedMatchCandidate(
-                match=normalized_rows.match,
-                participants=normalized_rows.participants,
-                user_match_subject=normalized_rows.user_match_subject,
-                derived_result=derived_result,
-            ),
+        candidate = DerivedMatchCandidate(
+            match=normalized_rows.match,
+            participants=normalized_rows.participants,
+            user_match_subject=normalized_rows.user_match_subject,
+            derived_result=derived_result,
         )
+        model_synthesis_status = "deterministic_only"
+        model_synthesis_fallback_reason: str | None = None
+        if request.synthesis_mode == "model_with_fallback":
+            claims_result = generate_timeline_candidate_claims(
+                tenant_id=scope.tenant_id,
+                user_id=scope.user_id,
+                candidate=candidate,
+            )
+            if claims_result.status != "candidate_claims_validated":
+                synthesis_result = synthesize_timeline_coach_card_report(
+                    tenant_id=scope.tenant_id,
+                    user_id=scope.user_id,
+                    candidate=candidate,
+                )
+                model_synthesis_status = "model_skipped_claims_blocked"
+            else:
+                context_result = generate_l2_reviewed_moment_context_notes(
+                    tenant_id=scope.tenant_id,
+                    user_id=scope.user_id,
+                    candidate=candidate,
+                    match_detail_payload=request.match_detail_payload,
+                )
+                outcome = generate_model_coach_card_payload(
+                    candidate=candidate,
+                    claims=claims_result.candidate_claims,
+                    context_notes=context_result.notes,
+                )
+                if outcome.model_report_payload is None:
+                    synthesis_result = synthesize_timeline_coach_card_report(
+                        tenant_id=scope.tenant_id,
+                        user_id=scope.user_id,
+                        candidate=candidate,
+                        candidate_claims=claims_result.candidate_claims,
+                        context_notes=context_result.notes,
+                    )
+                    model_synthesis_status = outcome.status
+                    model_synthesis_fallback_reason = outcome.fallback_reason
+                else:
+                    model_section = build_model_synthesis_report_section(
+                        outcome=outcome,
+                        primary_support_label=(claims_result.candidate_claims[0].support_label),
+                        visible_limits=claims_result.candidate_claims[0].visible_limits,
+                    )
+                    synthesis_result = synthesize_timeline_coach_card_report(
+                        tenant_id=scope.tenant_id,
+                        user_id=scope.user_id,
+                        candidate=candidate,
+                        candidate_claims=claims_result.candidate_claims,
+                        model_report_payload=outcome.model_report_payload,
+                        context_notes=context_result.notes,
+                        model_output_exempt_sections=outcome.exempt_section_keys,
+                        model_synthesis_section=model_section,
+                    )
+                    if synthesis_result.coach_card_published:
+                        model_synthesis_status = "model_synthesized"
+                    else:
+                        model_gate_blocked = any(
+                            (check.error_code or "").startswith("model_output")
+                            for check in synthesis_result.quality_checks
+                        )
+                        if model_gate_blocked:
+                            synthesis_result = synthesize_timeline_coach_card_report(
+                                tenant_id=scope.tenant_id,
+                                user_id=scope.user_id,
+                                candidate=candidate,
+                                candidate_claims=claims_result.candidate_claims,
+                                context_notes=context_result.notes,
+                            )
+                            model_synthesis_status = "model_blocked_fell_back"
+                            model_synthesis_fallback_reason = "model_output_quality_gate_blocked"
+                        else:
+                            model_synthesis_status = "blocked"
+        else:
+            synthesis_result = synthesize_timeline_coach_card_report(
+                tenant_id=scope.tenant_id,
+                user_id=scope.user_id,
+                candidate=candidate,
+            )
     except RiotApiError as exc:
         raise HTTPException(
             status_code=exc.status_code or 422,
@@ -1085,6 +1205,8 @@ def create_timeline_coach_card_report(
         "normalized_rows": normalized_rows.as_dict(),
         "derived_result": derived_result.as_dict(),
         **synthesis_result.as_dict(),
+        "model_synthesis_status": model_synthesis_status,
+        "model_synthesis_fallback_reason": model_synthesis_fallback_reason,
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }

@@ -673,3 +673,60 @@ class TestL1DerivedMetricsWindows(unittest.TestCase):
         self.assertEqual("candidate", reset_windows[0].status)
         self.assertIsNotNone(reset_windows[0].primary_evidence_item_id)
         self.assertGreater(reset_windows[0].end_ms, reset_windows[0].start_ms)
+
+    def test_role_taxonomy_adjusts_candidate_window_ranking__T_L1_UX_019(self) -> None:
+        normalized = normalize_match_detail_subject_rows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_detail_payload=match_detail_payload(),
+            platform_route=RiotPlatformRoute.NA1,
+            subject_puuid="subject-puuid",
+        )
+        result = derive_l1_metrics_and_review_windows(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            match_row=normalized.match,
+            participants=normalized.participants,
+            user_match_subject=normalized.user_match_subject,
+            timeline_payload=timeline_payload(),
+            source_object_id="timeline-source-1",
+        )
+        template = result.review_windows[0]
+        reset_window = replace(
+            template,
+            id="window-reset",
+            window_type="bad_reset",
+            start_ms=600_000,
+            end_ms=645_000,
+        )
+        objective_window = replace(
+            template,
+            id="window-objective",
+            window_type="objective_setup",
+            start_ms=600_000,
+            end_ms=645_000,
+        )
+
+        adc_order = select_candidate_review_windows(
+            [
+                replace(objective_window, role="adc"),
+                replace(reset_window, role="adc"),
+            ]
+        )
+        self.assertEqual("bad_reset", adc_order[0].window_type)
+
+        jungle_order = select_candidate_review_windows(
+            [
+                replace(objective_window, role="jungle"),
+                replace(reset_window, role="jungle"),
+            ]
+        )
+        self.assertEqual("objective_setup", jungle_order[0].window_type)
+
+        support_order = select_candidate_review_windows(
+            [
+                replace(objective_window, role="support"),
+                replace(reset_window, role="support"),
+            ]
+        )
+        self.assertEqual("objective_setup", support_order[0].window_type)

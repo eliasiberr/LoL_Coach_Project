@@ -424,6 +424,24 @@ export default function Home() {
             </div>
 
             <section
+              aria-labelledby="start-live-review-title"
+              className="first-run-panel"
+              data-sample-card-state="realistic_sample_card"
+              data-ui="start-live-review-cta"
+            >
+              <SectionLabel className="eyebrow">Your first review</SectionLabel>
+              <h2 id="start-live-review-title">Review one of your own ranked matches</h2>
+              <p>
+                This Coach Card is a realistic sample. Run a manual Riot ID
+                lookup preview to build a real post-game card for any of the
+                five roles.
+              </p>
+              <a className="habit-cta" data-ui="start-live-review-link" href="/review">
+                Start your first review
+              </a>
+            </section>
+
+            <section
               aria-labelledby="role-rank-depth-title"
               className="report-improvement"
               data-coaching-depth={roleRankDepth.coachingDepth}

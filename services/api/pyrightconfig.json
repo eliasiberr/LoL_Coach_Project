@@ -1,6 +1,6 @@
 {
   "include": ["src", "tests"],
-  "extraPaths": ["src"],
+  "extraPaths": ["src", "../workers/src"],
   "pythonVersion": "3.12",
   "typeCheckingMode": "strict"
 }

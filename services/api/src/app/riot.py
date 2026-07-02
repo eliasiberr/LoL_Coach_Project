@@ -2019,6 +2019,21 @@ def account_lookup_idempotency_key(
     return sha256(raw_key.encode("utf-8")).hexdigest()
 
 
+def league_entries_idempotency_key(
+    *,
+    puuid: str,
+    platform_route: RiotPlatformRoute,
+) -> str:
+    raw_key = "|".join(
+        (
+            "league-v4-entries-by-puuid",
+            puuid.strip(),
+            platform_route.value,
+        )
+    )
+    return sha256(raw_key.encode("utf-8")).hexdigest()
+
+
 def build_riot_raw_snapshot(
     *,
     tenant_id: str,
@@ -3194,6 +3209,25 @@ REVIEW_WINDOW_SELECTION_WEIGHTS: dict[str, int] = {
     "farm_drop": 55,
 }
 
+# Role-taxonomy-weighted adjustments applied on top of the base weights so each
+# role surfaces the moments its coaching domains care about most (jungle:
+# objective-vs-farm tempo; support: vision/objective prep over CS; ADC: farm
+# retention and resets; top: wave/reset tempo; mid: skirmish swings). Ordering
+# stays deterministic and exactly one primary window is still selected first.
+ROLE_REVIEW_WINDOW_WEIGHT_ADJUSTMENTS: dict[str, dict[str, int]] = {
+    "top": {"bad_reset": 25, "farm_drop": 5},
+    "jungle": {"objective_setup": 15, "death_before_objective": 5, "farm_drop": -10},
+    "mid": {"major_swing": 10, "objective_setup": 5},
+    "adc": {"bad_reset": 25, "farm_drop": 15, "death_before_objective": 5},
+    "support": {"objective_setup": 15, "death_before_objective": 5, "farm_drop": -25},
+}
+
+
+def role_adjusted_review_window_weight(window: ReviewWindowRow) -> int:
+    base_weight = REVIEW_WINDOW_SELECTION_WEIGHTS.get(window.window_type, 10)
+    role_adjustments = ROLE_REVIEW_WINDOW_WEIGHT_ADJUSTMENTS.get(window.role, {})
+    return base_weight + role_adjustments.get(window.window_type, 0)
+
 
 def select_candidate_review_windows(
     review_windows: list[ReviewWindowRow] | tuple[ReviewWindowRow, ...],
@@ -3207,7 +3241,7 @@ def select_candidate_review_windows(
         sorted(
             candidate_windows,
             key=lambda window: (
-                -REVIEW_WINDOW_SELECTION_WEIGHTS.get(window.window_type, 10),
+                -role_adjusted_review_window_weight(window),
                 window.start_ms,
                 window.id,
             ),
@@ -4348,6 +4382,9 @@ def synthesize_timeline_coach_card_report(
     candidate: DerivedMatchCandidate,
     candidate_claims: tuple[TimelineCandidateClaim, ...] | None = None,
     model_report_payload: Mapping[str, object] | None = None,
+    context_notes: tuple[ReviewedMomentContextNote, ...] = (),
+    model_output_exempt_sections: tuple[str, ...] = (),
+    model_synthesis_section: Mapping[str, object] | None = None,
 ) -> TimelineCoachCardSynthesisResult:
     started_at = perf_counter()
     _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
@@ -4467,6 +4504,8 @@ def synthesize_timeline_coach_card_report(
             candidate=candidate,
             claims=claims,
             model_output=model_report_payload,
+            exempt_section_keys=model_output_exempt_sections,
+            additional_authorized_text=_context_notes_authorized_text(context_notes),
         )
         if not model_fact_validation.ok:
             retry_actions.append(_quality_retry_action(model_fact_validation.quality_checks))
@@ -4575,6 +4614,8 @@ def synthesize_timeline_coach_card_report(
         positive_claim=positive_claim_row,
         claim_evidence_refs=tuple(claim_evidence_refs),
         review_window=review_window,
+        context_notes=context_notes,
+        model_synthesis_section=model_synthesis_section,
     )
     return TimelineCoachCardSynthesisResult(
         status="coach_card_published",
@@ -5158,28 +5199,72 @@ def validate_timeline_model_output_facts(
     candidate: DerivedMatchCandidate,
     claims: tuple[TimelineCandidateClaim, ...],
     model_output: Mapping[str, object],
+    exempt_section_keys: tuple[str, ...] = (),
+    additional_authorized_text: str = "",
 ) -> TimelineCandidateClaimValidationResult:
     _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
     authorized_text = _timeline_authorized_fact_text(candidate=candidate, claims=claims)
+    if additional_authorized_text:
+        authorized_text = f"{authorized_text} {additional_authorized_text}"
     authorized_terms = _timeline_fact_terms(authorized_text)
-    output_terms = _timeline_fact_terms(_flatten_model_output_text(model_output))
+    gated_output = {
+        section_key: section_value
+        for section_key, section_value in model_output.items()
+        if section_key not in exempt_section_keys
+    }
+    output_terms = _timeline_fact_terms(_flatten_model_output_text(gated_output))
     uncited_terms = tuple(sorted(term for term in output_terms if term not in authorized_terms))
-    if not uncited_terms:
+    checks: list[TimelineCandidateClaimQualityCheck] = []
+    if uncited_terms:
+        checks.append(
+            _timeline_claim_quality_check(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                check_id="T-L2-UT-350",
+                gate_class="model_structured_output",
+                error_code="model_output_uncited_fact",
+                reason=(
+                    "Model output introduced uncited facts not present in candidate claims "
+                    f"or evidence items: {', '.join(uncited_terms)}."
+                ),
+            )
+        )
+    live_fragments = _model_output_live_coaching_fragments(_flatten_model_output_text(model_output))
+    if live_fragments:
+        checks.append(
+            _timeline_claim_quality_check(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                check_id="T-L2-UT-350",
+                gate_class="model_structured_output",
+                error_code="model_output_live_coaching_language",
+                reason=(
+                    "Model output used live tactical call language forbidden for post-game "
+                    f"coaching: {', '.join(live_fragments)}."
+                ),
+            )
+        )
+    if not checks:
         return TimelineCandidateClaimValidationResult(ok=True, quality_checks=())
+    return TimelineCandidateClaimValidationResult(ok=False, quality_checks=tuple(checks))
 
-    reason = (
-        "Model output introduced uncited facts not present in candidate claims or evidence items: "
-        f"{', '.join(uncited_terms)}."
-    )
-    check = _timeline_claim_quality_check(
-        tenant_id=tenant_id,
-        user_id=user_id,
-        check_id="T-L2-UT-350",
-        gate_class="model_structured_output",
-        error_code="model_output_uncited_fact",
-        reason=reason,
-    )
-    return TimelineCandidateClaimValidationResult(ok=False, quality_checks=(check,))
+
+LIVE_COACHING_CALL_FRAGMENTS: Final[tuple[str, ...]] = (
+    "go dragon now",
+    "go baron now",
+    "fight now",
+    "ward here now",
+    "enemy jungler is here",
+    "enemy is coming",
+    "back off now",
+    "engage now",
+    "recall now",
+)
+
+
+def _model_output_live_coaching_fragments(text: str) -> tuple[str, ...]:
+    lowered = text.lower()
+    return tuple(fragment for fragment in LIVE_COACHING_CALL_FRAGMENTS if fragment in lowered)
 
 
 def _timeline_authorized_fact_text(
@@ -5204,6 +5289,15 @@ def _timeline_authorized_fact_text(
         text_parts.append(_flatten_model_output_text(evidence_item.payload))
     for participant in candidate.participants:
         text_parts.extend((participant.champion_name, participant.team_position))
+    return " ".join(text_parts)
+
+
+def _context_notes_authorized_text(
+    context_notes: tuple[ReviewedMomentContextNote, ...],
+) -> str:
+    text_parts: list[str] = []
+    for note in context_notes:
+        text_parts.extend((note.title, note.summary, *note.known, *note.inferred, *note.unknown))
     return " ".join(text_parts)
 
 
@@ -5382,6 +5476,8 @@ def _quality_retry_action(checks: tuple[TimelineCandidateClaimQualityCheck, ...]
         return "regenerate_affected_module_with_role_rank_context"
     if any(check.error_code == "model_output_uncited_fact" for check in checks):
         return "revise_uncited_model_facts"
+    if any(check.error_code == "model_output_live_coaching_language" for check in checks):
+        return "prompt_schema_correction_required"
     return "none"
 
 
@@ -5549,6 +5645,8 @@ def _timeline_player_match_report(
     positive_claim: CoachingClaimRow,
     claim_evidence_refs: tuple[ClaimEvidenceRefRow, ...],
     review_window: ReviewWindowRow,
+    context_notes: tuple[ReviewedMomentContextNote, ...] = (),
+    model_synthesis_section: Mapping[str, object] | None = None,
 ) -> PlayerMatchReportRow:
     input_digest = (
         candidate.derived_result.derived_metrics[0].input_digest
@@ -5651,6 +5749,10 @@ def _timeline_player_match_report(
         "publication_status": "published",
         "future_surfaces_enabled": [],
     }
+    if context_notes:
+        payload["reviewed_moment_context_notes"] = [note.as_dict() for note in context_notes]
+    if model_synthesis_section is not None:
+        payload["model_synthesis"] = dict(model_synthesis_section)
     return PlayerMatchReportRow(
         id=normalized_row_id("player-match-report", candidate.user_match_subject.id, finding.id),
         tenant_id=finding.tenant_id,
@@ -7051,6 +7153,179 @@ def resolve_riot_id_to_puuid(
         paid_history_allowed=policy.paid_history_allowed,
         shareable_profile_allowed=policy.shareable_profile_allowed,
         vod_account_link_allowed=policy.vod_account_link_allowed,
+    )
+
+
+RANKED_SOLO_QUEUE_TYPE: Final[str] = "RANKED_SOLO_5x5"
+RANKED_FLEX_QUEUE_TYPE: Final[str] = "RANKED_FLEX_SR"
+UNRANKED_RANK_VISIBLE_LIMIT: Final[str] = (
+    "No current ranked solo/duo or flex entry was found for this account; coaching uses "
+    "conservative Gold-Platinum-Emerald depth and must not infer exact rank."
+)
+FLEX_ONLY_RANK_VISIBLE_LIMIT: Final[str] = (
+    "Rank tier comes from the ranked flex queue because no solo/duo entry was found; "
+    "solo-queue depth may differ."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedRankContext:
+    puuid: str
+    platform_route: str
+    league_v4_url_family: str
+    queue_type: str | None
+    rank_tier: str | None
+    rank_division: str | None
+    league_points: int | None
+    wins: int | None
+    losses: int | None
+    rank_band: str
+    rank_context_source: str
+    coaching_depth: str
+    visible_limits: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+def build_league_v4_entries_by_puuid_url(
+    *,
+    platform_route: RiotPlatformRoute,
+    puuid: str,
+) -> str:
+    encoded_puuid = quote(puuid.strip(), safe="")
+    return (
+        f"https://{platform_route.value}.api.riotgames.com"
+        f"/lol/league/v4/entries/by-puuid/{encoded_puuid}"
+    )
+
+
+def _ranked_entry_by_queue_type(
+    entries: Sequence[Mapping[str, object]],
+    queue_type: str,
+) -> Mapping[str, object] | None:
+    for entry in entries:
+        if entry.get("queueType") == queue_type:
+            return entry
+    return None
+
+
+def _unknown_verified_rank_context(
+    *,
+    puuid: str,
+    platform_route: RiotPlatformRoute,
+    extra_limits: tuple[str, ...] = (),
+) -> VerifiedRankContext:
+    return VerifiedRankContext(
+        puuid=puuid,
+        platform_route=platform_route.value,
+        league_v4_url_family="league-v4:entries-by-puuid",
+        queue_type=None,
+        rank_tier=None,
+        rank_division=None,
+        league_points=None,
+        wins=None,
+        losses=None,
+        rank_band=DEFAULT_RANK_BAND,
+        rank_context_source="unknown",
+        coaching_depth=DEFAULT_COACHING_DEPTH,
+        visible_limits=tuple(
+            dict.fromkeys((UNRANKED_RANK_VISIBLE_LIMIT, UNKNOWN_RANK_VISIBLE_LIMIT, *extra_limits))
+        ),
+    )
+
+
+def fetch_verified_rank_context(
+    *,
+    puuid: str,
+    platform_route: RiotPlatformRoute,
+    settings: ApiSettings | None = None,
+    transport: RiotAccountTransport | None = None,
+    timeout_seconds: float = 5.0,
+) -> VerifiedRankContext:
+    if not puuid.strip():
+        raise RiotApiError("verified rank context requires a puuid", status_code=422)
+    resolved_settings = settings if settings is not None else ApiSettings()
+    riot_api_key = resolved_settings.riot_api_key
+    if riot_api_key is None or not riot_api_key.strip():
+        raise RiotApiError("Riot API key is not configured", status_code=503)
+
+    regional_route = REGIONAL_ROUTE_BY_PLATFORM[platform_route]
+    url = build_league_v4_entries_by_puuid_url(platform_route=platform_route, puuid=puuid)
+    resolved_transport = transport if transport is not None else UrllibRiotAccountTransport()
+    response = resolved_transport.get_json_response(
+        url=url,
+        headers={"X-Riot-Token": riot_api_key.strip()},
+        timeout_seconds=timeout_seconds,
+    )
+    if response.status_code == 429:
+        raise RiotRateLimitedError(
+            _riot_rate_limit_retry_plan(
+                response=response,
+                endpoint_family="league_entries",
+                platform_route=platform_route,
+                regional_route=regional_route,
+                request_url_family="league-v4:entries-by-puuid",
+                idempotency_key=league_entries_idempotency_key(
+                    puuid=puuid,
+                    platform_route=platform_route,
+                ),
+            )
+        )
+    if response.status_code == 404:
+        return _unknown_verified_rank_context(puuid=puuid, platform_route=platform_route)
+    if response.status_code >= 400:
+        raise RiotApiError("Riot league entries lookup failed", status_code=response.status_code)
+    payload_object: object = response.payload
+    if payload_object is None:
+        return _unknown_verified_rank_context(puuid=puuid, platform_route=platform_route)
+    if not isinstance(payload_object, Sequence) or isinstance(payload_object, (str, bytes)):
+        raise RiotApiError("Riot league entries lookup returned an invalid payload")
+    entries = tuple(
+        cast(Mapping[str, object], entry)
+        for entry in cast(Sequence[object], payload_object)
+        if isinstance(entry, Mapping)
+    )
+    selected_queue_type = RANKED_SOLO_QUEUE_TYPE
+    entry = _ranked_entry_by_queue_type(entries, RANKED_SOLO_QUEUE_TYPE)
+    flex_fallback = False
+    if entry is None:
+        entry = _ranked_entry_by_queue_type(entries, RANKED_FLEX_QUEUE_TYPE)
+        selected_queue_type = RANKED_FLEX_QUEUE_TYPE
+        flex_fallback = entry is not None
+    if entry is None:
+        return _unknown_verified_rank_context(puuid=puuid, platform_route=platform_route)
+
+    tier_value = entry.get("tier")
+    if not isinstance(tier_value, str) or not tier_value.strip():
+        return _unknown_verified_rank_context(puuid=puuid, platform_route=platform_route)
+    try:
+        normalized_tier = _normalized_rank_tier(tier_value)
+    except RiotApiError:
+        normalized_tier = None
+    if normalized_tier is None:
+        return _unknown_verified_rank_context(puuid=puuid, platform_route=platform_route)
+    rank_band = _rank_band_for_rank_tier(normalized_tier)
+    depth_profile = COACHING_DEPTH_PROFILES[rank_band]
+    division_value = entry.get("rank")
+    league_points_value = entry.get("leaguePoints")
+    wins_value = entry.get("wins")
+    losses_value = entry.get("losses")
+    visible_limits: tuple[str, ...] = (FLEX_ONLY_RANK_VISIBLE_LIMIT,) if flex_fallback else ()
+    return VerifiedRankContext(
+        puuid=puuid,
+        platform_route=platform_route.value,
+        league_v4_url_family="league-v4:entries-by-puuid",
+        queue_type=selected_queue_type,
+        rank_tier=normalized_tier,
+        rank_division=division_value if isinstance(division_value, str) else None,
+        league_points=league_points_value if isinstance(league_points_value, int) else None,
+        wins=wins_value if isinstance(wins_value, int) else None,
+        losses=losses_value if isinstance(losses_value, int) else None,
+        rank_band=rank_band,
+        rank_context_source="verified_riot_ranked_tier",
+        coaching_depth=str(depth_profile["profile_key"]),
+        visible_limits=visible_limits,
     )
 
 
