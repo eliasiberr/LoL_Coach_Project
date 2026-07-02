@@ -7,7 +7,8 @@ import {
   getCoachApiMode,
   type ReviewModelSynthesisView,
   type ReviewReportView,
-  type ReviewSectionSupport
+  type ReviewSectionSupport,
+  type ReviewTimelineFinding
 } from "../coach-api";
 import { isReviewPlatformRoute } from "../review-platforms";
 
@@ -107,6 +108,11 @@ function modelSynthesisStatusLine(view: ReviewReportView): string {
   return `Model synthesis unavailable (${reason}) — showing deterministic timeline card.`;
 }
 
+function timelineFallbackLine(view: ReviewReportView): string {
+  const reason = view.modelSynthesisFallbackReason ?? view.modelSynthesisStatus;
+  return `Coaching notes unavailable (${reason}) — showing timeline evidence.`;
+}
+
 function sectionSupportFor(
   model: ReviewModelSynthesisView,
   sectionKey: string
@@ -128,7 +134,7 @@ function SupportChip({
   );
 }
 
-function DepthSection({
+function KnowledgeDepthSection({
   sectionKey,
   title,
   support,
@@ -193,6 +199,11 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
   const apiMode = view?.mode ?? getCoachApiMode();
   const report = view?.report ?? null;
   const model = report?.modelSynthesis ?? null;
+  const timelineFindingsByEntryId = new Map<string, ReviewTimelineFinding>(
+    (model?.sections.timelineFindings ?? []).map((finding) => [finding.entryId, finding])
+  );
+  const timelineFindingsSupport =
+    model !== null ? sectionSupportFor(model, "timeline_findings") : null;
 
   return (
     <div className="shell">
@@ -202,7 +213,7 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
           <span>Review report</span>
         </a>
         <div className="nav-note">
-          {LayerZeroScope.PostGameOnly} · one reviewed moment · one habit
+          {LayerZeroScope.PostGameOnly} · mistake timeline · one habit
         </div>
         <AuthPlaceholder className="auth-pill" />
       </header>
@@ -300,20 +311,17 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
 
         {view !== null && view.coachCardPublished && report !== null ? (
           <>
-            <article
-              aria-label="Coach Card"
-              className="coach-card primary-report-card"
-              data-coaching-depth={report.coachingDepth}
-              data-habit-pattern-key={report.habitPatternKey}
+            <section
+              aria-label="Report header"
+              className="coach-card"
               data-rank-band={report.rankBand}
               data-rank-context-source={report.rankContextSource}
               data-role={report.role}
-              data-role-taxonomy-key={report.roleTaxonomyKey}
-              data-ui="review-coach-card"
+              data-ui="review-report-header"
             >
               <div className="report-heading" data-ui="review-report-heading">
                 <div>
-                  <SectionLabel className="eyebrow">Post-game Coach Card</SectionLabel>
+                  <SectionLabel className="eyebrow">Post-game review</SectionLabel>
                   <h1 id="review-report-title">
                     {view.match !== null
                       ? `${view.match.champion} · ${roleLabel(report.role)}`
@@ -342,96 +350,275 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
                   </div>
                 </div>
                 <span className="timestamp">
+                  {view.match !== null ? `${view.match.win ? "Victory" : "Defeat"} · ` : ""}
                   {gameClock(report.reviewWindow.startMs)}-{gameClock(report.reviewWindow.endMs)}
                 </span>
               </div>
+            </section>
 
-              <p aria-label="Coach verdict" className="verdict" data-ui="review-coach-verdict">
-                {report.coachVerdict}
-              </p>
-
-              <div
-                aria-label="Primary next-game habit"
-                className="habit-callout"
-                data-attempt-window-count={String(report.habit.attemptWindowCount)}
-                data-habit-pattern-key={report.habitPatternKey}
-                data-ui="review-next-game-habit"
+            <section
+              aria-labelledby="mistake-timeline-title"
+              className="coach-card"
+              data-entry-count={String(report.mistakeTimeline.length)}
+              data-ui="review-mistake-timeline"
+            >
+              <SectionLabel className="eyebrow">Mistake timeline</SectionLabel>
+              <h2 id="mistake-timeline-title">
+                Detected decision windows, game start to game end
+              </h2>
+              {model === null ? (
+                <p className="citation" data-ui="review-timeline-fallback-note">
+                  {timelineFallbackLine(view)}
+                </p>
+              ) : null}
+              <ol
+                aria-label="Chronological mistake timeline"
+                className="candidate-window-list"
+                data-ui="review-timeline-list"
               >
-                <SectionLabel className="eyebrow">
-                  Next-{report.habit.attemptWindowCount}-ranked-games habit
-                </SectionLabel>
-                <ReviewAction className="habit-text">{report.habit.habitText}</ReviewAction>
-                {report.habit.cue !== null ? (
-                  <p data-ui="review-habit-cue">Cue: {report.habit.cue}</p>
-                ) : null}
-                <a className="habit-cta" data-ui="review-habit-commit-cta" href="/current-habit">
-                  Commit this habit
-                </a>
+                {report.mistakeTimeline.map((entry) => {
+                  const finding = timelineFindingsByEntryId.get(entry.entryId) ?? null;
+                  const coachingText =
+                    finding !== null ? finding.coachingNote : entry.evidenceSummary;
+                  const entrySupportLabel =
+                    finding !== null && timelineFindingsSupport !== null
+                      ? timelineFindingsSupport.supportLabel
+                      : entry.supportLabel;
+                  return (
+                    <li
+                      className="candidate-window-option"
+                      data-entry-id={entry.entryId}
+                      data-selected={String(entry.selectedReviewedMoment)}
+                      data-start-ms={String(entry.startMs)}
+                      data-support-label={entrySupportLabel}
+                      data-timeline-entry="true"
+                      data-ui="review-timeline-entry"
+                      data-window-type={entry.windowType}
+                      key={entry.entryId}
+                    >
+                      <span className="timestamp" data-ui="review-timeline-timestamp">
+                        {entry.timestamp}
+                      </span>
+                      <span>
+                        <strong>
+                          {windowTypeLabel(entry.windowType)}
+                          {finding !== null ? ` — ${finding.title}` : ""}
+                        </strong>
+                        <small data-ui="review-timeline-coaching-text">{coachingText}</small>
+                        <SupportChip
+                          dataUi="review-timeline-support-chip"
+                          supportLabel={entrySupportLabel}
+                        />
+                        {entry.selectedReviewedMoment ? (
+                          <a
+                            className="evidence-affordance"
+                            data-ui="review-game-deciding-tag"
+                            href="#review-game-deciding-moment"
+                          >
+                            Game-deciding moment — read the Coach Card below
+                          </a>
+                        ) : null}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+
+            {report.contextNotes.length > 0 ? (
+              <section
+                aria-label="Reviewed moment context notes"
+                className="habit-panel"
+                data-ui="review-context-notes"
+              >
+                <SectionLabel className="eyebrow">Context</SectionLabel>
+                <h2>Context notes for this reviewed moment</h2>
+                <ul className="privacy-list">
+                  {report.contextNotes.map((note) => (
+                    <li
+                      data-note-type={note.noteType}
+                      data-support-label={note.supportLabel}
+                      data-ui="review-context-note"
+                      key={`${note.noteType}-${note.title}`}
+                    >
+                      <strong>{note.title}</strong>
+                      <span>{note.summary}</span>
+                      <SupportChip dataUi="review-support-chip" supportLabel={note.supportLabel} />
+                      {note.unknown.map((item) => (
+                        <span className="citation" key={item}>
+                          {item}
+                        </span>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
+            {model !== null ? (
+              <details className="match-detail-drawer" data-ui="review-depth">
+                <summary>Knowledge depth: general role/rank guidance</summary>
+                <p className="citation">
+                  Each depth section carries its own support label. Knowledge
+                  sections are general role/rank guidance, not observed match
+                  facts.
+                </p>
+                <div className="habit-detail-grid" aria-label="Knowledge depth sections">
+                  <KnowledgeDepthSection
+                    sectionKey="matchup_guidance"
+                    support={sectionSupportFor(model, "matchup_guidance")}
+                    title="Matchup guidance"
+                  >
+                    <p>{model.sections.matchupGuidance}</p>
+                  </KnowledgeDepthSection>
+                  <KnowledgeDepthSection
+                    sectionKey="build_guidance"
+                    support={sectionSupportFor(model, "build_guidance")}
+                    title="Build guidance"
+                  >
+                    <p>{model.sections.buildGuidance}</p>
+                  </KnowledgeDepthSection>
+                  <KnowledgeDepthSection
+                    sectionKey="phase_guidance"
+                    support={sectionSupportFor(model, "phase_guidance")}
+                    title="Phase guidance"
+                  >
+                    <p>Early game: {model.sections.earlyGame}</p>
+                    <p>Mid game: {model.sections.midGame}</p>
+                    <p>Late game: {model.sections.lateGame}</p>
+                  </KnowledgeDepthSection>
+                  <KnowledgeDepthSection
+                    sectionKey="knowledge_based_notes"
+                    support={sectionSupportFor(model, "knowledge_based_notes")}
+                    title="Knowledge-based notes"
+                  >
+                    {model.sections.knowledgeBasedNotes.map((note) => (
+                      <p key={note}>{note}</p>
+                    ))}
+                  </KnowledgeDepthSection>
+                </div>
+              </details>
+            ) : (
+              <section className="report-improvement" data-ui="review-depth-unavailable">
+                <h2>Knowledge depth</h2>
+                <p>
+                  Knowledge depth sections come from model synthesis and are
+                  unavailable for this card. The timeline evidence above stays
+                  complete and honest.
+                </p>
+              </section>
+            )}
+
+            <article
+              aria-label="Coach Card"
+              className="coach-card primary-report-card"
+              data-coaching-depth={report.coachingDepth}
+              data-habit-pattern-key={report.habitPatternKey}
+              data-rank-band={report.rankBand}
+              data-rank-context-source={report.rankContextSource}
+              data-role={report.role}
+              data-role-taxonomy-key={report.roleTaxonomyKey}
+              data-ui="review-coach-card"
+              id="review-coach-card"
+            >
+              <div>
+                <SectionLabel className="eyebrow">Coach Card</SectionLabel>
+                <h2 id="review-coach-card-title">Closing summary</h2>
               </div>
 
               <section
-                aria-label="Reviewed moment window"
+                aria-labelledby="review-game-deciding-title"
                 className="report-improvement"
-                data-ui="review-reviewed-moment"
+                data-ui="review-game-deciding-moment"
                 data-window-type={report.reviewWindow.windowType}
+                id="review-game-deciding-moment"
               >
-                <SectionLabel className="eyebrow">Reviewed moment</SectionLabel>
-                <h2>
+                <SectionLabel className="eyebrow">Game-deciding moment</SectionLabel>
+                <h3 id="review-game-deciding-title">
                   {windowTypeLabel(report.reviewWindow.windowType)} ·{" "}
                   {gameClock(report.reviewWindow.startMs)}-{gameClock(report.reviewWindow.endMs)}
-                </h2>
+                </h3>
                 <p data-ui="review-window-selection-reason">
                   {report.reviewWindow.selectionReason}
                 </p>
-                {model !== null && model.sections.reviewedMoment !== "" ? (
-                  <p>{model.sections.reviewedMoment}</p>
+                <p aria-label="Coach verdict" className="verdict" data-ui="review-coach-verdict">
+                  {report.coachVerdict}
+                </p>
+                {model !== null ? (
+                  <>
+                    <section
+                      aria-label="What happened"
+                      data-support-label={sectionSupportFor(model, "what_happened").supportLabel}
+                      data-ui="review-what-happened"
+                    >
+                      <h4>What happened</h4>
+                      <p>{model.sections.whatHappened}</p>
+                      <SupportChip
+                        dataUi="review-support-chip"
+                        supportLabel={sectionSupportFor(model, "what_happened").supportLabel}
+                      />
+                    </section>
+                    <section
+                      aria-label="Why it mattered"
+                      data-support-label={sectionSupportFor(model, "why_it_mattered").supportLabel}
+                      data-ui="review-why-it-mattered"
+                    >
+                      <h4>Why it mattered</h4>
+                      <p>{model.sections.macroReasoning}</p>
+                      <p>{model.sections.microReasoning}</p>
+                      <SupportChip
+                        dataUi="review-support-chip"
+                        supportLabel={sectionSupportFor(model, "why_it_mattered").supportLabel}
+                      />
+                    </section>
+                    <section
+                      aria-label="Better play"
+                      data-support-label={sectionSupportFor(model, "better_play").supportLabel}
+                      data-ui="review-better-play"
+                    >
+                      <h4>Better play</h4>
+                      <p>{model.sections.betterPlay}</p>
+                      <SupportChip
+                        dataUi="review-support-chip"
+                        supportLabel={sectionSupportFor(model, "better_play").supportLabel}
+                      />
+                    </section>
+                  </>
                 ) : null}
               </section>
-
-              {model !== null ? (
-                <section
-                  aria-label="Why it mattered"
-                  className="report-improvement"
-                  data-support-label={sectionSupportFor(model, "why_it_mattered").supportLabel}
-                  data-ui="review-why-it-mattered"
-                >
-                  <h2>Why it mattered</h2>
-                  <p>{model.sections.macroReasoning}</p>
-                  <p>{model.sections.microReasoning}</p>
-                  <SupportChip
-                    dataUi="review-support-chip"
-                    supportLabel={sectionSupportFor(model, "why_it_mattered").supportLabel}
-                  />
-                </section>
-              ) : null}
-
-              {model !== null ? (
-                <section
-                  aria-label="Better play"
-                  className="report-improvement"
-                  data-support-label={sectionSupportFor(model, "better_play").supportLabel}
-                  data-ui="review-better-play"
-                >
-                  <h2>Better play</h2>
-                  <p>{model.sections.betterPlay}</p>
-                  <SupportChip
-                    dataUi="review-support-chip"
-                    supportLabel={sectionSupportFor(model, "better_play").supportLabel}
-                  />
-                </section>
-              ) : null}
 
               <section
                 aria-label="Evidence-backed positive behavior"
                 className="report-positive"
                 data-ui="review-positive-behavior"
               >
-                <h2>Positive behavior</h2>
+                <h3>Positive behavior</h3>
                 <p className="positive">
                   {report.positiveBehavior.text ??
                     "No evidence-backed positive behavior cleared the quality gates for this match."}
                 </p>
               </section>
+
+              <div
+                aria-label="General improvement habit"
+                className="habit-callout"
+                data-attempt-window-count={String(report.habit.attemptWindowCount)}
+                data-habit-pattern-key={report.habitPatternKey}
+                data-ui="review-next-game-habit"
+              >
+                <SectionLabel className="eyebrow">General improvement habit</SectionLabel>
+                <ReviewAction className="habit-text">{report.habit.habitText}</ReviewAction>
+                {report.habit.cue !== null ? (
+                  <p data-ui="review-habit-cue">Cue: {report.habit.cue}</p>
+                ) : null}
+                <p className="citation" data-ui="review-habit-window">
+                  Practice this as a general {roleLabel(report.habit.role)} pattern across
+                  your next {report.habit.attemptWindowCount} ranked games.
+                </p>
+                <a className="habit-cta" data-ui="review-habit-commit-cta" href="/current-habit">
+                  Commit this habit
+                </a>
+              </div>
 
               <div className="support-strip" data-ui="review-support-strip">
                 <span
@@ -464,7 +651,7 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
                 className="report-improvement"
                 data-ui="review-known-inferred-unknown"
               >
-                <h2>Known · inferred · unknown</h2>
+                <h3>Known · inferred · unknown</h3>
                 <div className="habit-detail-grid" aria-label="Claim limit lists">
                   <section className="habit-detail" data-ui="review-known-list">
                     <h3>Known</h3>
@@ -493,7 +680,7 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
                 data-rank-context-source={report.dataReceipt.rankContextSource}
                 data-ui="review-data-receipt"
               >
-                <h2>Data receipt</h2>
+                <h3>Data receipt</h3>
                 <p data-ui="review-evidence-used">
                   Evidence used: {report.dataReceipt.evidenceUsed.length} reviewed items
                   {report.dataReceipt.evidenceUsed.length > 0
@@ -515,7 +702,11 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
                   </p>
                 ))}
                 {view.match !== null ? (
-                  <dl className="upload-summary" aria-label="Reviewed match facts" data-ui="review-match-facts">
+                  <dl
+                    aria-label="Reviewed match facts"
+                    className="upload-summary"
+                    data-ui="review-match-facts"
+                  >
                     <div>
                       <dt>Champion</dt>
                       <dd>{view.match.champion}</dd>
@@ -539,126 +730,12 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
               <p
                 className="citation"
                 data-model-synthesis-status={view.modelSynthesisStatus}
+                data-synthesis-schema-version={model?.synthesisSchemaVersion ?? "none"}
                 data-ui="review-model-synthesis-status"
               >
                 {modelSynthesisStatusLine(view)}
               </p>
 
-              {report.contextNotes.length > 0 ? (
-                <section
-                  aria-label="Reviewed moment context notes"
-                  className="report-improvement"
-                  data-ui="review-context-notes"
-                >
-                  <h2>Context notes for this reviewed moment</h2>
-                  <ul className="privacy-list">
-                    {report.contextNotes.map((note) => (
-                      <li
-                        data-note-type={note.noteType}
-                        data-support-label={note.supportLabel}
-                        data-ui="review-context-note"
-                        key={`${note.noteType}-${note.title}`}
-                      >
-                        <strong>{note.title}</strong>
-                        <span>{note.summary}</span>
-                        <SupportChip dataUi="review-support-chip" supportLabel={note.supportLabel} />
-                        {note.unknown.map((item) => (
-                          <span className="citation" key={item}>
-                            {item}
-                          </span>
-                        ))}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-
-              {model !== null ? (
-                <details className="match-detail-drawer" data-ui="review-depth">
-                  <summary>Depth: full model coaching detail</summary>
-                  <p className="citation">
-                    Each depth section carries its own support label. Knowledge
-                    sections are general role/rank guidance, not observed match
-                    facts.
-                  </p>
-                  <div className="habit-detail-grid" aria-label="Depth sections">
-                    <DepthSection
-                      sectionKey="what_happened"
-                      support={sectionSupportFor(model, "what_happened")}
-                      title="What happened"
-                    >
-                      <p>{model.sections.whatHappened}</p>
-                    </DepthSection>
-                    <DepthSection
-                      sectionKey="why_it_mattered"
-                      support={sectionSupportFor(model, "why_it_mattered")}
-                      title="Macro reasoning"
-                    >
-                      <p>{model.sections.macroReasoning}</p>
-                    </DepthSection>
-                    <DepthSection
-                      sectionKey="why_it_mattered"
-                      support={sectionSupportFor(model, "why_it_mattered")}
-                      title="Micro reasoning"
-                    >
-                      <p>{model.sections.microReasoning}</p>
-                    </DepthSection>
-                    <DepthSection
-                      sectionKey="matchup_guidance"
-                      support={sectionSupportFor(model, "matchup_guidance")}
-                      title="Matchup guidance"
-                    >
-                      <p>{model.sections.matchupGuidance}</p>
-                    </DepthSection>
-                    <DepthSection
-                      sectionKey="build_guidance"
-                      support={sectionSupportFor(model, "build_guidance")}
-                      title="Build guidance"
-                    >
-                      <p>{model.sections.buildGuidance}</p>
-                    </DepthSection>
-                    <DepthSection
-                      sectionKey="phase_guidance"
-                      support={sectionSupportFor(model, "phase_guidance")}
-                      title="Phase guidance"
-                    >
-                      <p>Early game: {model.sections.earlyGame}</p>
-                      <p>Mid game: {model.sections.midGame}</p>
-                      <p>Late game: {model.sections.lateGame}</p>
-                    </DepthSection>
-                    <DepthSection
-                      sectionKey="knowledge_based_notes"
-                      support={sectionSupportFor(model, "knowledge_based_notes")}
-                      title="Knowledge-based notes"
-                    >
-                      {model.sections.knowledgeBasedNotes.map((note) => (
-                        <p key={note}>{note}</p>
-                      ))}
-                    </DepthSection>
-                  </div>
-                </details>
-              ) : (
-                <section
-                  className="report-improvement"
-                  data-ui="review-depth-unavailable"
-                >
-                  <h2>Depth</h2>
-                  <p>
-                    Depth sections come from model synthesis and are unavailable
-                    for this card. The deterministic timeline sections above stay
-                    complete and honest.
-                  </p>
-                </section>
-              )}
-            </article>
-
-            <section
-              aria-labelledby="review-next-steps-title"
-              className="habit-panel"
-              data-ui="review-next-steps"
-            >
-              <SectionLabel className="eyebrow">Next steps</SectionLabel>
-              <h2 id="review-next-steps-title">Deepen or commit</h2>
               <div className="action-row">
                 <a
                   className="secondary-action"
@@ -685,7 +762,7 @@ export default async function ReviewReportPage({ searchParams }: ReviewReportPag
                 history, private coach chat, or shareable profiles.
               </p>
               <RiotDisclaimer className="riot-disclaimer" />
-            </section>
+            </article>
           </>
         ) : null}
       </main>

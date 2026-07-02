@@ -66,10 +66,31 @@ export type ReviewSectionSupport = {
   visibleLimits: string[];
 };
 
+export type ReviewTimelineEntry = {
+  entryId: string;
+  timestamp: string;
+  startMs: number;
+  endMs: number;
+  windowType: string;
+  selectionReason: string;
+  evidenceSummary: string;
+  supportLabel: string;
+  selectedReviewedMoment: boolean;
+};
+
+export type ReviewTimelineFinding = {
+  entryId: string;
+  timestamp: string;
+  title: string;
+  coachingNote: string;
+};
+
 export type ReviewModelSynthesisView = {
+  synthesisSchemaVersion: string;
   promptVersion: string;
   providerKind: string;
   sections: {
+    timelineFindings: ReviewTimelineFinding[];
     reviewedMoment: string;
     coachVerdict: string;
     whatHappened: string;
@@ -106,6 +127,7 @@ export type ReviewReportDetails = {
     selectionReason: string;
     supportLabel: string;
   };
+  mistakeTimeline: ReviewTimelineEntry[];
   coachVerdict: string;
   primaryImprovement: ReviewClaimView;
   positiveBehavior: ReviewClaimView;
@@ -526,9 +548,16 @@ function normalizeModelSynthesis(payload: JsonObject): ReviewModelSynthesisView 
   }
 
   return {
+    synthesisSchemaVersion: asString(modelSynthesisRaw.synthesis_schema_version),
     promptVersion: asString(modelSynthesisRaw.prompt_version),
     providerKind: asString(modelSynthesisRaw.provider_kind),
     sections: {
+      timelineFindings: asObjectArray(sectionsRaw.timeline_findings).map((finding) => ({
+        entryId: asString(finding.entry_id),
+        timestamp: asString(finding.timestamp),
+        title: asString(finding.title),
+        coachingNote: asString(finding.coaching_note)
+      })),
       reviewedMoment: asString(sectionsRaw.reviewed_moment),
       coachVerdict: asString(sectionsRaw.coach_verdict),
       whatHappened: asString(sectionsRaw.what_happened),
@@ -581,6 +610,17 @@ function normalizeReportPayload(
       selectionReason: asString(reviewWindow.selection_reason),
       supportLabel: asString(reviewWindow.support_label, "timeline_supported")
     },
+    mistakeTimeline: asObjectArray(payload.mistake_timeline).map((entry) => ({
+      entryId: asString(entry.entry_id),
+      timestamp: asString(entry.timestamp),
+      startMs: asNumber(entry.start_ms),
+      endMs: asNumber(entry.end_ms),
+      windowType: asString(entry.window_type, "reviewed_window"),
+      selectionReason: asString(entry.selection_reason),
+      evidenceSummary: asString(entry.evidence_summary),
+      supportLabel: asString(entry.support_label, "timeline_supported"),
+      selectedReviewedMoment: asBoolean(entry.selected_reviewed_moment)
+    })),
     coachVerdict: modelVerdict !== "" ? modelVerdict : asString(coachCard.coach_verdict),
     primaryImprovement: normalizeClaimView(
       asObject(coachCard.primary_improvement),

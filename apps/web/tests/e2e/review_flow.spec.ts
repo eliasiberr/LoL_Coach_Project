@@ -10,6 +10,8 @@ const reviewRoles = ["top", "jungle", "mid", "adc", "support"] as const;
 
 const liveCoachingLanguage = /go (dragon|baron|herald) now|enemy is coming|right now/i;
 
+const timelineTimestampPattern = /^\d{2}:\d{2}-\d{2}:\d{2}$/;
+
 function fixtureReportUrl(matchId: string): string {
   return `/review/report?puuid=${fixturePuuid}&platform=na1&matchId=${matchId}`;
 }
@@ -67,7 +69,7 @@ test("T-RT3-E2E-002 fixture lookup shows five matches covering all five roles an
   );
 });
 
-test("T-RT3-E2E-003 jungle fixture report leads verdict-to-habit before depth with honest badges", async ({
+test("T-RT3-E2E-003 jungle report puts the mistake timeline first and the Coach Card last", async ({
   page
 }) => {
   await page.goto(fixtureReportUrl(fixtureMatchIdsByRole.jungle));
@@ -91,17 +93,46 @@ test("T-RT3-E2E-003 jungle fixture report leads verdict-to-habit before depth wi
     "Test fixture rank"
   );
 
-  const verdictBox = await page.locator('[data-ui="review-coach-verdict"]').boundingBox();
-  const habitBox = await page.locator('[data-ui="review-next-game-habit"]').boundingBox();
-  const momentBox = await page.locator('[data-ui="review-reviewed-moment"]').boundingBox();
+  const timelineBox = await page.locator('[data-ui="review-mistake-timeline"]').boundingBox();
+  const contextBox = await page.locator('[data-ui="review-context-notes"]').boundingBox();
   const depthBox = await page.locator('[data-ui="review-depth"]').boundingBox();
-  expect(verdictBox).not.toBeNull();
-  expect(habitBox).not.toBeNull();
-  expect(momentBox).not.toBeNull();
+  const cardBox = await page.locator('[data-ui="review-coach-card"]').boundingBox();
+  expect(timelineBox).not.toBeNull();
+  expect(contextBox).not.toBeNull();
   expect(depthBox).not.toBeNull();
-  expect(verdictBox?.y ?? 0).toBeLessThan(habitBox?.y ?? 0);
-  expect(habitBox?.y ?? 0).toBeLessThan(momentBox?.y ?? 0);
-  expect(momentBox?.y ?? 0).toBeLessThan(depthBox?.y ?? 0);
+  expect(cardBox).not.toBeNull();
+  expect(timelineBox?.y ?? 0).toBeLessThan(contextBox?.y ?? 0);
+  expect(contextBox?.y ?? 0).toBeLessThan(depthBox?.y ?? 0);
+  expect(depthBox?.y ?? 0).toBeLessThan(cardBox?.y ?? 0);
+
+  const lastSectionDataUi = await page.evaluate(() => {
+    const main = document.querySelector('[data-ui="review-report-page"]');
+    return main?.lastElementChild?.getAttribute("data-ui") ?? null;
+  });
+  expect(lastSectionDataUi).toBe("review-coach-card");
+
+  const card = page.locator('[data-ui="review-coach-card"]');
+  await expect(card.getByText("Game-deciding moment")).toBeVisible();
+  await expect(card.locator('[data-ui="review-coach-verdict"]')).toContainText(
+    "smite"
+  );
+  await expect(card.getByText("General improvement habit")).toBeVisible();
+  await expect(card.locator('[data-ui="review-next-game-habit"]')).toContainText(
+    "next 3 ranked games as jungle"
+  );
+  await expect(card.locator('[data-ui="review-habit-commit-cta"]')).toHaveAttribute(
+    "href",
+    "/current-habit"
+  );
+
+  const verdictBox = await card.locator('[data-ui="review-coach-verdict"]').boundingBox();
+  const positiveBox = await card.locator('[data-ui="review-positive-behavior"]').boundingBox();
+  const habitBox = await card.locator('[data-ui="review-next-game-habit"]').boundingBox();
+  expect(verdictBox).not.toBeNull();
+  expect(positiveBox).not.toBeNull();
+  expect(habitBox).not.toBeNull();
+  expect(verdictBox?.y ?? 0).toBeLessThan(positiveBox?.y ?? 0);
+  expect(positiveBox?.y ?? 0).toBeLessThan(habitBox?.y ?? 0);
 
   await expect(page.getByText("Fixture mode — sample data")).toBeVisible();
   await expect(page.getByLabel("Riot legal disclaimer")).toContainText(
@@ -111,20 +142,62 @@ test("T-RT3-E2E-003 jungle fixture report leads verdict-to-habit before depth wi
     "href",
     "/replay-upload"
   );
-  await expect(page.locator('[data-ui="review-habit-commit-cta"]')).toHaveAttribute(
-    "href",
-    "/current-habit"
-  );
   await expect(page.getByText(liveCoachingLanguage)).toHaveCount(0);
 });
 
-test("T-RT3-E2E-004 depth sections expose per-section support labels including knowledge_based", async ({
+test("T-RT3-E2E-008 mistake timeline entries stay chronological timestamped and single-selected", async ({
+  page
+}) => {
+  await page.goto(fixtureReportUrl(fixtureMatchIdsByRole.jungle));
+
+  const entries = page.locator('[data-ui="review-timeline-entry"]');
+  await expect(entries).toHaveCount(4);
+  await expect(page.locator('[data-timeline-entry="true"]')).toHaveCount(4);
+
+  const startMsValues = await entries.evaluateAll((nodes) =>
+    nodes.map((node) => Number(node.getAttribute("data-start-ms")))
+  );
+  expect(startMsValues.length).toBe(4);
+  for (let index = 1; index < startMsValues.length; index += 1) {
+    expect(startMsValues[index] ?? 0).toBeGreaterThan(startMsValues[index - 1] ?? 0);
+  }
+
+  const timestamps = await page
+    .locator('[data-ui="review-timeline-timestamp"]')
+    .allTextContents();
+  expect(timestamps.length).toBe(4);
+  for (const timestamp of timestamps) {
+    expect(timestamp.trim()).toMatch(timelineTimestampPattern);
+  }
+
+  const selectedEntries = page.locator(
+    '[data-ui="review-timeline-entry"][data-selected="true"]'
+  );
+  await expect(selectedEntries).toHaveCount(1);
+  await expect(selectedEntries).toHaveAttribute("data-window-type", "objective_setup");
+  const gameDecidingTag = page.locator('[data-ui="review-game-deciding-tag"]');
+  await expect(gameDecidingTag).toHaveCount(1);
+  await expect(gameDecidingTag).toContainText("Game-deciding moment");
+  await expect(gameDecidingTag).toHaveAttribute("href", "#review-game-deciding-moment");
+  await expect(page.locator("#review-game-deciding-moment")).toHaveCount(1);
+
+  await expect(selectedEntries).toContainText("smite pressure");
+  await expect(entries.first()).toContainText("First dragon concession");
+  // Model coaching notes are advice: labeled knowledge_based, anchored to the
+  // timestamped timeline evidence rendered with them.
+  await expect(
+    page.locator('[data-ui="review-timeline-support-chip"][data-support-label="knowledge_based"]')
+  ).toHaveCount(4);
+});
+
+test("T-RT3-E2E-004 knowledge depth sections and card sections expose their support labels", async ({
   page
 }) => {
   await page.goto(fixtureReportUrl(fixtureMatchIdsByRole.jungle));
 
   await page.locator('[data-ui="review-depth"] summary').click();
 
+  await expect(page.locator('[data-ui="review-depth-section"]')).toHaveCount(4);
   for (const knowledgeSectionKey of [
     "matchup_guidance",
     "build_guidance",
@@ -139,12 +212,22 @@ test("T-RT3-E2E-004 depth sections expose per-section support labels including k
       "general role/rank guidance"
     );
   }
-  await expect(
-    page.locator('[data-ui="review-depth-section"][data-section-key="what_happened"]')
-  ).toHaveAttribute("data-support-label", "timeline_supported");
+
+  await expect(page.locator('[data-ui="review-what-happened"]')).toHaveAttribute(
+    "data-support-label",
+    "timeline_supported"
+  );
+  await expect(page.locator('[data-ui="review-why-it-mattered"]')).toHaveAttribute(
+    "data-support-label",
+    "timeline_supported"
+  );
   await expect(
     page.locator('[data-ui="review-context-note"][data-note-type="matchup"]')
   ).toHaveAttribute("data-support-label", "knowledge_based");
+  await expect(page.locator('[data-ui="review-model-synthesis-status"]')).toHaveAttribute(
+    "data-synthesis-schema-version",
+    "coach-card-synthesis-v3"
+  );
 });
 
 test("T-RT3-E2E-005 support fixture report renders support-specific coaching", async ({
@@ -156,6 +239,9 @@ test("T-RT3-E2E-005 support fixture report renders support-specific coaching", a
   await expect(reportPage).toHaveAttribute("data-role", "support");
   await expect(reportPage).toHaveAttribute("data-rank-band", "gold_platinum_emerald");
   await expect(page.locator('[data-ui="review-coach-verdict"]')).toContainText("river ward");
+  await expect(
+    page.locator('[data-ui="review-timeline-entry"][data-selected="true"]')
+  ).toContainText("ward deadline");
   await expect(page.locator('[data-ui="review-next-game-habit"]')).toContainText(
     "next 3 ranked games as support"
   );
@@ -204,6 +290,7 @@ test("T-RT3-E2E-007 blocked fixture report shows honest quality checks and no ca
   );
 
   await expect(page.locator('[data-ui="review-coach-card"]')).toHaveCount(0);
+  await expect(page.locator('[data-ui="review-mistake-timeline"]')).toHaveCount(0);
   await expect(page.locator('[data-ui="review-coach-verdict"]')).toHaveCount(0);
   await expect(page.locator('[data-ui="review-next-game-habit"]')).toHaveCount(0);
   await expect(page.getByLabel("Riot legal disclaimer")).toContainText(

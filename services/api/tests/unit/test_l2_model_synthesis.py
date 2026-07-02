@@ -8,7 +8,8 @@ from typing import cast
 import pytest
 from workers.coach_card_synthesis import (
     KNOWLEDGE_BASED_OUTPUT_SECTIONS,
-    build_coach_card_synthesis_envelope_v2,
+    TERM_GATE_EXEMPT_OUTPUT_SECTIONS,
+    build_coach_card_synthesis_envelope_v3,
 )
 from workers.openai_contract import (
     OpenAICassette,
@@ -20,10 +21,11 @@ from workers.openai_contract import (
 )
 
 from app.model_synthesis import (
+    MODEL_SYNTHESIS_ADVICE_LIMIT,
     MODEL_SYNTHESIS_KNOWLEDGE_LIMIT,
     ModelSynthesisOutcome,
     build_model_synthesis_report_section,
-    build_timeline_synthesis_input_v2,
+    build_timeline_synthesis_input_v3,
     generate_model_coach_card_payload,
     resolve_coach_synthesis_provider,
     review_window_label,
@@ -69,6 +71,14 @@ def _cited_model_payload(claims: Sequence[TimelineCandidateClaim]) -> dict[str, 
     primary = next(claim for claim in claims if claim.claim_role == "primary_improvement")
     positive = next(claim for claim in claims if claim.claim_role == "positive_behavior")
     return {
+        "timeline_findings": [
+            {
+                "entry_id": primary.review_window_id,
+                "timestamp": "00:00-00:45",
+                "title": primary.claim_text,
+                "coaching_note": primary.claim_text,
+            }
+        ],
         "reviewed_moment": "Selected review window",
         "coach_verdict": primary.claim_text,
         "what_happened": primary.claim_text,
@@ -100,7 +110,7 @@ class BuildTimelineSynthesisInputTests(unittest.TestCase):
         )
         claims = _validated_claims(candidate)
         notes = _context_notes(candidate)
-        synthesis_input = build_timeline_synthesis_input_v2(
+        synthesis_input = build_timeline_synthesis_input_v3(
             candidate=candidate,
             claims=claims,
             context_notes=notes,
@@ -122,6 +132,25 @@ class BuildTimelineSynthesisInputTests(unittest.TestCase):
         self.assertIn("known", first_claim)
         self.assertIn("unknown", first_claim)
         self.assertIn("evidence_refs", first_claim)
+
+    def test_input_carries_chronological_timeline_windows(self) -> None:
+        candidate = derived_candidate()
+        claims = _validated_claims(candidate)
+        synthesis_input = build_timeline_synthesis_input_v3(
+            candidate=candidate,
+            claims=claims,
+        )
+        timeline_windows = cast(list[dict[str, object]], synthesis_input["timeline_windows"])
+        self.assertGreaterEqual(len(timeline_windows), 1)
+        start_values = [cast(int, entry["start_ms"]) for entry in timeline_windows]
+        self.assertEqual(start_values, sorted(start_values))
+        for entry in timeline_windows:
+            self.assertIn("entry_id", entry)
+            self.assertRegex(cast(str, entry["timestamp"]), r"^\d{2}:\d{2}-\d{2}:\d{2}$")
+            self.assertIn("evidence_summary", entry)
+            self.assertIn("window_type", entry)
+        selected_flags = [entry["selected_reviewed_moment"] for entry in timeline_windows]
+        self.assertEqual(selected_flags.count(True), 1)
 
     def test_window_label_formats_start_end_and_type(self) -> None:
         candidate = derived_candidate()
@@ -203,12 +232,12 @@ class GenerateModelCoachCardPayloadTests(unittest.TestCase):
         )
         claims = _validated_claims(candidate)
         notes = _context_notes(candidate)
-        synthesis_input = build_timeline_synthesis_input_v2(
+        synthesis_input = build_timeline_synthesis_input_v3(
             candidate=candidate,
             claims=claims,
             context_notes=notes,
         )
-        envelope = build_coach_card_synthesis_envelope_v2(synthesis_input=synthesis_input)
+        envelope = build_coach_card_synthesis_envelope_v3(synthesis_input=synthesis_input)
         structured_output = _cited_model_payload(claims)
         cassette = OpenAICassette(
             cassette_schema_version=envelope.cassette_schema_version,
@@ -250,7 +279,7 @@ class GenerateModelCoachCardPayloadTests(unittest.TestCase):
         assert outcome.model_report_payload is not None
         self.assertIn("why_it_mattered", outcome.model_report_payload)
         assert outcome.attempt is not None
-        self.assertEqual(outcome.attempt["prompt_version"], "coach-card-synthesis-prompt-v2")
+        self.assertEqual(outcome.attempt["prompt_version"], "coach-card-synthesis-prompt-v3")
         self.assertEqual(outcome.attempt["input_digest"], envelope.input_digest)
 
 
@@ -261,7 +290,7 @@ class ModelSynthesisReportSectionTests(unittest.TestCase):
             provider_kind="cassette_replay",
             model_report_payload=_cited_model_payload(claims),
             fallback_reason=None,
-            attempt={"prompt_version": "coach-card-synthesis-prompt-v2"},
+            attempt={"prompt_version": "coach-card-synthesis-prompt-v3"},
         )
 
     def test_knowledge_sections_labeled_knowledge_based(self) -> None:
@@ -282,6 +311,12 @@ class ModelSynthesisReportSectionTests(unittest.TestCase):
             )
         self.assertEqual(support["why_it_mattered"]["support_label"], "timeline_supported")
         self.assertIn("limit-a", cast(list[str], support["why_it_mattered"]["visible_limits"]))
+        self.assertEqual(support["timeline_findings"]["support_label"], "knowledge_based")
+        self.assertIn(
+            MODEL_SYNTHESIS_ADVICE_LIMIT,
+            cast(list[str], support["timeline_findings"]["visible_limits"]),
+        )
+        self.assertEqual(support["next_game_habit"]["support_label"], "knowledge_based")
         self.assertTrue(section["post_game_only"])
 
     def test_missing_payload_returns_none(self) -> None:
@@ -311,7 +346,7 @@ class SynthesizeWithModelSectionTests(unittest.TestCase):
             provider_kind="cassette_replay",
             model_report_payload=payload,
             fallback_reason=None,
-            attempt={"prompt_version": "coach-card-synthesis-prompt-v2"},
+            attempt={"prompt_version": "coach-card-synthesis-prompt-v3"},
         )
         section = build_model_synthesis_report_section(
             outcome=outcome,
@@ -333,9 +368,17 @@ class SynthesizeWithModelSectionTests(unittest.TestCase):
         report_payload = result.player_match_report.report_payload
         self.assertIn("model_synthesis", report_payload)
         model_section = cast(dict[str, object], report_payload["model_synthesis"])
-        self.assertEqual(model_section["synthesis_schema_version"], "coach-card-synthesis-v2")
+        self.assertEqual(model_section["synthesis_schema_version"], "coach-card-synthesis-v3")
         self.assertIn("sections", model_section)
+        sections = cast(dict[str, object], model_section["sections"])
+        self.assertIn("timeline_findings", sections)
         self.assertIn("reviewed_moment_context_notes", report_payload)
+        mistake_timeline = cast(list[dict[str, object]], report_payload["mistake_timeline"])
+        self.assertGreaterEqual(len(mistake_timeline), 1)
+        start_values = [cast(int, entry["start_ms"]) for entry in mistake_timeline]
+        self.assertEqual(start_values, sorted(start_values))
+        selected_flags = [entry["selected_reviewed_moment"] for entry in mistake_timeline]
+        self.assertEqual(selected_flags.count(True), 1)
 
     def test_live_coaching_language_blocks_even_in_knowledge_sections(self) -> None:
         candidate = derived_candidate()
@@ -372,6 +415,43 @@ class SynthesizeWithModelSectionTests(unittest.TestCase):
         )
         self.assertTrue(result.coach_card_published)
 
+    def test_advice_vocabulary_in_timeline_findings_does_not_block(self) -> None:
+        candidate = derived_candidate()
+        claims = _validated_claims(candidate)
+        payload = _cited_model_payload(claims)
+        findings = cast(list[dict[str, object]], payload["timeline_findings"])
+        findings[0]["coaching_note"] = (
+            "Next game, pre-place a ward and set up vision before this objective "
+            "spawn instead of taking the fight without setup."
+        )
+        result = synthesize_timeline_coach_card_report(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=candidate,
+            candidate_claims=claims,
+            model_report_payload=payload,
+            model_output_exempt_sections=TERM_GATE_EXEMPT_OUTPUT_SECTIONS,
+        )
+        self.assertTrue(result.coach_card_published)
+
+    def test_live_coaching_language_in_timeline_findings_blocks(self) -> None:
+        candidate = derived_candidate()
+        claims = _validated_claims(candidate)
+        payload = _cited_model_payload(claims)
+        findings = cast(list[dict[str, object]], payload["timeline_findings"])
+        findings[0]["coaching_note"] = "Enemy is coming - back off now."
+        result = synthesize_timeline_coach_card_report(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            candidate=candidate,
+            candidate_claims=claims,
+            model_report_payload=payload,
+            model_output_exempt_sections=TERM_GATE_EXEMPT_OUTPUT_SECTIONS,
+        )
+        self.assertFalse(result.coach_card_published)
+        error_codes = {check.error_code for check in result.quality_checks}
+        self.assertIn("model_output_live_coaching_language", error_codes)
+
     def test_uncited_fact_in_evidence_tied_section_still_blocks(self) -> None:
         candidate = derived_candidate()
         claims = _validated_claims(candidate)
@@ -385,7 +465,7 @@ class SynthesizeWithModelSectionTests(unittest.TestCase):
             candidate=candidate,
             candidate_claims=claims,
             model_report_payload=payload,
-            model_output_exempt_sections=KNOWLEDGE_BASED_OUTPUT_SECTIONS,
+            model_output_exempt_sections=TERM_GATE_EXEMPT_OUTPUT_SECTIONS,
         )
         self.assertFalse(result.coach_card_published)
         error_codes = {check.error_code for check in result.quality_checks}
@@ -426,6 +506,11 @@ class CoachCardRouteModelFallbackTests(unittest.TestCase):
         report_payload = body["player_match_report"]["report_payload"]
         self.assertNotIn("model_synthesis", report_payload)
         self.assertIn("reviewed_moment_context_notes", report_payload)
+        self.assertIn("mistake_timeline", report_payload)
+        timeline_entries = report_payload["mistake_timeline"]
+        self.assertGreaterEqual(len(timeline_entries), 1)
+        for entry in timeline_entries:
+            self.assertRegex(entry["timestamp"], r"^\d{2}:\d{2}-\d{2}:\d{2}$")
         self.assertEqual(body["secrets_exposed"], False)
 
     def test_deterministic_default_reports_status_field(self) -> None:

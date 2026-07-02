@@ -16,11 +16,13 @@ from pathlib import Path
 from typing import Final
 
 from workers.coach_card_synthesis import (
-    COACH_CARD_SYNTHESIS_OUTPUT_SCHEMA_V2,
-    COACH_CARD_SYNTHESIS_PROMPT_VERSION_V2,
+    ADVICE_OUTPUT_SECTIONS,
+    COACH_CARD_SYNTHESIS_OUTPUT_SCHEMA_V3,
+    COACH_CARD_SYNTHESIS_PROMPT_VERSION_V3,
     KNOWLEDGE_BASED_OUTPUT_SECTIONS,
+    TERM_GATE_EXEMPT_OUTPUT_SECTIONS,
     CoachCardSynthesisInputError,
-    build_coach_card_synthesis_envelope_v2,
+    build_coach_card_synthesis_envelope_v3,
 )
 from workers.openai_contract import (
     AiProvider,
@@ -34,12 +36,20 @@ from app.riot import (
     ReviewedMomentContextNote,
     ReviewWindowRow,
     TimelineCandidateClaim,
+    build_mistake_timeline,
+    review_window_timestamp_label,
 )
 from app.settings import ApiSettings
 
 MODEL_SYNTHESIS_KNOWLEDGE_LIMIT: Final[str] = (
     "This section is general role/rank guidance (knowledge_based); it is not an "
     "observed fact from this match's reviewed evidence."
+)
+
+MODEL_SYNTHESIS_ADVICE_LIMIT: Final[str] = (
+    "This is a coaching recommendation (knowledge_based) anchored to the timestamped "
+    "timeline evidence shown with it; the recommendation language is general coaching "
+    "knowledge, not an observed fact from this match."
 )
 
 EVIDENCE_TIED_OUTPUT_SECTIONS: Final[tuple[str, ...]] = (
@@ -50,7 +60,6 @@ EVIDENCE_TIED_OUTPUT_SECTIONS: Final[tuple[str, ...]] = (
     "better_play",
     "primary_improvement",
     "positive_behavior",
-    "next_game_habit",
 )
 
 
@@ -61,23 +70,14 @@ class ModelSynthesisOutcome:
     model_report_payload: Mapping[str, object] | None
     fallback_reason: str | None
     attempt: Mapping[str, object] | None
-    exempt_section_keys: tuple[str, ...] = KNOWLEDGE_BASED_OUTPUT_SECTIONS
+    exempt_section_keys: tuple[str, ...] = TERM_GATE_EXEMPT_OUTPUT_SECTIONS
 
     def as_dict(self) -> dict[str, object]:
         return asdict(self)
 
 
-def _format_window_timestamp(milliseconds: int) -> str:
-    total_seconds = max(0, milliseconds // 1000)
-    minutes, seconds = divmod(total_seconds, 60)
-    return f"{minutes:02d}:{seconds:02d}"
-
-
 def review_window_label(window: ReviewWindowRow) -> str:
-    return (
-        f"{_format_window_timestamp(window.start_ms)}-"
-        f"{_format_window_timestamp(window.end_ms)} {window.window_type}"
-    )
+    return f"{review_window_timestamp_label(window)} {window.window_type}"
 
 
 def _claim_payload(claim: TimelineCandidateClaim) -> dict[str, object]:
@@ -109,7 +109,7 @@ def _context_note_payload(note: ReviewedMomentContextNote) -> dict[str, object]:
     }
 
 
-def build_timeline_synthesis_input_v2(
+def build_timeline_synthesis_input_v3(
     *,
     candidate: DerivedMatchCandidate,
     claims: Sequence[TimelineCandidateClaim],
@@ -127,6 +127,13 @@ def build_timeline_synthesis_input_v2(
         if selected_window is not None
         else primary_claim.review_window_id
     )
+    timeline_windows = [
+        dict(entry)
+        for entry in build_mistake_timeline(
+            candidate=candidate,
+            selected_review_window_id=primary_claim.review_window_id,
+        )
+    ]
     evidence_items = [
         {
             "evidence_id": item.id,
@@ -153,6 +160,7 @@ def build_timeline_synthesis_input_v2(
         "coaching_depth_profile": dict(primary_claim.coaching_depth_profile),
         "role_taxonomy_key": primary_claim.role_taxonomy_key,
         "habit_pattern_key": primary_claim.habit_pattern_key,
+        "timeline_windows": timeline_windows,
         "candidate_claims": [_claim_payload(claim) for claim in claims],
         "evidence_items": evidence_items,
         "context_notes": [_context_note_payload(note) for note in context_notes],
@@ -217,12 +225,12 @@ def generate_model_coach_card_payload(
                 attempt=None,
             )
     try:
-        synthesis_input = build_timeline_synthesis_input_v2(
+        synthesis_input = build_timeline_synthesis_input_v3(
             candidate=candidate,
             claims=claims,
             context_notes=context_notes,
         )
-        envelope = build_coach_card_synthesis_envelope_v2(
+        envelope = build_coach_card_synthesis_envelope_v3(
             synthesis_input=synthesis_input,
             model_version=resolved_settings.openai_coach_model,
         )
@@ -286,14 +294,19 @@ def build_model_synthesis_report_section(
                 "support_label": "knowledge_based",
                 "visible_limits": [MODEL_SYNTHESIS_KNOWLEDGE_LIMIT],
             }
+        elif section_key in ADVICE_OUTPUT_SECTIONS:
+            section_support[section_key] = {
+                "support_label": "knowledge_based",
+                "visible_limits": [MODEL_SYNTHESIS_ADVICE_LIMIT],
+            }
         else:
             section_support[section_key] = {
                 "support_label": primary_support_label,
                 "visible_limits": list(visible_limits),
             }
     return {
-        "synthesis_schema_version": COACH_CARD_SYNTHESIS_OUTPUT_SCHEMA_V2,
-        "prompt_version": COACH_CARD_SYNTHESIS_PROMPT_VERSION_V2,
+        "synthesis_schema_version": COACH_CARD_SYNTHESIS_OUTPUT_SCHEMA_V3,
+        "prompt_version": COACH_CARD_SYNTHESIS_PROMPT_VERSION_V3,
         "provider_kind": outcome.provider_kind,
         "sections": payload,
         "section_support": section_support,

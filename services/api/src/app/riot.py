@@ -2846,6 +2846,17 @@ def derive_l1_metrics_and_review_windows(
         if _event_string(event, "type") == "ELITE_MONSTER_KILL"
         and _event_string(event, "monsterType") in {"DRAGON", "BARON_NASHOR", "RIFTHERALD"}
     )
+
+    def _objective_display_name(monster_type: str) -> str:
+        # Riot enum values like RIFTHERALD/BARON_NASHOR do not tokenize to the
+        # human objective names used by coaches and by the uncited-fact term
+        # gate; summaries must state the objective the way players say it.
+        return {
+            "DRAGON": "dragon",
+            "RIFTHERALD": "rift herald",
+            "BARON_NASHOR": "baron",
+        }.get(monster_type, monster_type.lower())
+
     for objective_event in objective_events[:3]:
         objective_timestamp = _required_int(objective_event, "timestamp")
         objective_type = _event_string(objective_event, "monsterType") or "objective"
@@ -2877,7 +2888,10 @@ def derive_l1_metrics_and_review_windows(
             source_object_id=source_object_id,
             evidence_type="riot_timeline_event",
             support_label="timeline_supported",
-            summary=f"Riot timeline records a {objective_type} event for setup review.",
+            summary=(
+                "Riot timeline records a "
+                f"{_objective_display_name(objective_type)} objective event for setup review."
+            ),
             payload={**value, "metric_id": metric.id, "metric_type": metric.metric_type},
         )
         evidence_items.append(evidence)
@@ -2948,7 +2962,8 @@ def derive_l1_metrics_and_review_windows(
             evidence_type="riot_timeline_event",
             support_label="timeline_supported",
             summary=(
-                f"Subject died {objective_timestamp - death_timestamp}ms before {objective_type}."
+                f"Subject died {objective_timestamp - death_timestamp}ms before "
+                f"{_objective_display_name(objective_type)}."
             ),
             payload={**value, "metric_id": metric.id, "metric_type": metric.metric_type},
         )
@@ -5637,6 +5652,58 @@ def _timeline_reviewed_moment(
     )
 
 
+def review_window_timestamp_label(window: ReviewWindowRow) -> str:
+    def _format_ms(milliseconds: int) -> str:
+        total_seconds = max(0, milliseconds // 1000)
+        minutes, seconds = divmod(total_seconds, 60)
+        return f"{minutes:02d}:{seconds:02d}"
+
+    return f"{_format_ms(window.start_ms)}-{_format_ms(window.end_ms)}"
+
+
+def build_mistake_timeline(
+    *,
+    candidate: DerivedMatchCandidate,
+    selected_review_window_id: str | None,
+) -> tuple[dict[str, object], ...]:
+    """Chronological detected mistake/decision windows for the report timeline.
+
+    Every entry is timestamped and ordered from game start to game end. This is
+    deterministic timeline evidence (no model text): the presentation layer can
+    enrich entries with gated model coaching notes keyed by ``entry_id``.
+    """
+
+    evidence_by_id = {evidence.id: evidence for evidence in candidate.derived_result.evidence_items}
+    entries: list[dict[str, object]] = []
+    for window in sorted(
+        candidate.derived_result.review_windows,
+        key=lambda row: (row.start_ms, row.end_ms, row.id),
+    ):
+        if window.status != "candidate" or window.primary_evidence_item_id is None:
+            continue
+        evidence = evidence_by_id.get(window.primary_evidence_item_id)
+        if (
+            evidence is None
+            or not evidence.retrieval_allowed
+            or evidence.source_deleted_at is not None
+        ):
+            continue
+        entries.append(
+            {
+                "entry_id": window.id,
+                "timestamp": review_window_timestamp_label(window),
+                "start_ms": window.start_ms,
+                "end_ms": window.end_ms,
+                "window_type": window.window_type,
+                "selection_reason": window.selection_reason,
+                "evidence_summary": evidence.summary,
+                "support_label": window.support_label,
+                "selected_reviewed_moment": window.id == selected_review_window_id,
+            }
+        )
+    return tuple(entries)
+
+
 def _timeline_player_match_report(
     *,
     candidate: DerivedMatchCandidate,
@@ -5704,6 +5771,13 @@ def _timeline_player_match_report(
         "claim_ids": list(finding.claim_ids),
         "claim_evidence_ref_ids": list(finding.claim_evidence_ref_ids),
         "reviewed_moment": reviewed_moment.as_dict(),
+        "mistake_timeline": [
+            dict(entry)
+            for entry in build_mistake_timeline(
+                candidate=candidate,
+                selected_review_window_id=review_window.id,
+            )
+        ],
         "coach_card": {
             "coach_verdict": primary_claim.claim_text,
             "primary_improvement": {

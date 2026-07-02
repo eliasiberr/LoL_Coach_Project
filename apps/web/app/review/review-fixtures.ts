@@ -5,7 +5,9 @@ import type {
   ReviewPlatformRoute,
   ReviewReportView,
   ReviewRoleKey,
-  ReviewSectionSupport
+  ReviewSectionSupport,
+  ReviewTimelineEntry,
+  ReviewTimelineFinding
 } from "./coach-api";
 
 export const fixturePuuid = "fixture-puuid-role-test-0001";
@@ -37,9 +39,18 @@ const evidenceTiedSectionKeys = [
   "why_it_mattered",
   "better_play",
   "primary_improvement",
-  "positive_behavior",
-  "next_game_habit"
+  "positive_behavior"
 ] as const;
+
+// Advice-bearing model sections: coaching recommendations anchored to the
+// deterministic timeline evidence shown with them. The backend labels these
+// knowledge_based with an advice-specific visible limit.
+const adviceSectionKeys = ["timeline_findings", "next_game_habit"] as const;
+
+const adviceSectionVisibleLimit =
+  "This is a coaching recommendation (knowledge_based) anchored to the timestamped " +
+  "timeline evidence shown with it; the recommendation language is general coaching " +
+  "knowledge, not an observed fact from this match.";
 
 const knowledgeSectionKeys = [
   "matchup_guidance",
@@ -47,6 +58,17 @@ const knowledgeSectionKeys = [
   "phase_guidance",
   "knowledge_based_notes"
 ] as const;
+
+type FixtureTimelineSeed = {
+  windowType: string;
+  startMs: number;
+  endMs: number;
+  selectionReason: string;
+  evidenceSummary: string;
+  findingTitle: string;
+  coachingNote: string;
+  selected: boolean;
+};
 
 type FixtureRoleSeed = {
   role: ReviewRoleKey;
@@ -84,6 +106,7 @@ type FixtureRoleSeed = {
   inferred: string[];
   unknown: string[];
   contextNotes: ReviewContextNoteView[];
+  timelineEntries: FixtureTimelineSeed[];
 };
 
 const fixtureRoleSeeds: readonly FixtureRoleSeed[] = [
@@ -165,6 +188,56 @@ const fixtureRoleSeeds: readonly FixtureRoleSeed[] = [
         inferred: [],
         unknown: ["Enemy intent is not claimed from timeline data."]
       }
+    ],
+    timelineEntries: [
+      {
+        windowType: "death",
+        startMs: 372000,
+        endMs: 400000,
+        selectionReason: "First death of the lane came from an extended trade with no exit plan.",
+        evidenceSummary:
+          "Death event at 06:31 after two extended trades with no recall gap in between.",
+        findingTitle: "Trade exit discipline",
+        coachingNote:
+          "End trades one auto earlier when the wave is neutral; a top laner who leaves at forty percent health keeps the freeze instead of gifting a plate.",
+        selected: false
+      },
+      {
+        windowType: "lane_phase",
+        startMs: 605000,
+        endMs: 645000,
+        selectionReason: "Two waves died at the tower during a base timing.",
+        evidenceSummary:
+          "Minion deaths at the top tower between 10:12 and 10:39 with no player proximity events.",
+        findingTitle: "Wave catch after reset",
+        coachingNote:
+          "Time recalls so you can catch the returning wave or use Teleport to meet it; two lost waves is a full item component at this stage.",
+        selected: false
+      },
+      {
+        windowType: "reset",
+        startMs: 850000,
+        endMs: 895000,
+        selectionReason:
+          "The recall at 14:10 was the last safe reset before the second Rift Herald spawn, and the Teleport decision inside it shaped the next two minutes.",
+        evidenceSummary:
+          "Recall at 14:10, walk-back path events, and the Herald fight starting at 14:41 with Teleport unused.",
+        findingTitle: "Teleport plan before Herald",
+        coachingNote:
+          "Decide walk versus Teleport before the recall ends; holding Teleport here keeps both the wave and the Herald trade alive.",
+        selected: true
+      },
+      {
+        windowType: "teamfight",
+        startMs: 1470000,
+        endMs: 1510000,
+        selectionReason: "Late arrival to the mid teamfight after side-lane pushing.",
+        evidenceSummary: "Fight events began at 24:34; your first combat event is 24:58.",
+        findingTitle: "Side-lane fight timing",
+        coachingNote:
+          "Start walking when the fight becomes likely, not when it starts; a top laner arriving twenty seconds late trades the whole side wave for nothing.",
+        selected: false
+      }
     ]
   },
   {
@@ -244,6 +317,57 @@ const fixtureRoleSeeds: readonly FixtureRoleSeed[] = [
         known: [],
         inferred: [],
         unknown: ["Actual gold state beyond item events is not claimed."]
+      }
+    ],
+    timelineEntries: [
+      {
+        windowType: "objective_setup",
+        startMs: 465000,
+        endMs: 500000,
+        selectionReason: "First dragon spawned while the jungle path was topside.",
+        evidenceSummary:
+          "Dragon taken by the enemy team at 08:04 with no allied damage events on it.",
+        findingTitle: "First dragon concession",
+        coachingNote:
+          "Path the second clear toward the first dragon spawn or trade it knowingly for topside camps plus a Herald look — conceding it without a trade loses tempo for free.",
+        selected: false
+      },
+      {
+        windowType: "death",
+        startMs: 800000,
+        endMs: 830000,
+        selectionReason: "Death in the enemy jungle without ally proximity.",
+        evidenceSummary:
+          "Death event at 13:37 in the enemy jungle quadrant with no allied participation events nearby.",
+        findingTitle: "Invade risk pricing",
+        coachingNote:
+          "Invade only off tracked timers or a numbers advantage; an untracked invade death hands the enemy jungler two free camps and the next objective.",
+        selected: false
+      },
+      {
+        windowType: "objective_setup",
+        startMs: 1170000,
+        endMs: 1215000,
+        selectionReason:
+          "The dragon spawn at 20:00 was the highest-swing objective window of the game, and the pathing decision at 19:30 decided whether smite pressure existed for it.",
+        evidenceSummary:
+          "Raptor camp start at 19:30 and dragon fight events beginning at 19:52 without your smite present.",
+        findingTitle: "Camp versus objective arrival",
+        coachingNote:
+          "Bank the camp and arrive 45 seconds early; smite pressure plus an entrance hold beats full camps and a late arrival.",
+        selected: true
+      },
+      {
+        windowType: "gold_swing",
+        startMs: 1630000,
+        endMs: 1675000,
+        selectionReason: "Cross-map trade resolved down two kills and a turret.",
+        evidenceSummary:
+          "Enemy team took a turret and three kills bot side while topside camps were farmed.",
+        findingTitle: "Cross-map trade math",
+        coachingNote:
+          "Before farming away from a brewing fight, count what the map trade costs; three kills and a turret is never paid for by two camps.",
+        selected: false
       }
     ]
   },
@@ -325,6 +449,57 @@ const fixtureRoleSeeds: readonly FixtureRoleSeed[] = [
         inferred: [],
         unknown: ["Enemy intent is not claimed from timeline data."]
       }
+    ],
+    timelineEntries: [
+      {
+        windowType: "lane_phase",
+        startMs: 340000,
+        endMs: 370000,
+        selectionReason: "Early CS gap opened during repeated short trades.",
+        evidenceSummary:
+          "CS delta events show a six-minion gap forming between 05:40 and 06:10.",
+        findingTitle: "Trade versus farm balance",
+        coachingNote:
+          "Take the trade only when the wave is already yours; mid priority starts from last-hits, not from poke tallies.",
+        selected: false
+      },
+      {
+        windowType: "reset",
+        startMs: 675000,
+        endMs: 710000,
+        selectionReason: "Recall without crashing left the wave in the enemy's control.",
+        evidenceSummary:
+          "Recall at 11:18 with the mid wave stalling outside your tower afterward.",
+        findingTitle: "Crash before reset",
+        coachingNote:
+          "Shove the wave into the tower before you base; a crash-less recall hands the enemy mid a free roam window on your timer.",
+        selected: false
+      },
+      {
+        windowType: "gold_swing",
+        startMs: 1325000,
+        endMs: 1370000,
+        selectionReason:
+          "The roam at 22:05 was the largest tempo swing of the mid game: the wave crash created a real window, but the timing inside it decided the bot skirmish.",
+        evidenceSummary:
+          "Mid wave crash at 21:48, river movement at 22:05, and an even bot-side skirmish at 22:19.",
+        findingTitle: "Roam shot clock",
+        coachingNote:
+          "Roam on the first seconds of the crash or convert priority into vision; a stale roam spends your lead on an even fight.",
+        selected: true
+      },
+      {
+        windowType: "teamfight",
+        startMs: 1820000,
+        endMs: 1860000,
+        selectionReason: "Face-check into fog before the Baron-side fight.",
+        evidenceSummary:
+          "Movement into unwarded river at 30:26 preceded the enemy engage events.",
+        findingTitle: "Fog discipline before Baron",
+        coachingNote:
+          "Hold priority and let a warded path open the river; mid controls the tempo by seeing first, not stepping first.",
+        selected: false
+      }
     ]
   },
   {
@@ -404,6 +579,57 @@ const fixtureRoleSeeds: readonly FixtureRoleSeed[] = [
         known: [],
         inferred: [],
         unknown: ["Enemy engage intent is not claimed from timeline data."]
+      }
+    ],
+    timelineEntries: [
+      {
+        windowType: "death",
+        startMs: 545000,
+        endMs: 575000,
+        selectionReason: "Overextension past river without lane vision.",
+        evidenceSummary:
+          "Death event at 09:22 past the river line with no active ward events nearby.",
+        findingTitle: "Spacing off vision",
+        coachingNote:
+          "Space off what you can see: without river vision, the safe spacing anchor is your own tower line, not the enemy wave.",
+        selected: false
+      },
+      {
+        windowType: "gold_swing",
+        startMs: 1050000,
+        endMs: 1085000,
+        selectionReason: "Two waves missed after the mid rotation.",
+        evidenceSummary:
+          "Missed minion events mid lane between 17:30 and 18:05 following the rotation.",
+        findingTitle: "Reset ledger protection",
+        coachingNote:
+          "Pair every rotation with a wave plan — push in first or accept the trade knowingly; unplanned missed waves undo the reset math.",
+        selected: false
+      },
+      {
+        windowType: "teamfight",
+        startMs: 1720000,
+        endMs: 1765000,
+        selectionReason:
+          "The Baron-flank fight at 28:40 was the game-deciding fight, and the entry angle after a full reset decided whether your item spike ever got to act.",
+        evidenceSummary:
+          "Reset completion at 28:12, arrival at 28:40, enemy engage at 28:47, and death before any attack events.",
+        findingTitle: "Post-reset spacing anchor",
+        coachingNote:
+          "Arrive on the off-angle behind your anchor so the first engage lands elsewhere; a fresh item spike only counts if it swings.",
+        selected: true
+      },
+      {
+        windowType: "teamfight",
+        startMs: 2050000,
+        endMs: 2090000,
+        selectionReason: "Second fight entered from the same angle as the frontline.",
+        evidenceSummary:
+          "Fight events at 34:14 show shared entry clustering with your frontline again.",
+        findingTitle: "Angle separation repeat",
+        coachingNote:
+          "Split one skirmish width from the frontline before the engage; spacing decisions repeat until practiced.",
+        selected: false
       }
     ]
   },
@@ -485,6 +711,56 @@ const fixtureRoleSeeds: readonly FixtureRoleSeed[] = [
         inferred: [],
         unknown: ["Actual shop decisions beyond item events are not claimed."]
       }
+    ],
+    timelineEntries: [
+      {
+        windowType: "death",
+        startMs: 495000,
+        endMs: 525000,
+        selectionReason: "Face-check death in river fog before the first drake window.",
+        evidenceSummary: "Death event at 08:31 entering unwarded river brush.",
+        findingTitle: "Safe-side warding line",
+        coachingNote:
+          "Ward the safe side first and trade fog checks only with a teammate covering; supports set vision lines, not coin flips.",
+        selected: false
+      },
+      {
+        windowType: "lane_phase",
+        startMs: 760000,
+        endMs: 790000,
+        selectionReason: "Roam timing left the lane during an enemy dive setup.",
+        evidenceSummary:
+          "Roam movement at 12:44 followed by a two-versus-one dive event bot at 12:58.",
+        findingTitle: "Roam window reading",
+        coachingNote:
+          "Roam when the wave protects your ADC — after a crash or on their reset; a roam into a dive window trades a ward for a death.",
+        selected: false
+      },
+      {
+        windowType: "objective_setup",
+        startMs: 1100000,
+        endMs: 1145000,
+        selectionReason:
+          "The dragon setup at 18:42 was the reviewed game's clearest support tempo window, and first-ward timing decided whether the entry was planned or improvised.",
+        evidenceSummary:
+          "Base exit at 18:20, dragon setup events near 18:35, and the first river ward at 18:49 from contested fog.",
+        findingTitle: "Pre-objective vision timer",
+        coachingNote:
+          "Treat 45 seconds before dragon as the ward deadline: safe line placed, then decide hover versus regroup.",
+        selected: true
+      },
+      {
+        windowType: "objective_setup",
+        startMs: 1550000,
+        endMs: 1590000,
+        selectionReason: "Baron-side vision placed after enemy control was established.",
+        evidenceSummary:
+          "Ward events on the Baron side at 26:12 followed immediately by enemy sweep events.",
+        findingTitle: "Vision tempo on Baron",
+        coachingNote:
+          "Sweep and re-ward on your team's approach path before the timer pressures the play; late wards feed the enemy's vision line instead.",
+        selected: false
+      }
     ]
   }
 ];
@@ -501,12 +777,56 @@ function fixtureMatchSummary(seed: FixtureRoleSeed): ReviewMatchSummary {
   };
 }
 
+function fixtureClock(milliseconds: number): string {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function fixtureTimestamp(startMs: number, endMs: number): string {
+  return `${fixtureClock(startMs)}-${fixtureClock(endMs)}`;
+}
+
+function fixtureEntryId(seed: FixtureRoleSeed, index: number): string {
+  return `rw-${seed.role}-${String(index + 1).padStart(2, "0")}`;
+}
+
+function fixtureMistakeTimeline(seed: FixtureRoleSeed): ReviewTimelineEntry[] {
+  return seed.timelineEntries.map((entry, index) => ({
+    entryId: fixtureEntryId(seed, index),
+    timestamp: fixtureTimestamp(entry.startMs, entry.endMs),
+    startMs: entry.startMs,
+    endMs: entry.endMs,
+    windowType: entry.windowType,
+    selectionReason: entry.selectionReason,
+    evidenceSummary: entry.evidenceSummary,
+    supportLabel: "timeline_supported",
+    selectedReviewedMoment: entry.selected
+  }));
+}
+
+function fixtureTimelineFindings(seed: FixtureRoleSeed): ReviewTimelineFinding[] {
+  return seed.timelineEntries.map((entry, index) => ({
+    entryId: fixtureEntryId(seed, index),
+    timestamp: fixtureTimestamp(entry.startMs, entry.endMs),
+    title: entry.findingTitle,
+    coachingNote: entry.coachingNote
+  }));
+}
+
 function fixtureSectionSupport(): Record<string, ReviewSectionSupport> {
   const support: Record<string, ReviewSectionSupport> = {};
   for (const sectionKey of evidenceTiedSectionKeys) {
     support[sectionKey] = {
       supportLabel: "timeline_supported",
       visibleLimits: [fixtureTimelineVisibleLimit]
+    };
+  }
+  for (const sectionKey of adviceSectionKeys) {
+    support[sectionKey] = {
+      supportLabel: "knowledge_based",
+      visibleLimits: [adviceSectionVisibleLimit]
     };
   }
   for (const sectionKey of knowledgeSectionKeys) {
@@ -556,6 +876,7 @@ function buildFixtureReport(
         selectionReason: seed.selectionReason,
         supportLabel: "timeline_supported"
       },
+      mistakeTimeline: fixtureMistakeTimeline(seed),
       coachVerdict: seed.verdict,
       primaryImprovement: {
         text: seed.improvementText,
@@ -588,9 +909,11 @@ function buildFixtureReport(
       },
       contextNotes: seed.contextNotes,
       modelSynthesis: {
-        promptVersion: "coach-card-synthesis-prompt-v2",
+        synthesisSchemaVersion: "coach-card-synthesis-v3",
+        promptVersion: "coach-card-synthesis-prompt-v3",
         providerKind: "test_fixture",
         sections: {
+          timelineFindings: fixtureTimelineFindings(seed),
           reviewedMoment: seed.reviewedMoment,
           coachVerdict: seed.verdict,
           whatHappened: seed.whatHappened,
