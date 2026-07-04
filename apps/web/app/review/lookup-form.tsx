@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 
-import type { ReviewLookupResult } from "./coach-api";
+import type { ReviewLookupResult, ReviewMatchSummary } from "./coach-api";
 import { reviewPlatformRoutes } from "./review-platforms";
 
 type LookupErrorState = {
@@ -70,6 +70,103 @@ function parseLookupError(status: number, payload: unknown): LookupErrorState {
   };
 }
 
+function reportUrl(
+  puuid: string,
+  platform: string,
+  match: ReviewMatchSummary,
+  depth: "general" | "deep"
+): string {
+  const base =
+    `/review/report?puuid=${encodeURIComponent(puuid)}` +
+    `&platform=${encodeURIComponent(platform)}` +
+    `&matchId=${encodeURIComponent(match.riotMatchId)}` +
+    `&depth=${depth}`;
+  return depth === "deep" ? `${base}&champion=${encodeURIComponent(match.champion)}` : base;
+}
+
+type DepthDialogProps = {
+  puuid: string;
+  platform: string;
+  match: ReviewMatchSummary;
+  onClose: () => void;
+};
+
+// The tier picker: opens when a match is chosen from the history synopsis.
+// Both tiers stay unlocked in the beta; the plan badges mark where the
+// paid split will land.
+function ReviewDepthDialog({ puuid, platform, match, onClose }: DepthDialogProps) {
+  return (
+    <div
+      aria-hidden="false"
+      className="rr-dialog-overlay"
+      data-ui="review-depth-dialog-overlay"
+      onClick={onClose}
+      role="presentation"
+    >
+      <div
+        aria-label="Choose the analysis depth for this match"
+        className="rr-dialog"
+        data-ui="review-depth-dialog"
+        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+      >
+        <p className="rr-dialog-eyebrow">Review this game</p>
+        <h3 className="rr-dialog-title" data-ui="review-depth-dialog-match">
+          {match.champion} · {roleLabel(match.role)} ·{" "}
+          <span className={match.win ? "rr-win" : "rr-loss"}>
+            {match.win ? "Victory" : "Defeat"}
+          </span>
+        </h3>
+        <p className="rr-dialog-sub">How deep should the coach go?</p>
+
+        <a
+          className="rr-depth-option"
+          data-ui="review-depth-general"
+          href={reportUrl(puuid, platform, match, "general")}
+        >
+          <span className="rr-depth-head">
+            <strong>General overview</strong>
+            <span className="rr-depth-badge">All plans</span>
+          </span>
+          <span className="rr-depth-desc">
+            The post-game data review: minute-by-minute timeline from Riot data,
+            timestamped coaching notes, and the coach&apos;s summary. Ready in
+            under a minute.
+          </span>
+        </a>
+
+        <a
+          className="rr-depth-option rr-depth-option-deep"
+          data-ui="review-depth-deep"
+          href={reportUrl(puuid, platform, match, "deep")}
+        >
+          <span className="rr-depth-head">
+            <strong>In-depth analysis — full VOD review</strong>
+            <span className="rr-depth-badge rr-depth-badge-pro">
+              Premium · free in beta
+            </span>
+          </span>
+          <span className="rr-depth-desc">
+            The coach watches your full replay frame by frame and merges what it
+            saw into every minute, plus a dedicated replay review of the most
+            instructive moments — the maximum-depth feedback. First run on a
+            game needs the capture host and takes a few minutes.
+          </span>
+        </a>
+
+        <button
+          className="rr-dialog-close"
+          data-ui="review-depth-close"
+          onClick={onClose}
+          type="button"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function LookupForm() {
   const [gameName, setGameName] = useState("");
   const [tagLine, setTagLine] = useState("");
@@ -77,6 +174,7 @@ export function LookupForm() {
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<ReviewLookupResult | null>(null);
   const [error, setError] = useState<LookupErrorState | null>(null);
+  const [depthDialogMatch, setDepthDialogMatch] = useState<ReviewMatchSummary | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -209,32 +307,64 @@ export function LookupForm() {
             data-ui="review-match-picker"
           >
             {result.matches.map((match) => (
-              <a
-                className="candidate-window-option"
+              <button
+                className="candidate-window-option rr-match-option-button"
                 data-champion={match.champion}
                 data-riot-match-id={match.riotMatchId}
                 data-role={match.role}
                 data-ui="review-match-option"
                 data-win={String(match.win)}
-                href={`/review/report?puuid=${encodeURIComponent(result.puuid)}&platform=${encodeURIComponent(result.platform)}&matchId=${encodeURIComponent(match.riotMatchId)}`}
                 key={match.riotMatchId}
+                onClick={() => setDepthDialogMatch(match)}
+                type="button"
               >
                 <span>
                   <strong>
                     {match.champion} · {roleLabel(match.role)}
                   </strong>
                   <small>
-                    {match.win ? "Victory" : "Defeat"} · {formatDuration(match.durationSec)} ·{" "}
-                    {formatPlayedAt(match.playedAt)} · {queueLabel(match.queueId)}
+                    <span
+                      className={match.win ? "rr-win" : "rr-loss"}
+                      data-ui="review-match-result"
+                    >
+                      {match.win ? "Victory" : "Defeat"}
+                    </span>{" "}
+                    · {formatDuration(match.durationSec)} · {formatPlayedAt(match.playedAt)} ·{" "}
+                    <span data-queue-id={String(match.queueId)} data-ui="review-match-queue">
+                      {queueLabel(match.queueId)}
+                    </span>
                   </small>
+                  {match.kills !== null && match.deaths !== null && match.assists !== null ? (
+                    <small className="match-statline" data-ui="review-match-kda">
+                      <strong>
+                        {match.kills} / {match.deaths} / {match.assists}
+                      </strong>{" "}
+                      KDA
+                      {match.cs !== null ? (
+                        <>
+                          {" · "}
+                          <strong>{match.cs}</strong> CS
+                        </>
+                      ) : null}
+                    </small>
+                  ) : null}
                 </span>
                 <span className="label" data-role={match.role} data-ui="review-match-role-badge">
                   {roleLabel(match.role)}
                 </span>
-              </a>
+              </button>
             ))}
           </div>
         </div>
+      ) : null}
+
+      {result !== null && depthDialogMatch !== null ? (
+        <ReviewDepthDialog
+          match={depthDialogMatch}
+          onClose={() => setDepthDialogMatch(null)}
+          platform={result.platform}
+          puuid={result.puuid}
+        />
       ) : null}
     </div>
   );

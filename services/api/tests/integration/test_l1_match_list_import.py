@@ -33,6 +33,7 @@ def test_match_list_import_endpoint_returns_import_shell__T_L1_IT_006(
         start: int,
         count: int,
         queue: int | None,
+        queue_type: str | None = None,
     ) -> MatchListImportResult:
         return MatchListImportResult(
             status="imported",
@@ -98,6 +99,7 @@ def test_match_list_import_endpoint_returns_riot_retry_plan__T_L1_IT_900(
         start: int,
         count: int,
         queue: int | None,
+        queue_type: str | None = None,
     ) -> MatchListImportResult:
         return MatchListImportResult(
             status="rate_limited",
@@ -144,6 +146,7 @@ def test_match_list_import_endpoint_maps_riot_error_without_secret_leak(
         start: int,
         count: int,
         queue: int | None,
+        queue_type: str | None = None,
     ) -> MatchListImportResult:
         raise RiotApiError("Riot API key is not configured", status_code=503)
 

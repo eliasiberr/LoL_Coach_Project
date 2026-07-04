@@ -44,9 +44,10 @@ export default function ReviewPage() {
           <SectionLabel className="eyebrow">Unverified preview</SectionLabel>
           <h1>Manual Riot ID lookup preview</h1>
           <p>
-            Enter a Riot ID to import up to five recent Ranked Solo/Duo matches
-            and build one post-game Coach Card for the selected participant in
-            any of the five roles.
+            Enter a Riot ID to list your last twenty ranked matches — Solo/Duo
+            and Flex, each labeled, like the Riot client — and build one
+            post-game Coach Card for the selected participant in any of the
+            five roles.
           </p>
           <p className="citation" data-ui="review-preview-limits">
             Manual lookup does not create durable memory, paid match history,

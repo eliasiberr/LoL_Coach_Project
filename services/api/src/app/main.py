@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.active_match_lockout import (
@@ -9,6 +10,7 @@ from app.active_match_lockout import (
     assert_post_game_source_session,
     post_game_http_exception,
 )
+from app.coach_notebook import build_coach_minute_notebook
 from app.model_synthesis import (
     build_model_synthesis_report_section,
     generate_model_coach_card_payload,
@@ -43,6 +45,7 @@ from app.review_window_selection import (
     select_review_window_for_vod_processing,
 )
 from app.riot import (
+    MIN_REVIEWABLE_GAME_DURATION_SECONDS,
     DerivedMatchCandidate,
     RiotApiError,
     RiotPlatformRoute,
@@ -56,6 +59,7 @@ from app.riot import (
     generate_timeline_candidate_claims,
     import_match_detail_and_timeline,
     import_match_list,
+    import_ranked_match_summaries,
     l1_riot_readiness,
     normalize_match_detail_subject_rows,
     pick_compact_eligible_matches,
@@ -85,6 +89,20 @@ from app.storage_contract import (
     private_bucket_policy_values,
 )
 from app.tenant import TenantScope, tenant_scope_from_headers
+from app.vod_observations import (
+    VodObservationValidationError,
+    get_vod_observation_evidence,
+    merge_vod_observations_into_notebook,
+    store_vod_observation_evidence,
+)
+from app.vod_review_jobs import (
+    VodReviewJobError,
+    claim_next_vod_review_job,
+    get_vod_review_job,
+    mark_vod_review_job_ready,
+    request_vod_review_job,
+    update_vod_review_job_progress,
+)
 
 
 class SourceDeletionObjectInput(BaseModel):
@@ -128,6 +146,17 @@ class MatchListImportRequest(BaseModel):
     start: int = Field(default=0, ge=0)
     count: int = Field(default=20, ge=1, le=100)
     queue: int | None = Field(default=420)
+    # Riot match-v5 `type` filter; "ranked" covers Solo/Duo (420) + Flex (440)
+    # in one recency-ordered list. Callers wanting both queues send
+    # queue=None + queue_type="ranked".
+    queue_type: Literal["ranked", "normal", "tourney", "tutorial"] | None = Field(default=None)
+
+
+class RankedMatchSummariesRequest(BaseModel):
+    puuid: str = Field(min_length=1, max_length=128)
+    platform_route: RiotPlatformRoute
+    # Mirrors the Riot client's 20-game match history page.
+    count: int = Field(default=20, ge=1, le=20)
 
 
 class MatchDetailTimelineImportRequest(BaseModel):
@@ -161,6 +190,12 @@ class DerivedReviewWindowsRequest(BaseModel):
     rank_context_source: str | None = Field(default=None, max_length=48)
     source_object_id: str | None = Field(default=None, max_length=128)
     synthesis_mode: Literal["deterministic", "model_with_fallback"] = "deterministic"
+    # Report tier: "auto" keeps the legacy behavior (merge VOD evidence when it
+    # happens to exist), "general" is the overview tier (post-game data only,
+    # no VOD review), "deep" is the in-depth tier (requires stored VOD
+    # observation evidence and runs the v8 subject-centric deep synthesis with
+    # the replay_review section).
+    analysis_depth: Literal["auto", "general", "deep"] = "auto"
 
 
 class CompactEligibleMatchPickerRequest(BaseModel):
@@ -457,6 +492,23 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    # The web layer renders {error_code, reason}; a bare 500 string body would
+    # surface as an unexplained dead report. Never leak one.
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error_code": "internal_error",
+            "reason": (
+                "the coaching backend hit an unexpected error while processing "
+                f"this request ({type(exc).__name__}); retrying may succeed"
+            ),
+            "post_game_only": True,
+        },
+    )
+
+
 def _assert_riot_post_game_request(
     request: DerivedReviewWindowsRequest,
     *,
@@ -604,6 +656,7 @@ def create_match_list_import(
             start=request.start,
             count=request.count,
             queue=request.queue,
+            queue_type=request.queue_type,
         )
     except RiotApiError as exc:
         raise HTTPException(
@@ -620,6 +673,234 @@ def create_match_list_import(
         "tenant_id": scope.tenant_id,
         "user_id": scope.user_id,
         **import_result.as_dict(),
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+class VodObservationEvidenceRequest(BaseModel):
+    # The full vod-observation-evidence-v1 payload from the replay worker.
+    evidence: dict[str, object]
+
+
+@app.post(
+    "/vod-replay/vod-observation-evidence",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-replay"],
+)
+def create_vod_observation_evidence(
+    request: VodObservationEvidenceRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        stored = store_vod_observation_evidence(request.evidence)
+    except VodObservationValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "error_code": "vod_observation_evidence_invalid",
+                "reason": exc.reason,
+                "post_game_only": True,
+            },
+        ) from exc
+
+    # A tracked in-depth analysis job for this match flips to ready.
+    mark_vod_review_job_ready(
+        str(request.evidence.get("riot_match_id", "")),
+        str(request.evidence.get("subject_puuid", "")),
+    )
+
+    return {
+        "layer": "L3",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "status": "vod_observation_evidence_stored",
+        **stored,
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+class VodReviewRequest(BaseModel):
+    riot_match_id: str = Field(min_length=1, max_length=128)
+    subject_puuid: str = Field(min_length=1, max_length=128)
+    subject_champion: str = Field(min_length=1, max_length=64)
+    platform_route: RiotPlatformRoute
+    # Match length from Riot data so the capture host can report an honest ETA.
+    expected_game_duration_s: float | None = Field(default=None, ge=60, le=7200)
+
+
+class VodReviewClaimRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=128)
+
+
+class VodReviewProgressRequest(BaseModel):
+    riot_match_id: str = Field(min_length=1, max_length=128)
+    subject_puuid: str = Field(min_length=1, max_length=128)
+    status: str = Field(min_length=1, max_length=48)
+    detail: str = Field(default="", max_length=400)
+    progress: dict[str, object] = Field(default_factory=lambda: {})
+    failure_code: str | None = Field(default=None, max_length=64)
+
+
+def _vod_review_job_http_error(exc: VodReviewJobError) -> HTTPException:
+    return HTTPException(
+        status_code=(
+            status.HTTP_404_NOT_FOUND
+            if exc.error_code == "vod_review_job_not_found"
+            else status.HTTP_422_UNPROCESSABLE_ENTITY
+        ),
+        detail={
+            "error_code": exc.error_code,
+            "reason": exc.reason,
+            "post_game_only": True,
+        },
+    )
+
+
+@app.post(
+    "/vod-review/requests",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-review"],
+)
+def create_vod_review_request(
+    request: VodReviewRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    evidence = get_vod_observation_evidence(request.riot_match_id, request.subject_puuid)
+    try:
+        job = request_vod_review_job(
+            riot_match_id=request.riot_match_id,
+            subject_puuid=request.subject_puuid,
+            subject_champion=request.subject_champion,
+            platform_route=request.platform_route.value,
+            evidence_already_stored=evidence is not None,
+            expected_game_duration_s=request.expected_game_duration_s,
+        )
+    except VodReviewJobError as exc:
+        raise _vod_review_job_http_error(exc) from exc
+
+    return {
+        "layer": "L3",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "status": "vod_review_job_tracked",
+        "job": job,
+        "evidence_ready": evidence is not None,
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.get("/vod-review/status", tags=["vod-review"])
+def get_vod_review_status(
+    riot_match_id: str,
+    subject_puuid: str,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    evidence = get_vod_observation_evidence(riot_match_id, subject_puuid)
+    job = get_vod_review_job(riot_match_id, subject_puuid)
+    return {
+        "layer": "L3",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "status": "vod_review_status",
+        "job": job,
+        "evidence_ready": evidence is not None,
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/vod-review/claims",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-review"],
+)
+def create_vod_review_claim(
+    request: VodReviewClaimRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        job = claim_next_vod_review_job(request.worker_id)
+    except VodReviewJobError as exc:
+        raise _vod_review_job_http_error(exc) from exc
+
+    return {
+        "layer": "L3",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "status": "vod_review_job_claimed" if job is not None else "no_requested_jobs",
+        "job": job,
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/vod-review/progress",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["vod-review"],
+)
+def create_vod_review_progress(
+    request: VodReviewProgressRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        job = update_vod_review_job_progress(
+            riot_match_id=request.riot_match_id,
+            subject_puuid=request.subject_puuid,
+            status=request.status,
+            detail=request.detail,
+            progress=request.progress,
+            failure_code=request.failure_code,
+        )
+    except VodReviewJobError as exc:
+        raise _vod_review_job_http_error(exc) from exc
+
+    return {
+        "layer": "L3",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        "status": "vod_review_progress_recorded",
+        "job": job,
+        "forbidden_surfaces_enabled": [],
+        "secrets_exposed": False,
+    }
+
+
+@app.post(
+    "/riot/ranked-match-summaries",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["riot"],
+)
+def create_ranked_match_summaries(
+    request: RankedMatchSummariesRequest,
+    scope: Annotated[TenantScope, Depends(tenant_scope_from_headers)],
+) -> dict[str, object]:
+    try:
+        summaries_result = import_ranked_match_summaries(
+            tenant_id=scope.tenant_id,
+            user_id=scope.user_id,
+            puuid=request.puuid,
+            platform_route=request.platform_route,
+            count=request.count,
+        )
+    except RiotApiError as exc:
+        raise HTTPException(
+            status_code=exc.status_code or status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "error_code": "riot_ranked_match_summaries_failed",
+                "reason": str(exc),
+                "post_game_only": True,
+            },
+        ) from exc
+
+    return {
+        "layer": "L1",
+        "tenant_id": scope.tenant_id,
+        "user_id": scope.user_id,
+        **summaries_result.as_dict(),
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }
@@ -1110,9 +1391,60 @@ def create_timeline_coach_card_report(
             user_match_subject=normalized_rows.user_match_subject,
             derived_result=derived_result,
         )
+        minute_notebook = build_coach_minute_notebook(
+            match_detail_payload=request.match_detail_payload,
+            timeline_payload=request.timeline_payload,
+            subject_puuid=request.subject_puuid,
+        )
+        # Remakes/early surrenders skip the VOD requirement and the model call
+        # entirely: the deterministic path blocks them with an honest
+        # match_too_short_to_review gate instead of erroring or capturing.
+        match_too_short = (
+            normalized_rows.match.game_duration_seconds
+            < MIN_REVIEWABLE_GAME_DURATION_SECONDS
+        )
+        vod_evidence = (
+            None
+            if request.analysis_depth == "general" or match_too_short
+            else get_vod_observation_evidence(
+                normalized_rows.match.riot_match_id,
+                request.subject_puuid,
+            )
+        )
+        if request.analysis_depth == "deep" and vod_evidence is None and not match_too_short:
+            # The deep tier is defined by the VOD review; without evidence the
+            # web app must drive the capture-host job flow first.
+            job = get_vod_review_job(
+                normalized_rows.match.riot_match_id, request.subject_puuid
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error_code": "vod_evidence_missing",
+                    "reason": (
+                        "in-depth analysis requires stored VOD observation "
+                        "evidence for this match; request a VOD review job and "
+                        "wait for the capture host to finish"
+                    ),
+                    "vod_review_job": job,
+                    "post_game_only": True,
+                },
+            )
+        if vod_evidence is not None:
+            minute_notebook = merge_vod_observations_into_notebook(
+                minute_notebook, vod_evidence
+            )
         model_synthesis_status = "deterministic_only"
         model_synthesis_fallback_reason: str | None = None
-        if request.synthesis_mode == "model_with_fallback":
+        if match_too_short:
+            synthesis_result = synthesize_timeline_coach_card_report(
+                tenant_id=scope.tenant_id,
+                user_id=scope.user_id,
+                candidate=candidate,
+                minute_notebook=minute_notebook,
+            )
+            model_synthesis_status = "model_skipped_match_too_short"
+        elif request.synthesis_mode == "model_with_fallback":
             claims_result = generate_timeline_candidate_claims(
                 tenant_id=scope.tenant_id,
                 user_id=scope.user_id,
@@ -1123,6 +1455,7 @@ def create_timeline_coach_card_report(
                     tenant_id=scope.tenant_id,
                     user_id=scope.user_id,
                     candidate=candidate,
+                    minute_notebook=minute_notebook,
                 )
                 model_synthesis_status = "model_skipped_claims_blocked"
             else:
@@ -1135,7 +1468,9 @@ def create_timeline_coach_card_report(
                 outcome = generate_model_coach_card_payload(
                     candidate=candidate,
                     claims=claims_result.candidate_claims,
+                    minute_notebook=minute_notebook,
                     context_notes=context_result.notes,
+                    analysis_depth=request.analysis_depth,
                 )
                 if outcome.model_report_payload is None:
                     synthesis_result = synthesize_timeline_coach_card_report(
@@ -1144,6 +1479,7 @@ def create_timeline_coach_card_report(
                         candidate=candidate,
                         candidate_claims=claims_result.candidate_claims,
                         context_notes=context_result.notes,
+                        minute_notebook=minute_notebook,
                     )
                     model_synthesis_status = outcome.status
                     model_synthesis_fallback_reason = outcome.fallback_reason
@@ -1162,6 +1498,7 @@ def create_timeline_coach_card_report(
                         context_notes=context_result.notes,
                         model_output_exempt_sections=outcome.exempt_section_keys,
                         model_synthesis_section=model_section,
+                        minute_notebook=minute_notebook,
                     )
                     if synthesis_result.coach_card_published:
                         model_synthesis_status = "model_synthesized"
@@ -1177,6 +1514,7 @@ def create_timeline_coach_card_report(
                                 candidate=candidate,
                                 candidate_claims=claims_result.candidate_claims,
                                 context_notes=context_result.notes,
+                                minute_notebook=minute_notebook,
                             )
                             model_synthesis_status = "model_blocked_fell_back"
                             model_synthesis_fallback_reason = "model_output_quality_gate_blocked"
@@ -1187,6 +1525,7 @@ def create_timeline_coach_card_report(
                 tenant_id=scope.tenant_id,
                 user_id=scope.user_id,
                 candidate=candidate,
+                minute_notebook=minute_notebook,
             )
     except RiotApiError as exc:
         raise HTTPException(
@@ -1207,6 +1546,8 @@ def create_timeline_coach_card_report(
         **synthesis_result.as_dict(),
         "model_synthesis_status": model_synthesis_status,
         "model_synthesis_fallback_reason": model_synthesis_fallback_reason,
+        "analysis_depth": request.analysis_depth,
+        "vod_evidence_used": vod_evidence is not None,
         "forbidden_surfaces_enabled": [],
         "secrets_exposed": False,
     }

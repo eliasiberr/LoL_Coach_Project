@@ -164,6 +164,10 @@ L2_TIMELINE_CANDIDATE_CLAIM_GATE_IDS: tuple[str, ...] = (
     "T-L2-CT-011",
 )
 
+# Remakes and early surrenders end before there is enough play to coach
+# honestly; the report blocks with an explanatory gate instead of erroring.
+MIN_REVIEWABLE_GAME_DURATION_SECONDS = 300
+
 L2_TIMELINE_REPORT_SCHEMA_VERSION = "l2.timeline-coach-card.v1"
 L2_TIMELINE_REVIEW_WINDOW_SCHEMA_VERSION = "l2.review-window.v1"
 L2_TIMELINE_FINDING_SCHEMA_VERSION = "l2.coaching-finding.v1"
@@ -351,13 +355,13 @@ def _normalized_rank_tier(rank_tier: str | None) -> str | None:
 
 def _role_key_for_participant(participant: "NormalizedMatchParticipantRow") -> str:
     subject_position = _ranked_subject_position(participant)
-    try:
-        return ROLE_BY_RIOT_POSITION[subject_position]
-    except KeyError as exc:
-        raise RiotApiError(
-            "subject participant is not mapped to a supported role",
-            status_code=422,
-        ) from exc
+    role = ROLE_BY_RIOT_POSITION.get(subject_position)
+    if role is None:
+        # Remake leftovers and AFK/DC data can leave the subject without a
+        # mapped position. Coach with role-neutral language instead of making
+        # the match unreviewable; taxonomy and habit lookups fall back safely.
+        return "unknown"
+    return role
 
 
 def _role_taxonomy_key_for_context(*, role: str, window_type: str | None = None) -> str:
@@ -1912,10 +1916,15 @@ def build_match_v5_match_ids_url(
     start: int = 0,
     count: int = 20,
     queue: int | None = 420,
+    queue_type: str | None = None,
 ) -> str:
-    query: dict[str, int] = {"start": start, "count": count}
+    query: dict[str, int | str] = {"start": start, "count": count}
     if queue is not None:
         query["queue"] = queue
+    if queue_type is not None:
+        # Riot's `type` filter (e.g. "ranked" = Solo/Duo 420 + Flex 440 in one
+        # recency-ordered list) composes with or replaces the single-queue filter.
+        query["type"] = queue_type
     return (
         f"https://{regional_route.value}.api.riotgames.com"
         f"/lol/match/v5/matches/by-puuid/{quote(puuid.strip(), safe='')}/ids"
@@ -1954,8 +1963,10 @@ def match_list_idempotency_key(
     start: int,
     count: int,
     queue: int | None,
+    queue_type: str | None = None,
 ) -> str:
     queue_value = "all" if queue is None else str(queue)
+    queue_type_value = "any" if queue_type is None else queue_type
     raw_key = "|".join(
         (
             "match-list",
@@ -1966,6 +1977,7 @@ def match_list_idempotency_key(
             str(start),
             str(count),
             queue_value,
+            queue_type_value,
         )
     )
     return sha256(raw_key.encode("utf-8")).hexdigest()
@@ -2103,6 +2115,18 @@ def _optional_string(payload: Mapping[str, object], key: str) -> str | None:
     return stripped_value if stripped_value else None
 
 
+def _position_string(payload: Mapping[str, object], key: str) -> str:
+    # Riot legitimately sends empty positions ("") for remakes, AFK/DC
+    # participants, and non-position modes. An empty position must degrade to
+    # role-unknown coaching, never make the match unreviewable.
+    value = payload.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise RiotApiError(f"Riot match detail payload has invalid string field: {key}")
+    return value.strip()
+
+
 def _optional_string_from_keys(payload: Mapping[str, object], keys: tuple[str, ...]) -> str | None:
     for key in keys:
         value = _optional_string(payload, key)
@@ -2208,8 +2232,8 @@ def normalize_match_participants(
                 team_id=_required_int(participant, "teamId"),
                 champion_id=_required_int(participant, "championId"),
                 champion_name=_required_string(participant, "championName"),
-                team_position=_required_string(participant, "teamPosition"),
-                individual_position=_required_string(participant, "individualPosition"),
+                team_position=_position_string(participant, "teamPosition"),
+                individual_position=_position_string(participant, "individualPosition"),
                 win=_required_bool(participant, "win"),
                 kills=_required_int(participant, "kills"),
                 deaths=_required_int(participant, "deaths"),
@@ -4400,9 +4424,31 @@ def synthesize_timeline_coach_card_report(
     context_notes: tuple[ReviewedMomentContextNote, ...] = (),
     model_output_exempt_sections: tuple[str, ...] = (),
     model_synthesis_section: Mapping[str, object] | None = None,
+    minute_notebook: Mapping[str, object] | None = None,
 ) -> TimelineCoachCardSynthesisResult:
     started_at = perf_counter()
     _assert_candidate_scope(tenant_id=tenant_id, user_id=user_id, candidate=candidate)
+    if candidate.match.game_duration_seconds < MIN_REVIEWABLE_GAME_DURATION_SECONDS:
+        return _blocked_timeline_coach_card_result(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            checks=(
+                _timeline_claim_quality_check(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    check_id="T-L2-CC-032",
+                    gate_class="timeline_evidence",
+                    error_code="match_too_short_to_review",
+                    reason=(
+                        "This match ended in under five minutes (remake or early "
+                        "surrender), so there is not enough play to review honestly."
+                    ),
+                ),
+            ),
+            positive_behavior_status="not_evaluated",
+            retry_actions=("pick_a_different_match",),
+            started_at=started_at,
+        )
     retry_actions: list[str] = []
     claims = candidate_claims
     if claims is None:
@@ -4513,6 +4559,12 @@ def synthesize_timeline_coach_card_report(
         retry_actions.append("rerank_and_collapse_low_impact_findings")
 
     if model_report_payload is not None:
+        # The minute notebook is deterministic reviewed evidence: its facts
+        # authorize the coaching vocabulary (wards, roams, waves, plates …)
+        # that model prose grounded in it legitimately uses.
+        notebook_text = (
+            _flatten_model_output_text(minute_notebook) if minute_notebook is not None else ""
+        )
         model_fact_validation = validate_timeline_model_output_facts(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -4520,7 +4572,9 @@ def synthesize_timeline_coach_card_report(
             claims=claims,
             model_output=model_report_payload,
             exempt_section_keys=model_output_exempt_sections,
-            additional_authorized_text=_context_notes_authorized_text(context_notes),
+            additional_authorized_text=(
+                f"{_context_notes_authorized_text(context_notes)} {notebook_text}"
+            ),
         )
         if not model_fact_validation.ok:
             retry_actions.append(_quality_retry_action(model_fact_validation.quality_checks))
@@ -4631,6 +4685,7 @@ def synthesize_timeline_coach_card_report(
         review_window=review_window,
         context_notes=context_notes,
         model_synthesis_section=model_synthesis_section,
+        minute_notebook=minute_notebook,
     )
     return TimelineCoachCardSynthesisResult(
         status="coach_card_published",
@@ -5714,6 +5769,7 @@ def _timeline_player_match_report(
     review_window: ReviewWindowRow,
     context_notes: tuple[ReviewedMomentContextNote, ...] = (),
     model_synthesis_section: Mapping[str, object] | None = None,
+    minute_notebook: Mapping[str, object] | None = None,
 ) -> PlayerMatchReportRow:
     input_digest = (
         candidate.derived_result.derived_metrics[0].input_digest
@@ -5827,6 +5883,8 @@ def _timeline_player_match_report(
         payload["reviewed_moment_context_notes"] = [note.as_dict() for note in context_notes]
     if model_synthesis_section is not None:
         payload["model_synthesis"] = dict(model_synthesis_section)
+    if minute_notebook is not None:
+        payload["minute_notebook"] = dict(minute_notebook)
     return PlayerMatchReportRow(
         id=normalized_row_id("player-match-report", candidate.user_match_subject.id, finding.id),
         tenant_id=finding.tenant_id,
@@ -6905,6 +6963,7 @@ def import_match_list(
     start: int = 0,
     count: int = 20,
     queue: int | None = 420,
+    queue_type: str | None = None,
     timeout_seconds: float = 5.0,
 ) -> MatchListImportResult:
     if start < 0:
@@ -6924,6 +6983,7 @@ def import_match_list(
         start=start,
         count=count,
         queue=queue,
+        queue_type=queue_type,
     )
     idempotency_key = match_list_idempotency_key(
         tenant_id=tenant_id,
@@ -6933,6 +6993,7 @@ def import_match_list(
         start=start,
         count=count,
         queue=queue,
+        queue_type=queue_type,
     )
     resolved_transport = transport if transport is not None else UrllibRiotAccountTransport()
     response = resolved_transport.get_json_response(
@@ -7132,6 +7193,230 @@ def import_match_detail_and_timeline(
         match_timeline_url=match_timeline_url,
         match_detail_snapshot=detail_snapshot,
         match_timeline_snapshot=timeline_snapshot,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RankedMatchSummary:
+    """Picker-grade summary of one ranked match for one subject: enough to
+    choose a game to review, without importing the (heavy) timeline."""
+
+    riot_match_id: str
+    queue_id: int | None
+    champion: str
+    team_position: str
+    win: bool | None
+    duration_seconds: int | None
+    game_creation_ms: int | None
+    kills: int | None
+    deaths: int | None
+    assists: int | None
+    cs: int | None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "riot_match_id": self.riot_match_id,
+            "queue_id": self.queue_id,
+            "champion": self.champion,
+            "team_position": self.team_position,
+            "win": self.win,
+            "duration_seconds": self.duration_seconds,
+            "game_creation_ms": self.game_creation_ms,
+            "kills": self.kills,
+            "deaths": self.deaths,
+            "assists": self.assists,
+            "cs": self.cs,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RankedMatchSummariesResult:
+    status: str
+    puuid: str
+    platform_route: str
+    regional_route: str
+    requested_count: int
+    matches: tuple[RankedMatchSummary, ...]
+    retry_after_seconds: int | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "status": self.status,
+            "puuid": self.puuid,
+            "platform_route": self.platform_route,
+            "regional_route": self.regional_route,
+            "requested_count": self.requested_count,
+            "matches": [summary.as_dict() for summary in self.matches],
+            "retry_after_seconds": self.retry_after_seconds,
+        }
+
+
+# Finished match details are immutable, so summaries cache indefinitely per
+# (match, subject); the cap only bounds memory for long-lived processes.
+_RANKED_MATCH_SUMMARY_CACHE_MAX_ENTRIES: Final[int] = 512
+_ranked_match_summary_cache: dict[tuple[str, str], RankedMatchSummary] = {}
+
+
+def clear_ranked_match_summary_cache() -> None:
+    _ranked_match_summary_cache.clear()
+
+
+def _ranked_match_summary_from_detail(
+    *,
+    riot_match_id: str,
+    detail_payload: Mapping[str, object],
+    puuid: str,
+) -> RankedMatchSummary:
+    info_object = detail_payload.get("info")
+    info: Mapping[str, object] = info_object if isinstance(info_object, Mapping) else {}
+    participants_object = info.get("participants")
+    participants = participants_object if isinstance(participants_object, list) else []
+    subject: Mapping[str, object] = {}
+    for raw_participant in participants:
+        if isinstance(raw_participant, Mapping) and raw_participant.get("puuid") == puuid:
+            subject = raw_participant
+            break
+    queue_id = info.get("queueId")
+    duration = info.get("gameDuration")
+    game_creation = info.get("gameCreation")
+    win = subject.get("win")
+    kills = subject.get("kills")
+    deaths = subject.get("deaths")
+    assists = subject.get("assists")
+    lane_cs = subject.get("totalMinionsKilled")
+    jungle_cs = subject.get("neutralMinionsKilled")
+    cs: int | None = None
+    if isinstance(lane_cs, int) or isinstance(jungle_cs, int):
+        cs = (lane_cs if isinstance(lane_cs, int) else 0) + (
+            jungle_cs if isinstance(jungle_cs, int) else 0
+        )
+    return RankedMatchSummary(
+        riot_match_id=riot_match_id,
+        queue_id=queue_id if isinstance(queue_id, int) else None,
+        champion=str(subject.get("championName") or "Unknown"),
+        team_position=str(subject.get("teamPosition") or ""),
+        win=win if isinstance(win, bool) else None,
+        duration_seconds=duration if isinstance(duration, int) else None,
+        game_creation_ms=game_creation if isinstance(game_creation, int) else None,
+        kills=kills if isinstance(kills, int) else None,
+        deaths=deaths if isinstance(deaths, int) else None,
+        assists=assists if isinstance(assists, int) else None,
+        cs=cs,
+    )
+
+
+def import_ranked_match_summaries(
+    *,
+    tenant_id: str,
+    user_id: str,
+    puuid: str,
+    platform_route: RiotPlatformRoute,
+    settings: ApiSettings | None = None,
+    transport: RiotAccountTransport | None = None,
+    count: int = 20,
+    timeout_seconds: float = 5.0,
+) -> RankedMatchSummariesResult:
+    """List the subject's recent ranked matches (Solo/Duo + Flex) and return
+    picker summaries from match details only — no timeline imports.
+
+    On a mid-run rate limit the summaries collected so far are returned with
+    status "rate_limited" so the picker can degrade to a shorter list instead
+    of failing outright.
+    """
+
+    list_result = import_match_list(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        puuid=puuid,
+        platform_route=platform_route,
+        settings=settings,
+        transport=transport,
+        start=0,
+        count=count,
+        queue=None,
+        queue_type="ranked",
+        timeout_seconds=timeout_seconds,
+    )
+    regional_route = REGIONAL_ROUTE_BY_PLATFORM[platform_route]
+    if list_result.status == "rate_limited":
+        return RankedMatchSummariesResult(
+            status="rate_limited",
+            puuid=puuid,
+            platform_route=platform_route.value,
+            regional_route=regional_route.value,
+            requested_count=count,
+            matches=(),
+            retry_after_seconds=list_result.retry_after_seconds,
+        )
+
+    resolved_settings = settings if settings is not None else ApiSettings()
+    riot_api_key = resolved_settings.riot_api_key
+    if riot_api_key is None or not riot_api_key.strip():
+        raise RiotApiError("Riot API key is not configured", status_code=503)
+    resolved_transport = transport if transport is not None else UrllibRiotAccountTransport()
+    headers = {"X-Riot-Token": riot_api_key.strip()}
+
+    summaries: list[RankedMatchSummary] = []
+    for riot_match_id in list_result.imported_match_ids:
+        cache_key = (riot_match_id, puuid)
+        cached = _ranked_match_summary_cache.get(cache_key)
+        if cached is not None:
+            summaries.append(cached)
+            continue
+        detail_url = build_match_v5_match_detail_url(
+            regional_route=regional_route,
+            riot_match_id=riot_match_id,
+        )
+        response = resolved_transport.get_json_response(
+            url=detail_url,
+            headers=headers,
+            timeout_seconds=timeout_seconds,
+        )
+        if response.status_code == 429:
+            retry_plan = _riot_rate_limit_retry_plan(
+                response=response,
+                endpoint_family="match_detail",
+                platform_route=platform_route,
+                regional_route=regional_route,
+                request_url_family="match-v5:match-detail",
+                idempotency_key=sha256(
+                    f"ranked-summaries|{tenant_id}|{user_id}|{riot_match_id}".encode()
+                ).hexdigest(),
+            )
+            return RankedMatchSummariesResult(
+                status="rate_limited",
+                puuid=puuid,
+                platform_route=platform_route.value,
+                regional_route=regional_route.value,
+                requested_count=count,
+                matches=tuple(summaries),
+                retry_after_seconds=retry_plan.retry_after_seconds,
+            )
+        if response.status_code >= 400:
+            raise RiotApiError(
+                "Riot ranked match summary import failed",
+                status_code=response.status_code,
+            )
+        payload_object: object = response.payload
+        if not isinstance(payload_object, Mapping):
+            raise RiotApiError("Riot ranked match summary import returned an invalid payload")
+        summary = _ranked_match_summary_from_detail(
+            riot_match_id=riot_match_id,
+            detail_payload=cast(Mapping[str, object], payload_object),
+            puuid=puuid,
+        )
+        if len(_ranked_match_summary_cache) >= _RANKED_MATCH_SUMMARY_CACHE_MAX_ENTRIES:
+            _ranked_match_summary_cache.clear()
+        _ranked_match_summary_cache[cache_key] = summary
+        summaries.append(summary)
+
+    return RankedMatchSummariesResult(
+        status="summaries_imported",
+        puuid=puuid,
+        platform_route=platform_route.value,
+        regional_route=regional_route.value,
+        requested_count=count,
+        matches=tuple(summaries),
     )
 
 

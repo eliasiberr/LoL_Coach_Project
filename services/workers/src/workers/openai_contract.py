@@ -578,7 +578,10 @@ class OpenAIResponsesProvider:
                 "openai_sdk_missing",
                 "The openai Python package is required for real Responses execution",
             ) from exc
-        return cast(OpenAIClient, OpenAI(api_key=resolved_api_key))
+        # Tier-1 accounts rate-limit hard (30k TPM); the SDK retries 429/5xx
+        # with exponential backoff so a burst does not silently downgrade a
+        # deep review to the deterministic fallback.
+        return cast(OpenAIClient, OpenAI(api_key=resolved_api_key, max_retries=4))
 
     def create_response(
         self,

@@ -7,7 +7,9 @@ from app.riot import (
     RiotPlatformRoute,
     RiotRegionalRoute,
     build_match_v5_match_ids_url,
+    clear_ranked_match_summary_cache,
     import_match_list,
+    import_ranked_match_summaries,
     match_list_idempotency_key,
 )
 from app.settings import ApiSettings
@@ -62,6 +64,48 @@ class TestL1MatchListImport(unittest.TestCase):
             "?start=5&count=10&queue=420",
             url,
         )
+
+    def test_match_v5_url_supports_ranked_type_covering_solo_and_flex__T_L1_IT_006B(
+        self,
+    ) -> None:
+        url = build_match_v5_match_ids_url(
+            regional_route=RiotRegionalRoute.EUROPE,
+            puuid="puuid-test",
+            start=0,
+            count=5,
+            queue=None,
+            queue_type="ranked",
+        )
+
+        self.assertEqual(
+            "https://europe.api.riotgames.com"
+            "/lol/match/v5/matches/by-puuid/puuid-test/ids"
+            "?start=0&count=5&type=ranked",
+            url,
+        )
+
+    def test_match_list_idempotency_key_varies_by_queue_type__T_L1_IT_900B(self) -> None:
+        ranked_key = match_list_idempotency_key(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            puuid="puuid-1",
+            regional_route=RiotRegionalRoute.AMERICAS,
+            start=0,
+            count=20,
+            queue=None,
+            queue_type="ranked",
+        )
+        untyped_key = match_list_idempotency_key(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            puuid="puuid-1",
+            regional_route=RiotRegionalRoute.AMERICAS,
+            start=0,
+            count=20,
+            queue=None,
+        )
+
+        self.assertNotEqual(ranked_key, untyped_key)
 
     def test_match_list_idempotency_key_is_scope_and_request_stable__T_L1_IT_900(
         self,
@@ -223,3 +267,107 @@ class TestL1MatchListImport(unittest.TestCase):
             )
 
         self.assertIsNone(transport.url)
+
+
+class RoutingRankedSummariesTransport:
+    """Serves the ranked id list and per-match details, recording every URL."""
+
+    def __init__(self) -> None:
+        self.urls: list[str] = []
+
+    def get_json_response(
+        self,
+        *,
+        url: str,
+        headers: Mapping[str, str],
+        timeout_seconds: float,
+    ) -> RiotJsonResponse:
+        self.urls.append(url)
+        if "/ids?" in url:
+            return RiotJsonResponse(
+                status_code=200,
+                headers={},
+                payload=["EUW1_1001", "EUW1_1002"],
+            )
+        riot_match_id = url.rsplit("/", 1)[-1]
+        queue_id = 420 if riot_match_id.endswith("1001") else 440
+        return RiotJsonResponse(
+            status_code=200,
+            headers={},
+            payload={
+                "metadata": {"matchId": riot_match_id},
+                "info": {
+                    "queueId": queue_id,
+                    "gameDuration": 2127,
+                    "gameCreation": 1_760_000_000_000,
+                    "participants": [
+                        {
+                            "puuid": "puuid-ranked-summaries",
+                            "championName": "Riven",
+                            "teamPosition": "JUNGLE",
+                            "win": queue_id == 420,
+                            "kills": 11,
+                            "deaths": 3,
+                            "assists": 6,
+                            "totalMinionsKilled": 42,
+                            "neutralMinionsKilled": 138,
+                        }
+                    ],
+                },
+            },
+        )
+
+
+class TestL1RankedMatchSummaries(unittest.TestCase):
+    def setUp(self) -> None:
+        clear_ranked_match_summary_cache()
+
+    def test_summaries_cover_both_ranked_queues_without_timeline_fetches(self) -> None:
+        transport = RoutingRankedSummariesTransport()
+        result = import_ranked_match_summaries(
+            tenant_id="tenant-1",
+            user_id="user-1",
+            puuid="puuid-ranked-summaries",
+            platform_route=RiotPlatformRoute.EUW1,
+            settings=ApiSettings(riot_api_key=configured_marker()),
+            transport=transport,
+            count=20,
+        )
+
+        self.assertEqual(result.status, "summaries_imported")
+        self.assertEqual(len(result.matches), 2)
+        self.assertEqual(result.matches[0].queue_id, 420)
+        self.assertEqual(result.matches[1].queue_id, 440)
+        self.assertEqual(result.matches[0].champion, "Riven")
+        self.assertEqual(result.matches[0].team_position, "JUNGLE")
+        self.assertTrue(result.matches[0].win)
+        self.assertFalse(result.matches[1].win)
+        self.assertEqual(result.matches[0].kills, 11)
+        self.assertEqual(result.matches[0].deaths, 3)
+        self.assertEqual(result.matches[0].assists, 6)
+        # CS = lane minions + jungle monsters.
+        self.assertEqual(result.matches[0].cs, 180)
+        # One id-list call with type=ranked, one detail call per match, and no
+        # timeline URLs at all.
+        self.assertIn("type=ranked", transport.urls[0])
+        self.assertEqual(len(transport.urls), 3)
+        self.assertFalse(any("timeline" in url for url in transport.urls))
+
+    def test_summaries_reuse_immutable_match_detail_cache(self) -> None:
+        transport = RoutingRankedSummariesTransport()
+        settings = ApiSettings(riot_api_key=configured_marker())
+        for _ in range(2):
+            result = import_ranked_match_summaries(
+                tenant_id="tenant-1",
+                user_id="user-1",
+                puuid="puuid-ranked-summaries",
+                platform_route=RiotPlatformRoute.EUW1,
+                settings=settings,
+                transport=transport,
+                count=20,
+            )
+            self.assertEqual(len(result.matches), 2)
+
+        # Second lookup refreshes the id list but serves details from cache:
+        # 3 calls for the first pass, then only the list call again.
+        self.assertEqual(len(transport.urls), 4)

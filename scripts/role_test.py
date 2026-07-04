@@ -160,18 +160,46 @@ def _render_markdown(report_response: dict[str, Any], match_meta: dict[str, Any]
     lines.append(str(habit.get("habit_text", "?")))
     lines.append("")
 
+    notebook = payload.get("minute_notebook") or {}
+    patterns = notebook.get("patterns") or {}
+    if patterns:
+        lines.append("## What the numbers say (deterministic patterns)")
+        for pattern_key, pattern in patterns.items():
+            summary = (pattern or {}).get("summary")
+            if summary:
+                lines.append(f"- **{pattern_key}**: {summary}")
+        lines.append("")
+
+    minute_notes = sections.get("minute_notes") or []
+    if minute_notes:
+        lines.append("## Minute-by-minute coach sheet")
+        for note in minute_notes:
+            lines.append(
+                f"- `{note.get('timestamp')}` **[{note.get('severity')}/"
+                f"{note.get('category')}]** {note.get('observation')}"
+            )
+            if note.get("why_it_matters"):
+                lines.append(f"  - Why it matters: {note.get('why_it_matters')}")
+            if note.get("better_play"):
+                lines.append(f"  - Do instead: {note.get('better_play')}")
+            if note.get("expected_outcome"):
+                lines.append(f"  - The payoff: {note.get('expected_outcome')}")
+        lines.append("")
+
     if sections:
         lines.append("## Model synthesis depth")
         ordered_keys = (
-            "what_happened",
-            "why_it_mattered",
-            "better_play",
-            "primary_improvement",
-            "positive_behavior",
-            "next_game_habit",
+            "game_summary",
+            "game_deciding_moment",
+            "top_priorities",
+            "laning_review",
+            "mid_late_review",
+            "role_specific_review",
             "matchup_guidance",
             "build_guidance",
-            "phase_guidance",
+            "positive_notes",
+            "primary_improvement",
+            "next_game_habit",
             "knowledge_based_notes",
         )
         for key in ordered_keys:
@@ -185,7 +213,13 @@ def _render_markdown(report_response: dict[str, Any], match_meta: dict[str, Any]
                 for sub_key, sub_value in value.items():
                     lines.append(f"- **{sub_key}**: {sub_value}")
             elif isinstance(value, list):
-                lines.extend(f"- {item}" for item in value)
+                for item in value:
+                    if isinstance(item, dict):
+                        lines.append(
+                            "- " + " | ".join(f"**{k}**: {v}" for k, v in item.items())
+                        )
+                    else:
+                        lines.append(f"- {item}")
             else:
                 lines.append(str(value))
             lines.append("")

@@ -38,3 +38,6 @@ redirect
 
 # bv (beads viewer) lock file
 .bv.lock
+
+# sqlite artifacts (belt-and-suspenders with *.db rules above)
+*.sqlite3*

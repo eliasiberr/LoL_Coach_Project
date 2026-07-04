@@ -24,6 +24,10 @@ export type ReviewMatchSummary = {
   durationSec: number;
   playedAt: string;
   queueId: number;
+  kills: number | null;
+  deaths: number | null;
+  assists: number | null;
+  cs: number | null;
 };
 
 export type ReviewLookupResult = {
@@ -78,11 +82,60 @@ export type ReviewTimelineEntry = {
   selectedReviewedMoment: boolean;
 };
 
-export type ReviewTimelineFinding = {
-  entryId: string;
+export type ReviewMinuteNote = {
+  minute: number;
+  timestamp: string;
+  category: string;
+  severity: string;
+  observation: string;
+  whyItMatters: string;
+  betterPlay: string;
+  expectedOutcome: string;
+};
+
+export type ReviewLaningReview = {
+  matchupDynamic: string;
+  earlyGamePlan: string;
+  howYouPlayedIt: string;
+  biggestLaningFix: string;
+};
+
+export type ReviewGameDecidingMoment = {
   timestamp: string;
   title: string;
-  coachingNote: string;
+  whatHappened: string;
+  whyItMattered: string;
+  betterPlay: string;
+};
+
+export type ReviewTopPriority = {
+  title: string;
+  why: string;
+  howToPractice: string;
+};
+
+// Report tiers: "general" = post-game data only, "deep" = full VOD review,
+// "auto" = legacy behavior (VOD facts merge when evidence happens to exist).
+export const reviewAnalysisDepths = ["auto", "general", "deep"] as const;
+
+export type ReviewAnalysisDepth = (typeof reviewAnalysisDepths)[number];
+
+export function isReviewAnalysisDepth(value: string): value is ReviewAnalysisDepth {
+  return (reviewAnalysisDepths as readonly string[]).includes(value);
+}
+
+export type ReviewReplayMoment = {
+  timestamp: string;
+  title: string;
+  whatTheReplayShows: string;
+  whyItMatters: string;
+  betterPlay: string;
+  expectedOutcome: string;
+};
+
+export type ReviewRoleSpecificReview = {
+  focus: string;
+  notes: string[];
 };
 
 export type ReviewModelSynthesisView = {
@@ -90,25 +143,74 @@ export type ReviewModelSynthesisView = {
   promptVersion: string;
   providerKind: string;
   sections: {
-    timelineFindings: ReviewTimelineFinding[];
-    reviewedMoment: string;
+    minuteNotes: ReviewMinuteNote[];
+    gameDecidingMoment: ReviewGameDecidingMoment | null;
     coachVerdict: string;
-    whatHappened: string;
-    macroReasoning: string;
-    microReasoning: string;
-    betterPlay: string;
-    primaryImprovement: string;
-    positiveBehavior: string;
-    nextGameHabit: string;
+    gameSummary: string;
+    topPriorities: ReviewTopPriority[];
+    laningReview: ReviewLaningReview | null;
+    midLateReview: string;
+    roleSpecificReview: ReviewRoleSpecificReview | null;
     matchupGuidance: string;
     buildGuidance: string;
-    earlyGame: string;
-    midGame: string;
-    lateGame: string;
+    positiveNotes: string[];
+    primaryImprovement: string;
+    nextGameHabit: string;
     knowledgeBasedNotes: string[];
     evidenceRefs: string[];
+    // Deep tier only (synthesis schema v6): moments actually watched on the
+    // replay. Empty on the general tier.
+    replayReview: ReviewReplayMoment[];
   };
   sectionSupport: Record<string, ReviewSectionSupport>;
+};
+
+export type NotebookFact = {
+  ms: number;
+  timestamp: string;
+  category: string;
+  basis: string;
+  text: string;
+};
+
+export type NotebookSnapshot = {
+  at: string;
+  cs: number | null;
+  level: number | null;
+  totalGold: number | null;
+  unspentGold: number | null;
+  positionRegion: string | null;
+  opponentLevel: number | null;
+  csDiff: number | null;
+  goldDiff: number | null;
+  xpDiff: number | null;
+  champDamageDealt: number | null;
+  damageTaken: number | null;
+  opponentChampDamageDealt: number | null;
+};
+
+export type NotebookMinute = {
+  minute: number;
+  label: string;
+  startMs: number;
+  endMs: number;
+  snapshot: NotebookSnapshot | null;
+  facts: NotebookFact[];
+};
+
+export type NotebookPattern = {
+  key: string;
+  summary: string;
+};
+
+export type ReviewMinuteNotebook = {
+  status: string;
+  subjectChampion: string;
+  subjectRole: string;
+  laneOpponentChampion: string | null;
+  minutes: NotebookMinute[];
+  patterns: NotebookPattern[];
+  dataNotes: string[];
 };
 
 export type ReviewReportDetails = {
@@ -150,6 +252,7 @@ export type ReviewReportDetails = {
   };
   contextNotes: ReviewContextNoteView[];
   modelSynthesis: ReviewModelSynthesisView | null;
+  minuteNotebook: ReviewMinuteNotebook | null;
 };
 
 export type ReviewReportView = {
@@ -163,7 +266,28 @@ export type ReviewReportView = {
   match: ReviewMatchSummary | null;
   puuid: string;
   platform: ReviewPlatformRoute;
+  analysisDepth: ReviewAnalysisDepth;
+  vodEvidenceUsed: boolean;
   report: ReviewReportDetails | null;
+};
+
+export type VodReviewJobView = {
+  status: string;
+  detail: string;
+  failureCode: string | null;
+  framesCaptured: number | null;
+  framesAnalyzed: number | null;
+  framesTotal: number | null;
+  gameTimeS: number | null;
+  speedX: number | null;
+  etaS: number | null;
+  updatedAt: string;
+};
+
+export type VodReviewStatusView = {
+  mode: CoachApiMode;
+  evidenceReady: boolean;
+  job: VodReviewJobView | null;
 };
 
 export class CoachApiError extends Error {
@@ -267,6 +391,16 @@ function coachApiErrorFromResponse(status: number, payload: unknown): CoachApiEr
       retryAfterSeconds: asNullableNumber(detail.retry_after_seconds)
     });
   }
+  // Riot rejects the key itself with 401/403 — for development keys this
+  // almost always means the daily key expired.
+  if ((status === 401 || status === 403) && errorCode.startsWith("riot_")) {
+    return new CoachApiError({
+      code: "riot_api_key_rejected",
+      message:
+        "Riot rejected the configured API key (development keys expire daily). Refresh RIOT_API_KEY, restart the API, and retry.",
+      status
+    });
+  }
   if (status === 404 && errorCode === "riot_puuid_resolution_failed") {
     return new CoachApiError({
       code: "riot_account_not_found",
@@ -319,6 +453,48 @@ async function postCoachApi(
     payload = null;
   }
 
+  if (!response.ok) {
+    throw coachApiErrorFromResponse(response.status, payload);
+  }
+  return asObject(payload);
+}
+
+async function getCoachApi(
+  path: string,
+  params: Record<string, string>,
+  timeoutMs: number = defaultCoachApiTimeoutMs
+): Promise<JsonObject> {
+  const baseUrl = coachApiBaseUrl();
+  const query = new URLSearchParams(params).toString();
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}${path}?${query}`, {
+      method: "GET",
+      headers: coachApiHeaders(),
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new CoachApiError({
+        code: "coach_api_timeout",
+        message: `The coaching backend did not answer within ${Math.round(timeoutMs / 1000)}s. Retry once it is responsive.`,
+        status: 504
+      });
+    }
+    throw new CoachApiError({
+      code: "coach_api_unreachable",
+      message: `The coaching backend at ${baseUrl} is not reachable. Start the FastAPI service or set COACH_API_BASE_URL.`,
+      status: 502
+    });
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
   if (!response.ok) {
     throw coachApiErrorFromResponse(response.status, payload);
   }
@@ -378,6 +554,65 @@ function writeCachedMatchPayloads(
   return entry;
 }
 
+// Built report views are cached briefly so the PDF export renders the exact
+// report the user just viewed instead of re-running model synthesis (which is
+// slow, costs an OpenAI call, and could word things differently).
+type CachedReportView = {
+  view: ReviewReportView;
+  expiresAtMs: number;
+};
+
+const reportViewCacheTtlMs = 10 * 60 * 1000;
+
+const reportCacheHost = globalThis as typeof globalThis & {
+  __coachReviewReportViewCache?: Map<string, CachedReportView>;
+};
+
+function reportViewCache(): Map<string, CachedReportView> {
+  reportCacheHost.__coachReviewReportViewCache ??= new Map();
+  return reportCacheHost.__coachReviewReportViewCache;
+}
+
+function reportViewCacheKey(input: {
+  puuid: string;
+  platform: ReviewPlatformRoute;
+  matchId: string;
+  depth?: ReviewAnalysisDepth;
+}): string {
+  return `${input.puuid}:${input.platform}:${input.matchId}:${input.depth ?? "auto"}`;
+}
+
+// Concurrent identical report builds (the deep pre-warm call racing the page
+// render, or two open tabs) share one in-flight promise so model synthesis
+// never runs twice for the same report.
+const pendingReportBuildsHost = globalThis as typeof globalThis & {
+  __coachReviewPendingReportBuilds?: Map<string, Promise<ReviewReportView>>;
+};
+
+function pendingReportBuilds(): Map<string, Promise<ReviewReportView>> {
+  pendingReportBuildsHost.__coachReviewPendingReportBuilds ??= new Map();
+  return pendingReportBuildsHost.__coachReviewPendingReportBuilds;
+}
+
+function readCachedReportView(input: {
+  puuid: string;
+  platform: ReviewPlatformRoute;
+  matchId: string;
+  depth?: ReviewAnalysisDepth;
+}): ReviewReportView | null {
+  const cache = reportViewCache();
+  const cacheKey = reportViewCacheKey(input);
+  const entry = cache.get(cacheKey);
+  if (entry === undefined) {
+    return null;
+  }
+  if (entry.expiresAtMs < Date.now()) {
+    cache.delete(cacheKey);
+    return null;
+  }
+  return entry.view;
+}
+
 async function importMatchDetailTimeline(input: {
   puuid: string;
   riotMatchId: string;
@@ -421,6 +656,8 @@ function extractMatchSummary(
   const subject = participants.find((participant) => asString(participant.puuid) === puuid);
   const teamPosition = asString(subject?.teamPosition).trim().toUpperCase();
   const gameCreationMs = asNumber(info.gameCreation, 0);
+  const laneCs = asNullableNumber(subject?.totalMinionsKilled);
+  const jungleCs = asNullableNumber(subject?.neutralMinionsKilled);
 
   return {
     riotMatchId,
@@ -429,7 +666,11 @@ function extractMatchSummary(
     win: asBoolean(subject?.win, false),
     durationSec: asNumber(info.gameDuration, 0),
     playedAt: gameCreationMs > 0 ? new Date(gameCreationMs).toISOString() : "",
-    queueId: asNumber(info.queueId, 0)
+    queueId: asNumber(info.queueId, 0),
+    kills: asNullableNumber(subject?.kills),
+    deaths: asNullableNumber(subject?.deaths),
+    assists: asNullableNumber(subject?.assists),
+    cs: laneCs !== null || jungleCs !== null ? (laneCs ?? 0) + (jungleCs ?? 0) : null
   };
 }
 
@@ -456,41 +697,53 @@ export async function lookupReviewCandidates(input: {
     });
   }
 
-  const matchList = await postCoachApi("/riot/match-list-imports", {
-    puuid,
-    platform_route: input.platform,
-    start: 0,
-    count: 5,
-    queue: 420
-  });
-  if (asString(matchList.status) === "rate_limited") {
+  // One backend call returns picker summaries for the last 20 ranked games
+  // (Solo/Duo + Flex, like the Riot client) from match details only — the
+  // heavy timeline import happens later, for the one match actually opened.
+  const summariesResponse = await postCoachApi(
+    "/riot/ranked-match-summaries",
+    {
+      puuid,
+      platform_route: input.platform,
+      count: 20
+    },
+    60_000
+  );
+  const summaryRows = asObjectArray(summariesResponse.matches);
+  if (asString(summariesResponse.status) === "rate_limited" && summaryRows.length === 0) {
     throw new CoachApiError({
       code: "riot_rate_limited",
       message: "Riot match history is rate limited. Wait a moment and retry the lookup.",
       status: 429,
-      retryAfterSeconds: asNullableNumber(matchList.retry_after_seconds)
+      retryAfterSeconds: asNullableNumber(summariesResponse.retry_after_seconds)
     });
   }
-  const matchIds = asStringArray(matchList.imported_match_ids);
-  if (matchIds.length === 0) {
+  if (summaryRows.length === 0) {
     throw new CoachApiError({
       code: "no_recent_ranked_matches",
       message:
-        "No recent Ranked Solo/Duo matches were found for that Riot ID on the selected platform.",
+        "No recent ranked matches (Solo/Duo or Flex) were found for that Riot ID on the selected platform.",
       status: 404
     });
   }
 
-  // Fetch match details sequentially to stay friendly to Riot rate limits.
-  const matches: ReviewMatchSummary[] = [];
-  for (const riotMatchId of matchIds) {
-    const payloads = await importMatchDetailTimeline({
-      puuid,
-      riotMatchId,
-      platform: input.platform
-    });
-    matches.push(extractMatchSummary(payloads.matchDetailPayload, puuid, riotMatchId));
-  }
+  const matches: ReviewMatchSummary[] = summaryRows.map((row) => {
+    const teamPosition = asString(row.team_position).trim().toUpperCase();
+    const gameCreationMs = asNumber(row.game_creation_ms, 0);
+    return {
+      riotMatchId: asString(row.riot_match_id),
+      champion: asString(row.champion, "Unknown champion"),
+      role: teamPositionToRole[teamPosition] ?? "unknown",
+      win: asBoolean(row.win, false),
+      durationSec: asNumber(row.duration_seconds, 0),
+      playedAt: gameCreationMs > 0 ? new Date(gameCreationMs).toISOString() : "",
+      queueId: asNumber(row.queue_id, 0),
+      kills: asNullableNumber(row.kills),
+      deaths: asNullableNumber(row.deaths),
+      assists: asNullableNumber(row.assists),
+      cs: asNullableNumber(row.cs)
+    };
+  });
 
   return {
     mode: "live",
@@ -533,8 +786,9 @@ function normalizeModelSynthesis(payload: JsonObject): ReviewModelSynthesisView 
     return null;
   }
   const sectionsRaw = asObject(modelSynthesisRaw.sections);
-  const whyItMattered = asObject(sectionsRaw.why_it_mattered);
-  const phaseGuidance = asObject(sectionsRaw.phase_guidance);
+  const decidingRaw = asObject(sectionsRaw.game_deciding_moment);
+  const roleReviewRaw = asObject(sectionsRaw.role_specific_review);
+  const laningReviewRaw = asObject(sectionsRaw.laning_review);
 
   const sectionSupport: Record<string, ReviewSectionSupport> = {};
   for (const [sectionKey, rawSupport] of Object.entries(
@@ -552,30 +806,133 @@ function normalizeModelSynthesis(payload: JsonObject): ReviewModelSynthesisView 
     promptVersion: asString(modelSynthesisRaw.prompt_version),
     providerKind: asString(modelSynthesisRaw.provider_kind),
     sections: {
-      timelineFindings: asObjectArray(sectionsRaw.timeline_findings).map((finding) => ({
-        entryId: asString(finding.entry_id),
-        timestamp: asString(finding.timestamp),
-        title: asString(finding.title),
-        coachingNote: asString(finding.coaching_note)
+      minuteNotes: asObjectArray(sectionsRaw.minute_notes).map((note) => ({
+        minute: asNumber(note.minute, 0),
+        timestamp: asString(note.timestamp),
+        category: asString(note.category, "general"),
+        severity: asString(note.severity, "info"),
+        observation: asString(note.observation),
+        whyItMatters: asString(note.why_it_matters),
+        betterPlay: asString(note.better_play),
+        expectedOutcome: asString(note.expected_outcome)
       })),
-      reviewedMoment: asString(sectionsRaw.reviewed_moment),
+      gameDecidingMoment:
+        Object.keys(decidingRaw).length > 0
+          ? {
+              timestamp: asString(decidingRaw.timestamp),
+              title: asString(decidingRaw.title),
+              whatHappened: asString(decidingRaw.what_happened),
+              whyItMattered: asString(decidingRaw.why_it_mattered),
+              betterPlay: asString(decidingRaw.better_play)
+            }
+          : null,
       coachVerdict: asString(sectionsRaw.coach_verdict),
-      whatHappened: asString(sectionsRaw.what_happened),
-      macroReasoning: asString(whyItMattered.macro_reasoning),
-      microReasoning: asString(whyItMattered.micro_reasoning),
-      betterPlay: asString(sectionsRaw.better_play),
-      primaryImprovement: asString(sectionsRaw.primary_improvement),
-      positiveBehavior: asString(sectionsRaw.positive_behavior),
-      nextGameHabit: asString(sectionsRaw.next_game_habit),
+      gameSummary: asString(sectionsRaw.game_summary),
+      topPriorities: asObjectArray(sectionsRaw.top_priorities).map((priority) => ({
+        title: asString(priority.title),
+        why: asString(priority.why),
+        howToPractice: asString(priority.how_to_practice)
+      })),
+      laningReview:
+        Object.keys(laningReviewRaw).length > 0
+          ? {
+              matchupDynamic: asString(laningReviewRaw.matchup_dynamic),
+              earlyGamePlan: asString(laningReviewRaw.early_game_plan),
+              howYouPlayedIt: asString(laningReviewRaw.how_you_played_it),
+              biggestLaningFix: asString(laningReviewRaw.biggest_laning_fix)
+            }
+          : null,
+      midLateReview: asString(sectionsRaw.mid_late_review),
+      roleSpecificReview:
+        Object.keys(roleReviewRaw).length > 0
+          ? {
+              focus: asString(roleReviewRaw.focus),
+              notes: asStringArray(roleReviewRaw.notes)
+            }
+          : null,
       matchupGuidance: asString(sectionsRaw.matchup_guidance),
       buildGuidance: asString(sectionsRaw.build_guidance),
-      earlyGame: asString(phaseGuidance.early_game),
-      midGame: asString(phaseGuidance.mid_game),
-      lateGame: asString(phaseGuidance.late_game),
+      positiveNotes: asStringArray(sectionsRaw.positive_notes),
+      primaryImprovement: asString(sectionsRaw.primary_improvement),
+      nextGameHabit: asString(sectionsRaw.next_game_habit),
       knowledgeBasedNotes: asStringArray(sectionsRaw.knowledge_based_notes),
-      evidenceRefs: asStringArray(sectionsRaw.evidence_refs)
+      evidenceRefs: asStringArray(sectionsRaw.evidence_refs),
+      replayReview: asObjectArray(sectionsRaw.replay_review).map((moment) => ({
+        timestamp: asString(moment.timestamp),
+        title: asString(moment.title),
+        whatTheReplayShows: asString(moment.what_the_replay_shows),
+        whyItMatters: asString(moment.why_it_matters),
+        betterPlay: asString(moment.better_play),
+        expectedOutcome: asString(moment.expected_outcome)
+      }))
     },
     sectionSupport
+  };
+}
+
+function asNullableNumberField(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function normalizeMinuteNotebook(payload: JsonObject): ReviewMinuteNotebook | null {
+  const notebookRaw = asObject(payload.minute_notebook);
+  if (Object.keys(notebookRaw).length === 0) {
+    return null;
+  }
+  const subject = asObject(notebookRaw.subject);
+  const opponent = asObject(notebookRaw.lane_opponent);
+  const patterns: NotebookPattern[] = [];
+  for (const [key, rawPattern] of Object.entries(asObject(notebookRaw.patterns))) {
+    const summary = asString(asObject(rawPattern).summary);
+    if (summary !== "") {
+      patterns.push({ key, summary });
+    }
+  }
+  return {
+    status: asString(notebookRaw.status, "built"),
+    subjectChampion: asString(subject.champion, "Unknown"),
+    subjectRole: asString(subject.role, "unknown"),
+    laneOpponentChampion:
+      Object.keys(opponent).length > 0 ? asString(opponent.champion) || null : null,
+    minutes: asObjectArray(notebookRaw.minutes).map((minute) => {
+      const snapshotRaw = asObject(minute.snapshot);
+      const snapshot: NotebookSnapshot | null =
+        Object.keys(snapshotRaw).length > 0
+          ? {
+              at: asString(snapshotRaw.at),
+              cs: asNullableNumberField(snapshotRaw.cs),
+              level: asNullableNumberField(snapshotRaw.level),
+              totalGold: asNullableNumberField(snapshotRaw.total_gold),
+              unspentGold: asNullableNumberField(snapshotRaw.unspent_gold),
+              positionRegion: asNullableString(snapshotRaw.position_region),
+              opponentLevel: asNullableNumberField(snapshotRaw.opponent_level),
+              csDiff: asNullableNumberField(snapshotRaw.cs_diff),
+              goldDiff: asNullableNumberField(snapshotRaw.gold_diff),
+              xpDiff: asNullableNumberField(snapshotRaw.xp_diff),
+              champDamageDealt: asNullableNumberField(snapshotRaw.champ_damage_dealt),
+              damageTaken: asNullableNumberField(snapshotRaw.damage_taken),
+              opponentChampDamageDealt: asNullableNumberField(
+                snapshotRaw.opponent_champ_damage_dealt
+              )
+            }
+          : null;
+      return {
+        minute: asNumber(minute.minute, 0),
+        label: asString(minute.label),
+        startMs: asNumber(minute.start_ms, 0),
+        endMs: asNumber(minute.end_ms, 0),
+        snapshot,
+        facts: asObjectArray(minute.facts).map((fact) => ({
+          ms: asNumber(fact.ms, 0),
+          timestamp: asString(fact.timestamp),
+          category: asString(fact.category, "general"),
+          basis: asString(fact.basis, "event"),
+          text: asString(fact.text)
+        }))
+      };
+    }),
+    patterns,
+    dataNotes: asStringArray(notebookRaw.data_notes)
   };
 }
 
@@ -588,10 +945,11 @@ function normalizeReportPayload(
   const dataReceipt = asObject(payload.data_receipt);
   const habit = asObject(coachCard.primary_next_game_habit);
   const modelSynthesis = normalizeModelSynthesis(payload);
+  const minuteNotebook = normalizeMinuteNotebook(payload);
   const modelSections = modelSynthesis?.sections ?? null;
   const modelVerdict = modelSections?.coachVerdict ?? "";
   const modelImprovement = modelSections?.primaryImprovement ?? "";
-  const modelPositive = modelSections?.positiveBehavior ?? "";
+  const modelPositive = modelSections?.positiveNotes?.[0] ?? "";
   const modelHabit = modelSections?.nextGameHabit ?? "";
 
   return {
@@ -658,7 +1016,8 @@ function normalizeReportPayload(
       inferred: asStringArray(note.inferred),
       unknown: asStringArray(note.unknown)
     })),
-    modelSynthesis
+    modelSynthesis,
+    minuteNotebook
   };
 }
 
@@ -667,6 +1026,7 @@ function normalizeReportResponse(input: {
   match: ReviewMatchSummary;
   puuid: string;
   platform: ReviewPlatformRoute;
+  depth: ReviewAnalysisDepth;
 }): ReviewReportView {
   const { response } = input;
   const coachingClaims = asObjectArray(response.coaching_claims);
@@ -676,6 +1036,7 @@ function normalizeReportResponse(input: {
     coachCardPublished && Object.keys(reportPayload).length > 0
       ? normalizeReportPayload(reportPayload, coachingClaims)
       : null;
+  const analysisDepthRaw = asString(response.analysis_depth, input.depth);
 
   return {
     mode: "live",
@@ -695,6 +1056,8 @@ function normalizeReportResponse(input: {
     match: input.match,
     puuid: input.puuid,
     platform: input.platform,
+    analysisDepth: isReviewAnalysisDepth(analysisDepthRaw) ? analysisDepthRaw : input.depth,
+    vodEvidenceUsed: asBoolean(response.vod_evidence_used),
     report
   };
 }
@@ -703,9 +1066,11 @@ export async function buildReviewReport(input: {
   puuid: string;
   platform: ReviewPlatformRoute;
   matchId: string;
+  depth?: ReviewAnalysisDepth;
 }): Promise<ReviewReportView> {
+  const depth: ReviewAnalysisDepth = input.depth ?? "auto";
   if (getCoachApiMode() === "fixture") {
-    const fixture = fixtureReviewReport(input);
+    const fixture = fixtureReviewReport({ ...input, depth });
     if (fixture === null) {
       throw new CoachApiError({
         code: "unknown_fixture_match",
@@ -717,39 +1082,169 @@ export async function buildReviewReport(input: {
     return fixture;
   }
 
-  const payloads = await importMatchDetailTimeline({
-    puuid: input.puuid,
-    riotMatchId: input.matchId,
-    platform: input.platform
-  });
-  const match = extractMatchSummary(payloads.matchDetailPayload, input.puuid, input.matchId);
+  const cachedView = readCachedReportView({ ...input, depth });
+  if (cachedView !== null) {
+    return cachedView;
+  }
 
-  const rankContext = await postCoachApi("/riot/verified-rank-contexts", {
-    puuid: input.puuid,
-    platform_route: input.platform
-  });
+  const pendingKey = reportViewCacheKey({ ...input, depth });
+  const pending = pendingReportBuilds();
+  const inFlight = pending.get(pendingKey);
+  if (inFlight !== undefined) {
+    return inFlight;
+  }
 
-  const response = await postCoachApi(
-    "/riot/timeline-coach-card-reports",
-    {
-      match_detail_payload: payloads.matchDetailPayload,
-      timeline_payload: payloads.timelinePayload,
-      platform_route: input.platform,
-      subject_puuid: input.puuid,
-      source_session_id: `web-review-${input.matchId}`,
-      source_session_state: "post_game_eligible",
-      manual_lookup_session_id: `manual-web-${input.matchId}`,
-      rank_tier: asNullableString(rankContext.rank_tier),
-      rank_context_source: asString(rankContext.rank_context_source, "unknown"),
-      synthesis_mode: "model_with_fallback"
-    },
-    reportCoachApiTimeoutMs
-  );
+  const build = (async (): Promise<ReviewReportView> => {
+    const payloads = await importMatchDetailTimeline({
+      puuid: input.puuid,
+      riotMatchId: input.matchId,
+      platform: input.platform
+    });
+    const match = extractMatchSummary(payloads.matchDetailPayload, input.puuid, input.matchId);
 
-  return normalizeReportResponse({
-    response,
-    match,
-    puuid: input.puuid,
-    platform: input.platform
+    const rankContext = await postCoachApi("/riot/verified-rank-contexts", {
+      puuid: input.puuid,
+      platform_route: input.platform
+    });
+
+    const response = await postCoachApi(
+      "/riot/timeline-coach-card-reports",
+      {
+        match_detail_payload: payloads.matchDetailPayload,
+        timeline_payload: payloads.timelinePayload,
+        platform_route: input.platform,
+        subject_puuid: input.puuid,
+        source_session_id: `web-review-${input.matchId}`,
+        source_session_state: "post_game_eligible",
+        manual_lookup_session_id: `manual-web-${input.matchId}`,
+        rank_tier: asNullableString(rankContext.rank_tier),
+        rank_context_source: asString(rankContext.rank_context_source, "unknown"),
+        synthesis_mode: "model_with_fallback",
+        analysis_depth: depth
+      },
+      reportCoachApiTimeoutMs
+    );
+
+    const view = normalizeReportResponse({
+      response,
+      match,
+      puuid: input.puuid,
+      platform: input.platform,
+      depth
+    });
+    // Only published reports are worth pinning for the full TTL. Caching a
+    // blocked/empty view for 10 minutes makes a transient quality-gate block
+    // look permanent across reloads and retries.
+    if (view.coachCardPublished) {
+      reportViewCache().set(pendingKey, {
+        view,
+        expiresAtMs: Date.now() + reportViewCacheTtlMs
+      });
+    }
+    return view;
+  })();
+
+  pending.set(pendingKey, build);
+  try {
+    return await build;
+  } finally {
+    pending.delete(pendingKey);
+  }
+}
+
+function normalizeVodReviewJob(raw: JsonObject): VodReviewJobView | null {
+  if (Object.keys(raw).length === 0) {
+    return null;
+  }
+  const progress = asObject(raw.progress);
+  return {
+    status: asString(raw.status, "requested"),
+    detail: asString(raw.detail),
+    failureCode: asNullableString(raw.failure_code),
+    framesCaptured: asNullableNumber(progress.frames_captured),
+    framesAnalyzed: asNullableNumber(progress.frames_analyzed),
+    framesTotal: asNullableNumber(progress.frames_total),
+    gameTimeS: asNullableNumber(progress.game_time_s),
+    speedX: asNullableNumber(progress.speed_x),
+    etaS: asNullableNumber(progress.eta_s),
+    updatedAt: asString(raw.updated_at)
+  };
+}
+
+export async function getVodReviewStatus(input: {
+  puuid: string;
+  platform: ReviewPlatformRoute;
+  matchId: string;
+}): Promise<VodReviewStatusView> {
+  if (getCoachApiMode() === "fixture") {
+    // Fixture matches behave as already-analyzed so the deep flow renders
+    // deterministically offline.
+    return { mode: "fixture", evidenceReady: true, job: null };
+  }
+  const response = await getCoachApi("/vod-review/status", {
+    riot_match_id: input.matchId,
+    subject_puuid: input.puuid
   });
+  return {
+    mode: "live",
+    evidenceReady: asBoolean(response.evidence_ready),
+    job: normalizeVodReviewJob(asObject(response.job))
+  };
+}
+
+export async function requestVodReview(input: {
+  puuid: string;
+  platform: ReviewPlatformRoute;
+  matchId: string;
+  champion?: string;
+}): Promise<VodReviewStatusView> {
+  if (getCoachApiMode() === "fixture") {
+    return { mode: "fixture", evidenceReady: true, job: null };
+  }
+  // Resolve the subject champion and the game length from the match detail
+  // (cached import): the champion makes deep links work without the picker's
+  // hint, and the duration lets the capture host report an honest ETA.
+  let champion = input.champion?.trim() ?? "";
+  let durationSec = 0;
+  try {
+    const payloads = await importMatchDetailTimeline({
+      puuid: input.puuid,
+      riotMatchId: input.matchId,
+      platform: input.platform
+    });
+    const summary = extractMatchSummary(payloads.matchDetailPayload, input.puuid, input.matchId);
+    if (champion === "") {
+      champion = summary.champion;
+    }
+    durationSec = summary.durationSec;
+  } catch (error) {
+    // The duration is a nicety; without a champion the request cannot proceed.
+    if (champion === "") {
+      throw error;
+    }
+  }
+  // Remakes/early surrenders block at the report gate anyway — refuse the
+  // capture job up front instead of spending minutes replaying nothing.
+  if (durationSec > 0 && durationSec < 300) {
+    throw new CoachApiError({
+      code: "match_too_short_to_review",
+      message:
+        "This match ended in under five minutes (remake or early surrender), so there is not enough play for a VOD review. Pick a different match.",
+      status: 422
+    });
+  }
+  const response = await postCoachApi("/vod-review/requests", {
+    riot_match_id: input.matchId,
+    subject_puuid: input.puuid,
+    subject_champion: champion,
+    platform_route: input.platform,
+    ...(durationSec >= 60 && durationSec <= 7200
+      ? { expected_game_duration_s: durationSec }
+      : {})
+  });
+  return {
+    mode: "live",
+    evidenceReady: asBoolean(response.evidence_ready),
+    job: normalizeVodReviewJob(asObject(response.job))
+  };
 }

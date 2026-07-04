@@ -25,6 +25,9 @@ __pycache__/
 infra/docker/data/
 *.log
 
+# Local tool databases at repo root (beads viewer etc.) — never version live sqlite
+/storage*
+
 # Role-test generated artifacts (commit curated samples deliberately, not runs)
 docs/role-tests/results/
 
